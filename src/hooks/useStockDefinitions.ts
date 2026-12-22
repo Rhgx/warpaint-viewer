@@ -12,7 +12,7 @@ import type {
 import { topLevelMessages } from '../editor/kitBundle';
 import { loadSnapshotContainer } from '../export/snapshot';
 import { loadBaseProtoDefs, loadItemDefinitionMap } from '../data/loader';
-import { openKitPreviewSource } from './kitPreview';
+import { openKitPreviewSource, releaseKitPreviewSource } from './kitPreview';
 
 /** Lazily exposes the shipped stock proto_defs container to the editor; normal viewing never decodes it. */
 export function useStockDefinitions(manifest: Manifest | null, getAssetUrl: (rel: string) => string | null) {
@@ -97,7 +97,7 @@ export function useStockDefinitions(manifest: Manifest | null, getAssetUrl: (rel
   const clearPreviewKit = useCallback(() => {
     editOperationRef.current += 1;
     if (!editedRef.current) return;
-    editedRef.current.source.dispose();
+    releaseKitPreviewSource(editedRef.current.source);
     editedRef.current = null;
     setEditGeneration((value) => value + 1);
   }, []);
@@ -112,22 +112,22 @@ export function useStockDefinitions(manifest: Manifest | null, getAssetUrl: (rel
     );
     try {
       if (operation !== editOperationRef.current) {
-        source.dispose();
+        releaseKitPreviewSource(source);
         return;
       }
-      editedRef.current?.source.dispose();
+      if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
       // The bundle is the editor's frozen snapshot, so it is kept by reference.
       editedRef.current = { kitId, source, bundle };
       setEditGeneration((value) => value + 1);
     } catch (cause) {
-      source.dispose();
+      releaseKitPreviewSource(source);
       throw cause;
     }
   }, [loadBaseBytes, loadWeapons, manifest]);
 
   useEffect(() => () => {
     editOperationRef.current += 1;
-    editedRef.current?.source.dispose();
+    if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
     sourceRef.current?.dispose();
   }, []);
 

@@ -170,8 +170,16 @@ export function decodeProtoDefsFromJson(
   fragments: ProtoDefJsonFragment[],
   options: ProtoDefOpenOptions,
 ): DecodedContainer {
+  return overlayJsonFragments(decodeBaseContainer(baseBytes), fragments, options);
+}
+
+/** The same over an already decoded base, which is only read and so can be reused. */
+export function overlayJsonFragments(
+  base: RawDecoded,
+  fragments: ProtoDefJsonFragment[],
+  options: ProtoDefOpenOptions,
+): DecodedContainer {
   if (fragments.length === 0) throw new Error('No proto_defs JSON fragments were supplied.');
-  const base = decodeBaseContainer(baseBytes);
   const normalized = normalizeProtoDefFragments(fragments);
 
   const fragmentOperations: OperationMsg[] = [];

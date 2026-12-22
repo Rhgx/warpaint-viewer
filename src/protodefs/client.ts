@@ -127,6 +127,8 @@ class ProtoDefClient implements ProtoDefSource {
   private pending = new Map<number, PendingRequest>();
   // Cached so a dead worker can be swapped for the in-process fallback mid-session.
   private lastOpen: LastOpen | null = null;
+  /** The base the worker has decoded and kept, so it is not sent or decoded again. */
+  private workerBase: Uint8Array | null = null;
   private fallback: InProcessSource | null = null;
 
   private createWorker(): Worker | null {
@@ -156,6 +158,7 @@ class ProtoDefClient implements ProtoDefSource {
   private disableWorkerAndFallBack(): void {
     this.worker?.terminate();
     this.worker = null;
+    this.workerBase = null;
     this.workerDisabled = true;
     const pending = [...this.pending.values()];
     this.pending.clear();
@@ -205,9 +208,12 @@ class ProtoDefClient implements ProtoDefSource {
     const worker = this.createWorker();
     if (!worker) return (await this.ensureFallback()).openJsonFragments(baseBytes, fragments, options);
     try {
+      if (this.workerBase === baseBytes) return (await this.post({ kind: 'openJson', fragments, options })) as ProtoDefIndex;
       // Same copy as open().
       const transferable = baseBytes.slice().buffer;
-      return (await this.post({ kind: 'openJson', baseBytes: transferable, fragments, options }, [transferable])) as ProtoDefIndex;
+      const index = (await this.post({ kind: 'openJson', baseBytes: transferable, fragments, options }, [transferable])) as ProtoDefIndex;
+      this.workerBase = baseBytes;
+      return index;
     } catch (cause) {
       rethrowRequestFailure(cause);
       return (await this.ensureFallback()).openJsonFragments(baseBytes, fragments, options);
@@ -277,6 +283,7 @@ class ProtoDefClient implements ProtoDefSource {
       void this.post({ kind: 'dispose' }).catch(() => undefined);
       this.worker.terminate();
       this.worker = null;
+      this.workerBase = null;
     }
     this.pending.clear();
     this.fallback?.dispose();

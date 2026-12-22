@@ -4,7 +4,8 @@
 // plain objects; holding it here keeps the main thread's heap small, and dispose() frees
 // it by dropping the reference.
 
-import { decodeProtoDefs, decodeProtoDefsFromJson } from './decoder';
+import { decodeBaseContainer, type RawDecoded } from './decodeContainer';
+import { decodeProtoDefs, overlayJsonFragments } from './decoder';
 import {
   extractKitBundle,
   extractKitMessages,
@@ -27,7 +28,8 @@ interface OpenRequest {
 interface OpenJsonRequest {
   id: number;
   kind: 'openJson';
-  baseBytes: ArrayBuffer;
+  /** Left out when the base is the one sent last. */
+  baseBytes?: ArrayBuffer;
   fragments: ProtoDefJsonFragment[];
   options: ProtoDefOpenOptions;
 }
@@ -78,6 +80,8 @@ type Request =
   | ExportKitRequest | ExportKitBundleRequest | ExportKitWeaponSlotsRequest | DisposeRequest;
 
 let decoded: DecodedContainer | null = null;
+// Decoding the base is nearly all the work of opening fragments, and editing opens them on every change.
+let base: RawDecoded | null = null;
 
 function reply(id: number, result: unknown): void {
   self.postMessage({ id, ok: true, result });
@@ -102,7 +106,9 @@ self.onmessage = (event: MessageEvent<Request>) => {
         break;
       }
       case 'openJson': {
-        decoded = decodeProtoDefsFromJson(new Uint8Array(request.baseBytes), request.fragments, request.options);
+        if (request.baseBytes) base = decodeBaseContainer(new Uint8Array(request.baseBytes));
+        if (!base) throw new Error('No base definitions were supplied.');
+        decoded = overlayJsonFragments(base, request.fragments, request.options);
         reply(request.id, decoded.index);
         break;
       }
@@ -138,6 +144,7 @@ self.onmessage = (event: MessageEvent<Request>) => {
       }
       case 'dispose': {
         decoded = null;
+        base = null;
         reply(request.id, null);
         break;
       }

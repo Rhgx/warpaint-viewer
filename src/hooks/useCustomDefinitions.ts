@@ -37,7 +37,7 @@ import {
   withoutGeneratedPaint,
 } from '../protodefs/templatePaint';
 import { loadBaseProtoDefs, loadItemDefinitionMap, loadOperationTemplates } from '../data/loader';
-import { openKitPreviewSource } from './kitPreview';
+import { openKitPreviewSource, releaseKitPreviewSource } from './kitPreview';
 import { appErrorDiagnostic, ERROR_CODES } from '../errors';
 import { WORKSHOP_ENABLED } from '../device';
 import { topLevelMessages } from '../editor/kitBundle';
@@ -167,7 +167,7 @@ export function useCustomDefinitions({
 
   const release = useCallback(() => {
     editOperationRef.current += 1;
-    editedRef.current?.source.dispose();
+    if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
     editedRef.current = null;
     loadedRef.current?.source.dispose();
     loadedRef.current = null;
@@ -399,7 +399,7 @@ export function useCustomDefinitions({
     editOperationRef.current += 1;
     const edited = editedRef.current;
     if (!edited) return;
-    edited.source.dispose();
+    releaseKitPreviewSource(edited.source);
     editedRef.current = null;
     recipeCacheRef.current.clear();
     setEditGeneration((current) => current + 1);
@@ -426,16 +426,16 @@ export function useCustomDefinitions({
         throw new Error('The edited fragments no longer contain the selected paint.');
       }
       if (operation !== editOperationRef.current) {
-        source.dispose();
+        releaseKitPreviewSource(source);
         return;
       }
-      editedRef.current?.source.dispose();
+      if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
       // The bundle is the editor's frozen snapshot, so it is kept by reference.
       editedRef.current = { kitId, source, bundle };
       recipeCacheRef.current.clear();
       setEditGeneration((current) => current + 1);
     } catch (cause) {
-      source.dispose();
+      releaseKitPreviewSource(source);
       throw cause;
     }
   }, [loadBaseDefs, loadWeaponsByItemDef, manifest]);

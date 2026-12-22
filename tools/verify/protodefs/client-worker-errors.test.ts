@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
+import { openKitPreviewSource, releaseKitPreviewSource } from '../../../src/hooks/kitPreview';
 import { createProtoDefSource } from '../../../src/protodefs/client';
 import { AppError, ERROR_CODES } from '../../../src/errors';
 import { shippedProtoDefs } from '../fixtures';
@@ -77,6 +78,25 @@ test('an AppError thrown in the worker reaches the caller with its code and loca
   assert.equal(failure.path, 'paint_DEF.json');
   assert.deepEqual(failure.location, { line: 3, column: 3 });
   source.dispose();
+});
+
+test('edit previews reuse one worker and send it the base definitions once', async () => {
+  FakeWorker.answer = (request) => ({ ok: true, result: request.kind === 'openJson' ? EMPTY_INDEX : null });
+  const { baseBytes, bundleOf } = shippedProtoDefs();
+  const base = Promise.resolve(baseBytes);
+  const open = () => openKitPreviewSource(bundleOf(80), base, Promise.resolve({}), []);
+  const first = await open();
+  releaseKitPreviewSource(first.source);
+  const second = await open();
+  assert.equal(FakeWorker.created.length, 1);
+  assert.deepEqual(FakeWorker.created[0].requests.map((request) => 'baseBytes' in request), [true, false]);
+
+  // The preview on screen keeps its own worker while the next one opens.
+  const third = await open();
+  assert.equal(FakeWorker.created.length, 2);
+  releaseKitPreviewSource(second.source);
+  releaseKitPreviewSource(third.source);
+  assert.deepEqual(FakeWorker.created.map((worker) => worker.terminated), [true, false]);
 });
 
 test('a worker that dies is replaced by the in-process decoder', async () => {
