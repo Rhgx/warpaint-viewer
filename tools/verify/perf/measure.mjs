@@ -400,11 +400,15 @@ const HOOK = readFileSync(new URL('./pageHook.js', import.meta.url), 'utf8');
 
 if (BUILD) await buildSite();
 if (BUILD_ONLY) process.exit(0);
-// The small copies deploy-textures.yml makes. Delete the folder after changing textures.
+// The small copies and DXT files deploy-textures.yml makes. Delete the folder after changing textures.
 const SMALL = join(OUT, 'small');
 if (!existsSync(SMALL)) {
-  const made = spawnSync(process.execPath, ['tools/build/small-textures.mjs', 'public/data/textures', join(SMALL, 'data')], { stdio: 'inherit' });
-  if (made.status !== 0) throw new Error('could not make the small textures');
+  for (const args of [
+    ['tools/build/small-textures.mjs', 'public/data/textures', join(SMALL, 'data')],
+    ['tools/build/game-textures.mjs', 'public/data/textures', 'texture-mips', join(SMALL, 'data', 'textures-dxt')],
+  ]) {
+    if (spawnSync(process.execPath, args, { stdio: 'inherit' }).status !== 0) throw new Error(`${args[0]} failed`);
+  }
 }
 const site = await startSite({ siteDir: () => siteFor(current), publicDir: resolve('public'), smallDir: SMALL, appPort: APP_PORT, texturePort: TEXTURE_PORT, certDir: join(OUT, 'cert') });
 

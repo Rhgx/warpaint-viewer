@@ -4,7 +4,7 @@ import type { RefObject } from 'react';
 import type { Viewer } from '../viewer/Viewer';
 import type { Compositor } from '../compositor/compositor';
 import type { ResolveRecipe } from '../hooks/useComposedPaint';
-import type { DataSource } from '../data/loader';
+import { gameTextureUrl, type DataSource } from '../data/loader';
 import type { PaintkitEntry } from '../data/types';
 import type { SourceTextureProvider } from '../source/provider';
 import { stockMaterialCubemapUrls } from '../viewer/stockCubemapUrls';
@@ -136,6 +136,7 @@ export function useViewerEngine({
           size: 1024,
           textureMetadata: data.manifest.textures,
           textureMetadataResolver: (ref) => sourceProvider.metadataFor(ref),
+          gameTextureUrl,
           onTransientTextureError: () => onTransientTextureErrorRef.current(),
         });
         viewerRef.current = viewer;

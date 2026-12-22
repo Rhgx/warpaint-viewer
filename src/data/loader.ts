@@ -50,6 +50,15 @@ export function joinData(rel: string): string {
 }
 
 /**
+ * Where a shipped texture's packed DXT parts live, without the part suffix; null when it has none. Undefined
+ * without the texture host, the only place that has them (see tools/build/game-textures.mjs).
+ */
+export const gameTextureUrl = TEXTURE_ROOT === DATA_ROOT ? undefined : (url: string): string | null => {
+  const full = `${TEXTURE_ROOT}/textures/`;
+  return url.startsWith(full) ? `${TEXTURE_ROOT}/textures-dxt/${url.slice(full.length).replace(/\.webp$/, '')}` : null;
+};
+
+/**
  * A shipped texture's pre-shrunk copy, or null when there is none. Only the texture host has them:
  * deploy-textures.yml makes them with tools/build/small-textures.mjs.
  */

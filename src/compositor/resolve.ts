@@ -21,6 +21,8 @@ export interface ResolvedTransform {
 export interface ResolvedTexture extends ResolvedTransform {
   type: 'texture_lookup';
   texture: string;
+  /** The scales other seeds can pick, so that a new seed finds its texture sizes loaded. */
+  scaleRange?: readonly [number, number];
 }
 
 export interface ResolvedCombine extends ResolvedTransform {
@@ -128,6 +130,7 @@ function resolveNode(node: RecipeNode, state: PaintkitRandomState): ResolvedNode
       return {
         type: 'texture_lookup',
         texture: node.texture,
+        ...(node.scaleUV ? { scaleRange: node.scaleUV } : {}),
         ...transform,
       };
     }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 import type { PaintSeed, RecipeNode, TextureResolver } from './types';
-import type { ResolvedNode, ResolvedTransform } from './resolve';
+import type { ResolvedNode, ResolvedTexture, ResolvedTransform } from './resolve';
 import { IDENTITY_TRANSFORM, isIdentityTransform, resolveRecipe, selectHasActiveGroup } from './resolve';
 import { TextureCache, textureCacheBudgetBytes } from './textureCache';
 import { ConstantTextures } from './constantTextures';
@@ -9,6 +9,7 @@ import { LatestComposeScheduler } from './latestCompose';
 import { RenderTargetPool } from './renderTargets';
 import type { TextureMetadata } from '../data/types';
 export { textureUvMatrix } from './transforms';
+import { ONE_REPEAT, scaleRepeat, stickerRepeat, type TextureRepeat } from './mipRange';
 import { textureUvMatrix } from './transforms';
 import { compositorReadbackToEditorPixels } from '../editor/sticker/stickerSurface';
 import { stickerCoverageQuad } from '../editor/sticker/stickerGeometry';
@@ -36,6 +37,8 @@ export interface CompositorOptions {
   onTransientTextureError?: (ref: string, cause: unknown) => void;
   /** URL of a ready-made `size` px copy of the texture at `url`, or null when there is none. */
   smallTextureUrl?: (url: string, size: number) => string | null;
+  /** URL of the game's own compressed copy of the texture at `url`, without its part suffix, or null when there is none. */
+  gameTextureUrl?: (url: string) => string | null;
 }
 
 export interface ComposeDimensions {
@@ -61,6 +64,23 @@ export interface GroupStickerArtworkInput {
 }
 
 const IDENTITY3 = new THREE.Matrix3();
+
+/** A source texture as one compose uses it. */
+interface SourceRef {
+  ref: string;
+  /** See TextureCache.partsFor. */
+  parts?: string;
+}
+
+/** Collects sources, noting which of their sizes a composite of this size samples. */
+type CollectRef = (ref: string, repeat: TextureRepeat) => void;
+
+const lookupRepeat = (node: ResolvedTexture) => scaleRepeat(node.scaleRange ?? [node.scale, node.scale]);
+
+function destRepeat(node: { destTl?: [number, number]; destTr?: [number, number]; destBl?: [number, number] }): TextureRepeat {
+  const { tl, tr, bl } = stickerCoverageQuad({ tl: node.destTl ?? [0, 0], tr: node.destTr ?? [1, 0], bl: node.destBl ?? [0, 1] });
+  return stickerRepeat(Math.hypot(tr[0] - tl[0], tr[1] - tl[1]), Math.hypot(bl[0] - tl[0], bl[1] - tl[1]));
+}
 
 interface EvaluatedInput {
   texture: THREE.Texture;
@@ -107,6 +127,7 @@ export class Compositor {
       this.renderer,
       opts.onTransientTextureError,
       opts.smallTextureUrl,
+      opts.gameTextureUrl,
     );
     this.latestCompose = new LatestComposeScheduler({
       enqueue: (work) => this.enqueue(work),
@@ -167,53 +188,64 @@ export class Compositor {
   /** Source detail cap for the compose in progress; null composes from full textures. */
   private sourceTier: number | null = null;
 
-  private input(ref: string, opts: { nearest?: boolean } = {}): Promise<THREE.Texture> {
-    return this.sourceTier === null ? this.textures.load(ref, opts) : this.textures.loadTier(ref, this.sourceTier, opts);
+  private input(ref: string, repeat: TextureRepeat): Promise<THREE.Texture> {
+    if (this.sourceTier !== null) return this.textures.loadTier(ref, this.sourceTier);
+    return this.textures.load(ref, { parts: this.textures.partsFor(ref, repeat, this.renderTargets.width, this.renderTargets.height) });
+  }
+
+  /** A tree's sources, once each, for a composite of the given size. */
+  private sources(collect: (add: CollectRef) => void, width: number, height: number): SourceRef[] {
+    const sources = new Map<string, SourceRef>();
+    collect((ref, repeat) => {
+      const source = { ref, parts: this.textures.partsFor(ref, repeat, width, height) };
+      sources.set(this.textures.keyFor(ref, source), source);
+    });
+    return [...sources.values()];
   }
 
   // Gather every texture ref in the resolved tree so we can preload before render.
-  private collectRefs(node: ResolvedNode, out: { ref: string; nearest: boolean }[]) {
+  private collectRefs(node: ResolvedNode, add: CollectRef) {
     switch (node.type) {
       case 'texture_lookup':
-        out.push({ ref: node.texture, nearest: false });
+        add(node.texture, lookupRepeat(node));
         break;
       case 'combine_multiply':
       case 'combine_add':
       case 'combine_lerp':
-        node.nodes.forEach((n) => this.collectRefs(n, out));
+        node.nodes.forEach((n) => this.collectRefs(n, add));
         break;
       case 'select':
-        if (selectHasActiveGroup(node.select)) out.push({ ref: node.groups, nearest: false });
+        if (selectHasActiveGroup(node.select)) add(node.groups, ONE_REPEAT);
         break;
       case 'apply_sticker':
-        out.push({ ref: node.base, nearest: false });
-        if (node.spec) out.push({ ref: node.spec, nearest: false });
-        node.nodes.forEach((n) => this.collectRefs(n, out));
+        add(node.base, destRepeat(node));
+        if (node.spec) add(node.spec, destRepeat(node));
+        node.nodes.forEach((n) => this.collectRefs(n, add));
         break;
     }
   }
 
   // Gather refs from the unresolved recipe, including every weighted sticker
   // alternative, so a later seed change does not stall on decode or upload.
-  private collectRecipeRefs(node: RecipeNode, out: { ref: string; nearest: boolean }[]) {
+  private collectRecipeRefs(node: RecipeNode, add: CollectRef) {
     switch (node.type) {
       case 'texture_lookup':
-        out.push({ ref: node.texture, nearest: false });
+        add(node.texture, scaleRepeat(node.scaleUV));
         break;
       case 'combine_multiply':
       case 'combine_add':
       case 'combine_lerp':
-        node.nodes.forEach((child) => this.collectRecipeRefs(child, out));
+        node.nodes.forEach((child) => this.collectRecipeRefs(child, add));
         break;
       case 'select':
-        if (selectHasActiveGroup(node.select)) out.push({ ref: node.groups, nearest: false });
+        if (selectHasActiveGroup(node.select)) add(node.groups, ONE_REPEAT);
         break;
       case 'apply_sticker':
         for (const sticker of node.stickers ?? []) {
-          if (sticker.base) out.push({ ref: sticker.base, nearest: false });
-          if (sticker.spec) out.push({ ref: sticker.spec, nearest: false });
+          if (sticker.base) add(sticker.base, destRepeat(node));
+          if (sticker.spec) add(sticker.spec, destRepeat(node));
         }
-        node.nodes.forEach((child) => this.collectRecipeRefs(child, out));
+        node.nodes.forEach((child) => this.collectRecipeRefs(child, add));
         break;
     }
   }
@@ -227,25 +259,26 @@ export class Compositor {
   }
 
   /** Start fetching, decoding and uploading a paint's full sources, so that its compose finds them ready. */
-  prefetchFullSources(recipe: RecipeNode, seed: PaintSeed): void {
-    const refs: { ref: string; nearest: boolean }[] = [];
-    this.collectRefs(resolveRecipe(recipe, seed), refs);
-    for (const { ref, nearest } of refs) void this.textures.load(ref, { nearest }).catch(() => null);
+  prefetchFullSources(recipe: RecipeNode, seed: PaintSeed, { width, height }: ComposeDimensions): void {
+    const resolved = resolveRecipe(recipe, seed);
+    for (const source of this.sources((add) => this.collectRefs(resolved, add), width, height)) {
+      void this.textures.load(source.ref, source).catch(() => null);
+    }
   }
 
   // Decode and upload inputs while the current paint is visible. A supplied seed
   // limits the warmup to the inputs the click will use; pixels never leave the GPU.
-  async preload(recipe: RecipeNode, waitForIdle: () => Promise<void>, cancelled: () => boolean, seed?: PaintSeed): Promise<void> {
-    const refs: { ref: string; nearest: boolean }[] = [];
-    if (seed === undefined) this.collectRecipeRefs(recipe, refs);
-    else this.collectRefs(resolveRecipe(recipe, seed), refs);
-    const unique = [...new Map(refs.map((ref) => [this.textures.keyFor(ref.ref, { nearest: ref.nearest }), ref])).values()];
-    for (const ref of unique) {
+  async preload(recipe: RecipeNode, { width, height }: ComposeDimensions, waitForIdle: () => Promise<void>, cancelled: () => boolean, seed?: PaintSeed): Promise<void> {
+    const sources = this.sources((add) => {
+      if (seed === undefined) this.collectRecipeRefs(recipe, add);
+      else this.collectRefs(resolveRecipe(recipe, seed), add);
+    }, width, height);
+    for (const source of sources) {
       await waitForIdle();
       if (cancelled()) return;
-      const unpin = this.textures.pin([this.textures.keyFor(ref.ref, { nearest: ref.nearest })]);
+      const unpin = this.textures.pin([this.textures.keyFor(source.ref, source)]);
       try {
-        const texture = await this.textures.load(ref.ref, { nearest: ref.nearest });
+        const texture = await this.textures.load(source.ref, source);
         // Decode can outlive the idle period or the view, so yield again before upload.
         await waitForIdle();
         if (cancelled()) return;
@@ -311,7 +344,7 @@ export class Compositor {
     const u = this.material.uniforms;
     switch (node.type) {
       case 'texture_lookup': {
-        const tex = await this.input(node.texture);
+        const tex = await this.input(node.texture, lookupRepeat(node));
         // Texture leaves feed their parent stage directly. Keeping the transform and
         // levels as sampler state avoids an extra RGBA8 pass per transformed lookup.
         return { texture: tex, transform: node, target: null };
@@ -357,7 +390,7 @@ export class Compositor {
         if (!selectHasActiveGroup(node.select)) {
           return { texture: this.constantTextures.constZero(), transform: IDENTITY_TRANSFORM, target: null };
         }
-        const groups = await this.input(node.groups);
+        const groups = await this.input(node.groups, ONE_REPEAT);
         const out = this.renderTargets.acquire();
         u.uMode.value = MODE_SELECT;
         this.setTextures(groups, null, null, null);
@@ -372,8 +405,8 @@ export class Compositor {
       }
       case 'apply_sticker': {
         const base = await this.evaluate(node.nodes[0]);
-        const sticker = await this.input(node.base);
-        const stickerSpec = node.spec ? await this.input(node.spec) : null;
+        const sticker = await this.input(node.base, destRepeat(node));
+        const stickerSpec = node.spec ? await this.input(node.spec, destRepeat(node)) : null;
         const out = this.renderTargets.acquire();
         u.uMode.value = MODE_BLEND;
         // CTCApplyStickerStage binds black when the optional implicit `_s`
@@ -494,10 +527,8 @@ export class Compositor {
   }
 
   private prefetchTiers(recipe: ResolvedNode, size: number): void {
-    const refs: { ref: string; nearest: boolean }[] = [];
-    this.collectRefs(recipe, refs);
-    for (const { ref, nearest } of refs) {
-      void this.textures.loadTier(ref, size, { nearest }).catch(() => null);
+    for (const { ref } of this.sources((add) => this.collectRefs(recipe, add), size, size)) {
+      void this.textures.loadTier(ref, size).catch(() => null);
     }
   }
 
@@ -507,16 +538,14 @@ export class Compositor {
     if (import.meta.env.VITE_PERF_MARKS) performance.mark('wpv:compose-start');
     const fullWidth = dimensions?.width ?? this.renderTargets.width;
     const fullHeight = dimensions?.height ?? this.renderTargets.height;
-    const refs: { ref: string; nearest: boolean }[] = [];
-    this.collectRefs(resolved, refs);
-    const uniqueRefs = [...new Map(refs.map((ref) => [this.textures.keyFor(ref.ref, { nearest: ref.nearest }), ref])).values()];
+    const sources = this.sources((add) => this.collectRefs(resolved, add), Math.floor(fullWidth), Math.floor(fullHeight));
     // Preload every source texture in parallel, pinned against LRU eviction for
     // the duration of this compose.
-    const unpin = this.textures.pin(uniqueRefs.map((r) => this.textures.keyFor(r.ref, { nearest: r.nearest })));
+    const unpin = this.textures.pin(sources.map((source) => this.textures.keyFor(source.ref, source)));
     try {
       const limit = dimensions?.sourceLimit;
-      if (limit && !uniqueRefs.every((r) => this.textures.isReady(r.ref, { nearest: r.nearest }))) {
-        await Promise.all(uniqueRefs.map((r) => this.textures.loadTier(r.ref, limit, { nearest: r.nearest }).catch(() => null)));
+      if (limit && !sources.every((source) => this.textures.isReady(source.ref, source))) {
+        await Promise.all(sources.map((source) => this.textures.loadTier(source.ref, limit).catch(() => null)));
         if (cancelled?.()) return null;
         this.renderTargets.setOutputSize(fullWidth, fullHeight);
         this.sourceTier = limit;
@@ -527,7 +556,7 @@ export class Compositor {
         }
       }
       this.renderTargets.setOutputSize(fullWidth, fullHeight);
-      const loaded = await Promise.all(uniqueRefs.map((r) => this.textures.load(r.ref, { nearest: r.nearest }).catch(() => null)));
+      const loaded = await Promise.all(sources.map((source) => this.textures.load(source.ref, source).catch(() => null)));
       if (import.meta.env.VITE_PERF_MARKS) performance.mark('wpv:sources-ready');
       // A newer input may have arrived while the textures were loading.
       if (cancelled?.()) return null;

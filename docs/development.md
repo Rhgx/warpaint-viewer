@@ -56,10 +56,18 @@ repository variable `TEXTURE_URL` is configured:
   board loads them, and they hold exactly the pixels the browser would get by
   shrinking the full files, so the board looks the same but downloads far less.
   Where a copy is missing, the board shrinks the full file itself.
+- It also runs `tools/build/game-textures.mjs` to add the game's DXT textures
+  (`textures-dxt/`), which the main viewer loads on GPUs that can read them.
+  They need no decoding and a quarter to an eighth of the GPU memory. The full
+  size is rebuilt from the WebP, with exactly the same pixels. The smaller sizes
+  are the game's own, which cannot be rebuilt, so `update:warpaints` saves them
+  in `texture-mips/`: commit that folder together with the textures. A paint
+  downloads only the sizes it samples (`src/compositor/mipRange.ts`). Phones that
+  cannot read DXT, and textures without a DXT file, use the WebP.
 - `deploy-pages.yml` checks out the repository without `public/data/textures/`
-  and passes `VITE_TEXTURE_URL` at build time so `src/data/loader.ts` points
-  texture fetches at Cloudflare Pages.
-- `ci.yml` also uses a sparse checkout without `public/data/textures/` since
+  and `texture-mips/`, and passes `VITE_TEXTURE_URL` at build time so
+  `src/data/loader.ts` points texture fetches at Cloudflare Pages.
+- `ci.yml` also uses a sparse checkout without those two folders since
   type-checking, linting, unit tests, `knip`, `vite build`, and `verify:selftest`
   do not require the stock texture corpus.
 

@@ -54,6 +54,8 @@ test('cancelled queued paint does not render, and the channel accepts subsequent
   } finally { comp.dispose(); }
 });
 
+const SIZE = { width: 1024, height: 1024 };
+
 test('warmup yields before each decode and upload and stops after cancellation', async () => {
   vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
     const texture = new THREE.Texture<HTMLImageElement>();
@@ -68,7 +70,7 @@ test('warmup yields before each decode and upload and stops after cancellation',
       { type: 'texture_lookup', texture: 'A' },
       { type: 'texture_lookup', texture: 'B' },
       { type: 'texture_lookup', texture: 'C' },
-    ] }, async () => { idleCount++; }, () => idleCount >= 4);
+    ] }, SIZE, async () => { idleCount++; }, () => idleCount >= 4);
     assert.equal(idleCount, 4);
     assert.deepEqual(resolve.mock.calls, [['A'], ['B']]);
     assert.equal(gpu.initTexture.mock.calls.length, 1);
@@ -129,12 +131,12 @@ test('intent warmup loads only the seed-selected sticker, while idle warmup reta
     nodes: [{ type: 'texture_lookup', texture: 'surface' }],
   };
   try {
-    await comp.preload(stickerRecipe, async () => undefined, () => false, '42');
+    await comp.preload(stickerRecipe, SIZE, async () => undefined, () => false, '42');
     const refs = resolve.mock.calls.map(([ref]) => ref);
     assert.ok(refs.includes('surface'));
     assert.equal(refs.filter((ref) => ref === 'first' || ref === 'second').length, 1);
     assert.equal(gpu.render.mock.calls.length, 0, 'warmup must not compose or change visible paint');
-    await comp.preload(stickerRecipe, async () => undefined, () => false);
+    await comp.preload(stickerRecipe, SIZE, async () => undefined, () => false);
     assert.ok(resolve.mock.calls.some(([ref]) => ref === 'first'));
     assert.ok(resolve.mock.calls.some(([ref]) => ref === 'second'));
   } finally { comp.dispose(); }

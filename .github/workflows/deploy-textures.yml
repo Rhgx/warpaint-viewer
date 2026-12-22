@@ -7,7 +7,13 @@ name: Deploy textures to Cloudflare Pages
 on:
   push:
     branches: [main]
-    paths: ['public/data/textures/**', 'tools/build/small-textures.mjs', '.github/workflows/deploy-textures.yml']
+    paths:
+      - 'public/data/textures/**'
+      - 'texture-mips/**'
+      - 'tools/build/small-textures.mjs'
+      - 'tools/build/game-textures.mjs'
+      - 'tools/lib/dxt.mjs'
+      - '.github/workflows/deploy-textures.yml'
   workflow_dispatch:
 
 permissions:
@@ -28,7 +34,9 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             public/data/textures
+            texture-mips
             tools/build
+            tools/lib
 
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
@@ -44,6 +52,7 @@ jobs:
         run: |
           mkdir -p cf-textures
           node tools/build/small-textures.mjs public/data/textures cf-textures
+          node tools/build/game-textures.mjs public/data/textures texture-mips cf-textures/textures-dxt
           mv public/data/textures cf-textures/textures
           printf '/*\n  Access-Control-Allow-Origin: *\n' > cf-textures/_headers
           npx --yes wrangler@4 pages deploy cf-textures --project-name=warpaint-textures --branch=main

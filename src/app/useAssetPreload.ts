@@ -6,7 +6,7 @@ import type { PaintkitEntry } from '../data/types';
 import type { ControlsState } from '../viewer/controls';
 import type { Viewer } from '../viewer/Viewer';
 import { requestIdle } from '../hooks/idle';
-import { allowSpeculativeCompose } from '../hooks/useComposedPaint';
+import { allowSpeculativeCompose, compositeDimensions } from '../hooks/useComposedPaint';
 import { useIntentPreload } from '../hooks/useIntentPreload';
 import type { useBootData } from '../hooks/useBootData';
 import type { useSourcePackage } from '../hooks/useSourcePackage';
@@ -60,7 +60,7 @@ export function useAssetPreload({
       const recipe = await resolveRecipe(kit, weaponKey, team, state.wearIndex);
       if (!recipe || !comp || stale()) return;
       // Let input and visible rendering run between texture decodes/uploads.
-      await comp.preload(recipe, () => new Promise<void>((resolve) => {
+      await comp.preload(recipe, compositeDimensions(data, weaponKey), () => new Promise<void>((resolve) => {
         requestIdle(() => resolve(), { timeoutMs: 1000, fallbackDelayMs: 50 });
       }),
         stale, state.seed);

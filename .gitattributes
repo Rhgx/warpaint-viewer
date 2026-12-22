@@ -1,0 +1,2 @@
+# Never convert line endings: small files can look like text to Git.
+*.dxt binary

@@ -2,9 +2,13 @@ import * as THREE from 'three';
 import type { TextureResolver } from './types';
 import type { TextureMetadata } from '../data/types';
 import { TOUCH_ONLY_DEVICE } from '../device';
+import { unpackGameTexture } from './gameTextures';
+import { partsSampled, type TextureRepeat } from './mipRange';
 
 export interface LoadOpts {
   nearest?: boolean; // select group maps must not interpolate region indices
+  /** Parts of the game's own compressed texture to use (see partsFor); the shipped image stands in where they fail. */
+  parts?: string;
 }
 
 interface Entry {
@@ -148,9 +152,9 @@ class TextureFetchError extends Error {
   }
 }
 
-async function fetchTextureBlob(url: string): Promise<Blob> {
+async function fetchTextureBlob(url: string, retryDelays: readonly number[] = TEXTURE_RETRY_DELAYS_MS): Promise<Blob> {
   const inline = url.startsWith('data:') || url.startsWith('blob:');
-  const delays = inline ? [] : TEXTURE_RETRY_DELAYS_MS;
+  const delays = inline ? [] : retryDelays;
   let lastError: unknown;
   for (let attempt = 0; attempt <= delays.length; attempt += 1) {
     try {
@@ -258,8 +262,9 @@ export class TextureCache {
   private renderer: THREE.WebGLRenderer | null;
   private onTransientError: ((ref: string, cause: unknown) => void) | undefined;
   private smallUrl: ((url: string, size: number) => string | null) | undefined;
+  private gameUrl: ((url: string) => string | null) | undefined;
 
-  constructor(resolve: TextureResolver, budgetBytes = textureCacheBudgetBytes(), metadata: Record<string, TextureMetadata> = {}, metadataResolver?: (ref: string) => Partial<TextureMetadata> | undefined, maxAnisotropy = 1, renderer: THREE.WebGLRenderer | null = null, onTransientError?: (ref: string, cause: unknown) => void, smallUrl?: (url: string, size: number) => string | null) {
+  constructor(resolve: TextureResolver, budgetBytes = textureCacheBudgetBytes(), metadata: Record<string, TextureMetadata> = {}, metadataResolver?: (ref: string) => Partial<TextureMetadata> | undefined, maxAnisotropy = 1, renderer: THREE.WebGLRenderer | null = null, onTransientError?: (ref: string, cause: unknown) => void, smallUrl?: (url: string, size: number) => string | null, gameUrl?: (url: string) => string | null) {
     this.renderer = renderer;
     this.resolve = resolve;
     this.budget = budgetBytes;
@@ -269,10 +274,21 @@ export class TextureCache {
     this.maxAnisotropy = Math.max(1, Math.min(8, maxAnisotropy));
     this.onTransientError = onTransientError;
     this.smallUrl = smallUrl;
+    // Phones rarely read DXT; without it every texture loads as its shipped image.
+    this.gameUrl = gameUrl && renderer?.extensions.has('WEBGL_compressed_texture_s3tc') ? gameUrl : undefined;
   }
 
   keyFor(ref: string, opts: LoadOpts = {}): string {
-    return `${opts.nearest ? 'n:' : ''}${ref}`;
+    return `${opts.nearest ? 'n:' : ''}${ref}${opts.parts ? `@${opts.parts}` : ''}`;
+  }
+
+  /**
+   * The parts of the game's compressed texture a compose at this size samples, or undefined without a host
+   * or GPU support for them. Where an imported texture turns out to replace it, load() uses that instead.
+   */
+  partsFor(ref: string, repeat: TextureRepeat, width: number, height: number): string | undefined {
+    const texture = this.metadata[ref];
+    return this.gameUrl && texture ? partsSampled(texture, repeat, width, height) : undefined;
   }
 
   // Pin a set of cache keys for the duration of a compose; returns unpin.
@@ -428,6 +444,38 @@ export class TextureCache {
     const entry = this.entryFor(ref, opts);
     if (entry.promise) return entry.promise;
     entry.fullStarted = true;
+    entry.promise = opts.parts
+      ? this.loadGameTexture(entry, ref, opts, opts.parts).catch((cause) => {
+        // A missing file is expected: a few textures are not DXT in the game.
+        if (!(cause instanceof TextureFetchError)) console.warn(`[warpaint-viewer] could not use the game texture for ${ref}`, cause);
+        return this.loadImage(entry, ref, opts);
+      })
+      : this.loadImage(entry, ref, opts);
+    return entry.promise;
+  }
+
+  private async loadGameTexture(entry: Entry, ref: string, opts: LoadOpts, parts: string): Promise<THREE.Texture> {
+    const renderer = this.renderer;
+    const base = this.gameUrl?.(await this.resolve(ref));
+    if (!renderer || !base) throw new Error('No game texture.');
+    // One attempt each: the shipped image is the retry.
+    const files = await Promise.all([...parts].map(async (part) => (await fetchTextureBlob(`${base}.${part}.dxt`, [])).arrayBuffer()));
+    const { dxt, levels } = await unpackGameTexture(files);
+    const [{ width, height }] = levels;
+    const texture = new THREE.CompressedTexture(levels, width, height, dxt === 5 ? THREE.RGBA_S3TC_DXT5_Format : THREE.RGB_S3TC_DXT1_Format);
+    this.configure(texture, ref, opts);
+    texture.generateMipmaps = false;
+    await queueUpload(() => renderer.initTexture(texture), Math.max(width, height));
+    entry.settled = true;
+    for (const { data } of levels) {
+      entry.bytes += data.byteLength;
+      this.totalBytes += data.byteLength;
+    }
+    this.evictIfNeeded();
+    return texture;
+  }
+
+  private loadImage(entry: Entry, ref: string, opts: LoadOpts): Promise<THREE.Texture> {
     const resolvedUrl = Promise.resolve(ref ? this.resolve(ref) : '');
     // An empty ref is a stage with no texture picked yet: it stays white, with no fetch or warning.
     const file = ref && this.decodesBitmaps ? this.fileFor(entry, ref) : undefined;
@@ -474,7 +522,7 @@ export class TextureCache {
         this.fallbackLoader.load(url, onLoad, undefined, (err) => onError(new TextureFetchError(String(err), true)));
       }
     }));
-    entry.promise = decoded.then((tex) => {
+    return decoded.then((tex) => {
       const image = tex.image;
       // Large bitmaps stream up in strips; small ones upload whole on first use.
       return this.renderer && isBitmap(image) && Math.max(image.width, image.height) > STREAM_MIN_SIZE
@@ -490,7 +538,6 @@ export class TextureCache {
       entry.failed = true;
       throw cause;
     });
-    return entry.promise;
   }
 
   dispose() {

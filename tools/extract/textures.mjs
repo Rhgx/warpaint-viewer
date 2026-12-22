@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 
+import { packMips } from '../lib/dxt.mjs';
 import { encodePNG } from '../lib/png.mjs';
 import { decodeVTF, decodeVTFCubemap, parseVTFHeader } from '../lib/vtf.mjs';
 import { extractBatch, listVPK, MISC_VPK, TEXTURES_VPK } from '../lib/vpk.mjs';
@@ -21,6 +22,7 @@ export async function extractAndDecodeTextures({
   allTextureRefs,
   layerPreviewRefs = new Set(),
   publicDataPath,
+  mipsPath,
   stagingPath,
   vpkChanged = true,
   force = false,
@@ -110,6 +112,11 @@ export async function extractAndDecodeTextures({
       if (!sourceUnchanged) {
         fs.mkdirSync(path.dirname(outputPath), { recursive: true });
         await image.clone().webp({ lossless: true, effort: 4, exact: true }).toFile(outputPath);
+        // For tools/build/game-textures.mjs, which cannot make them from the WebP.
+        const mipsBase = path.join(mipsPath, item.pub.replace(/^textures\//, '').replace(/\.webp$/i, ''));
+        fs.mkdirSync(path.dirname(mipsBase), { recursive: true });
+        for (const part of [1, 2]) fs.rmSync(`${mipsBase}.${part}.dxt`, { force: true });
+        for (const { part, data } of packMips(buffer)) fs.writeFileSync(`${mipsBase}.${part}.dxt`, data);
       }
       if (layerPreviewRefs.has(item.pub)) {
         fs.mkdirSync(path.dirname(thumbnailPath), { recursive: true });

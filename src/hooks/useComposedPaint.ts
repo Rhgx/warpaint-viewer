@@ -213,6 +213,12 @@ interface UseComposedPaintOptions {
   setState: React.Dispatch<React.SetStateAction<ControlsState>>;
 }
 
+/** The size a weapon's paint is composed at. */
+export function compositeDimensions(data: DataSource | null, weaponKey: string): { width: number; height: number } {
+  const weapon = data?.manifest.weapons.find((entry) => entry.key === weaponKey);
+  return { width: weapon?.compositeWidth ?? 1024, height: weapon?.compositeHeight ?? 1024 };
+}
+
 export function useComposedPaint({
   cache,
   suspended = false,
@@ -260,14 +266,15 @@ export function useComposedPaint({
   useEffect(() => {
     if (suspended || interactive || !engineReady || !selectedKit || !state.weaponKey || loadedAssetKey === selectedAssetKey) return;
     if (!selectedKit.weapons.includes(state.weaponKey)) return;
+    const dimensions = compositeDimensions(data, state.weaponKey);
     let cancelled = false;
     resolveRecipe(selectedKit, state.weaponKey, state.team, state.wearIndex).then((recipe) => {
-      if (recipe && !cancelled) compositorRef.current?.prefetchFullSources(applyTextureOverrides(recipe, activeTextureOverrides), state.seed);
+      if (recipe && !cancelled) compositorRef.current?.prefetchFullSources(applyTextureOverrides(recipe, activeTextureOverrides), state.seed, dimensions);
     }).catch((cause: unknown) => {
       console.warn('[warpaint-viewer] source prefetch failed:', cause);
     });
     return () => { cancelled = true; };
-  }, [suspended, interactive, engineReady, selectedKit, resolveRecipe, selectedAssetKey, loadedAssetKey, state.weaponKey, state.team, state.wearIndex, state.seed, activeTextureOverrides, compositorRef]);
+  }, [suspended, interactive, engineReady, data, selectedKit, resolveRecipe, selectedAssetKey, loadedAssetKey, state.weaponKey, state.team, state.wearIndex, state.seed, activeTextureOverrides, compositorRef]);
 
   // Recompose on recipe input changes; the previous texture stays until the new one is ready.
   useEffect(() => {
@@ -275,11 +282,7 @@ export function useComposedPaint({
     const ds = data;
     if (!engineReady || !ds || !selectedKit || !state.weaponKey || loadedAssetKey !== selectedAssetKey) return;
     if (!selectedKit.weapons.includes(state.weaponKey)) return;
-    const weapon = ds.manifest.weapons.find((entry) => entry.key === state.weaponKey);
-    const fullDimensions = {
-      width: weapon?.compositeWidth ?? 1024,
-      height: weapon?.compositeHeight ?? 1024,
-    };
+    const fullDimensions = compositeDimensions(ds, state.weaponKey);
     const interactiveScale = interactive
       ? Math.min(1, INTERACTIVE_COMPOSE_MAX_DIMENSION / Math.max(fullDimensions.width, fullDimensions.height))
       : 1;
@@ -480,7 +483,7 @@ export function useComposedPaint({
           if (!variantRecipe || cancelled) return;
           const key = `${ds.kind}|${selectedKit.id}|${state.weaponKey}|${variant.team}|${variant.wear}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(variantRecipe)}|interactive:0`;
           if (composeCacheRef.current.has(key)) return;
-          await comp.preload(variantRecipe, waitForIdle,
+          await comp.preload(variantRecipe, dimensions, waitForIdle,
             () => cancelled || compositorRef.current !== comp || !allowSpeculativeCompose());
           if (cancelled || compositorRef.current !== comp || !allowSpeculativeCompose()) return;
           await waitForIdle();

@@ -24,6 +24,7 @@ jobs:
           sparse-checkout: |
             /*
             !/public/data/textures/
+            !/texture-mips/
           sparse-checkout-cone-mode: false
 
       - name: Set up Node.js

@@ -444,6 +444,7 @@ async function main() {
       allTextureRefs,
       layerPreviewRefs,
       publicDataPath: PUBLIC_DATA,
+      mipsPath: path.join(ROOT, 'texture-mips'),
       stagingPath: STAGING,
       vpkChanged,
       force: FORCE,
