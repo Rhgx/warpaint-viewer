@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 
-import type { EmitterConfig, ParsedConstraint, ParsedInit, ParsedOp, UnusualSystemDef } from './parse';
+import type { EmitterConfig, ParsedConstraint, ParsedForce, ParsedInit, ParsedOp, UnusualSystemDef } from './parse';
 import type { HitboxJson } from './util';
-import { parseConstraints, parseEmitters, parseInitializers, parseOperators } from './parse';
+import { parseConstraints, parseEmitters, parseFixedOrientation, parseForces, parseInitializers, parseOperators } from './parse';
 import type { ParticleIndex, ParticleSheet } from './util';
 import { colorFromArray, numOr, resolveParticleTexture, warnOnce } from './util';
 import { ControlPoint } from './controlPoint';
 import { applyAdditiveBlending } from './particleRenderer';
 import { applyParticleConstraints } from './constraints';
+import { addForce } from './forces';
 import { biasCurve, lerp, smooth } from './math';
-import { releaseParticleMaterial, takeParticleMaterial } from './particleMaterialPool';
+import { releaseOrientedMaterial, releaseParticleMaterial, takeOrientedMaterial, takeParticleMaterial } from './particleMaterialPool';
 import type { SimParticle } from './simShared';
 import { applyInitializer } from './simInitializers';
 import { DEG2RAD, tmpC1, tmpV1, tmpV2 } from './simShared';
@@ -18,6 +19,9 @@ export { ControlPoint } from './controlPoint';
 export { setParticlePointScale } from './particleRenderer';
 
 const MAX_PARTICLES_CAP = 512;
+// Corner signs of an oriented sprite's quad, in the order its indices expect.
+const QUAD_CORNERS = [-1, -1, 1, -1, -1, 1, 1, 1];
+const accel = new THREE.Vector3();
 
 interface ParticleAttributes {
   readonly position: THREE.BufferAttribute;
@@ -26,13 +30,16 @@ interface ParticleAttributes {
   readonly color: THREE.BufferAttribute;
   readonly frame: THREE.BufferAttribute;
   readonly rotation: THREE.BufferAttribute;
+  readonly yaw: THREE.BufferAttribute;
   readonly uvRect: THREE.BufferAttribute;
 }
 
 export class SystemInstance {
   readonly name: string;
   readonly children: SystemInstance[] = [];
-  points: THREE.Points | null = null;
+  parent: SystemInstance | null = null;
+  // Points for sprites that face the camera, a mesh of quads for a fixed orientation.
+  object: THREE.Points | THREE.Mesh | null = null;
   // Dynamic CP overrides over the effect's shared anchored table, written by the parent's
   // Set-child-control-points op or this system's own Set Control Point Positions op.
   readonly cpOverrides = new Map<number, ControlPoint>();
@@ -45,6 +52,7 @@ export class SystemInstance {
   private colors!: Float32Array;
   private frames!: Float32Array;
   private rotations!: Float32Array;
+  private yaws!: Float32Array;
   private uvRects!: Float32Array;
   // Handles to the geometry's per-particle attributes, flagged for upload each frame.
   private attributes: ParticleAttributes | null = null;
@@ -53,8 +61,13 @@ export class SystemInstance {
   // sprite sheet (only particle/smoke1/smoke1_additive.vmt has one among the extracted VTFs).
   sheet: ParticleSheet | null = null;
 
+  // The control point (-1 for world axes) a fixed orientation follows, null when facing the camera.
+  private readonly orientationCp: number | null;
+  private readonly vertsPerParticle: number;
+
   private inits: ParsedInit[];
   private ops: ParsedOp[];
+  private forces: ParsedForce[];
   private constraints: ParsedConstraint[];
   private emitters: EmitterConfig[];
   private hasKillOp: boolean;
@@ -98,11 +111,15 @@ export class SystemInstance {
     this.geometryToWorld = geometryToWorld;
     this.inits = parseInitializers(def.initializers);
     this.ops = parseOperators(def.operators);
+    this.forces = parseForces(def.forces ?? []);
     this.constraints = parseConstraints(def.constraints ?? []);
     this.emitters = parseEmitters(def.emitters);
     // Source particles only die through decay operators. Systems without one (cool's controller
     // chain, the swirls) hold their population forever once emitted.
     this.hasKillOp = this.ops.some((o) => o.kind === 'lifespanDecay' || o.kind === 'fadeAndKill');
+
+    this.orientationCp = parseFixedOrientation(def.renderers);
+    this.vertsPerParticle = this.orientationCp === null ? 1 : 4;
 
     this.defaultRadius = numOr(def.attributes.radius, 5);
     this.defaultColor = colorFromArray(def.attributes.color) ?? new THREE.Color(1, 1, 1);
@@ -127,6 +144,7 @@ export class SystemInstance {
       baseRadius: this.defaultRadius,
       alphaBase: this.defaultAlpha,
       rotationDeg: 0,
+      yawDeg: 0,
       colorInit: this.defaultColor.clone(),
       rndFadeIn: 0,
       rndFadeOut: 0,
@@ -137,18 +155,19 @@ export class SystemInstance {
     }));
 
     // Missing materials (index.json `missing`) draw nothing, but the simulation still runs for
-    // operators that write child CPs, so only the Points object is skipped.
+    // operators that write child CPs, so only the scene object is skipped.
     const materialRef = def.attributes.material;
     const materialMissing = typeof materialRef === 'string' && particleIndex[materialRef]?.missing === true;
 
     if (def.renderers.length > 0 && this.slotCount > 0 && !materialMissing) {
-      const n = this.slotCount;
+      const n = this.slotCount * this.vertsPerParticle;
       this.positions = new Float32Array(n * 3);
       this.sizes = new Float32Array(n);
       this.alphas = new Float32Array(n);
       this.colors = new Float32Array(n * 3);
       this.frames = new Float32Array(n);
       this.rotations = new Float32Array(n);
+      this.yaws = new Float32Array(n);
       this.uvRects = new Float32Array(n * 4);
       // Default every slot to the full-texture rect so particles on
       // materials without a sheet (or before one resolves) sample normally.
@@ -163,6 +182,7 @@ export class SystemInstance {
         color: new THREE.BufferAttribute(this.colors, 3).setUsage(THREE.DynamicDrawUsage),
         frame: new THREE.BufferAttribute(this.frames, 1).setUsage(THREE.DynamicDrawUsage),
         rotation: new THREE.BufferAttribute(this.rotations, 1).setUsage(THREE.DynamicDrawUsage),
+        yaw: new THREE.BufferAttribute(this.yaws, 1).setUsage(THREE.DynamicDrawUsage),
         uvRect: new THREE.BufferAttribute(this.uvRects, 4),
       };
       this.geometry = new THREE.BufferGeometry();
@@ -175,12 +195,18 @@ export class SystemInstance {
       this.geometry.setAttribute('aUvRect', attributes.uvRect);
       this.attributes = attributes;
 
-      this.material = takeParticleMaterial();
-
-      this.points = new THREE.Points(this.geometry, this.material);
-      this.points.name = name;
-      this.points.frustumCulled = false;
-      this.points.renderOrder = 2;
+      if (this.orientationCp === null) {
+        this.geometry.setAttribute('aYaw', attributes.yaw);
+        this.material = takeParticleMaterial();
+        this.object = new THREE.Points(this.geometry, this.material);
+      } else {
+        this.addQuads(this.geometry);
+        this.material = takeOrientedMaterial();
+        this.object = new THREE.Mesh(this.geometry, this.material);
+      }
+      this.object.name = name;
+      this.object.frustumCulled = false;
+      this.object.renderOrder = 2;
 
       void resolveParticleTexture(def.attributes.material).then(({ texture, frames, additive, sheet }) => {
         if (this.disposed || !this.material) return;
@@ -194,6 +220,40 @@ export class SystemInstance {
         this.sheet = sheet;
       });
     }
+  }
+
+  // The nearest override of a control point along this system's parent chain: Source propagates
+  // SetControlPoint from a collection to its children.
+  findCpOverride(index: number): ControlPoint | undefined {
+    return this.cpOverrides.get(index) ?? this.parent?.findCpOverride(index);
+  }
+
+  private addQuads(geometry: THREE.BufferGeometry) {
+    const corners = new Float32Array(this.slotCount * 8);
+    const indices = new Uint32Array(this.slotCount * 6);
+    for (let i = 0; i < this.slotCount; i++) {
+      const v = i * 4;
+      corners.set(QUAD_CORNERS, i * 8);
+      indices.set([v, v + 1, v + 2, v + 2, v + 1, v + 3], i * 6);
+    }
+    geometry.setAttribute('aCorner', new THREE.BufferAttribute(corners, 2));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  }
+
+  // The quads span the control point's local Y and Z axes, so they face along its X (forward).
+  private updateOrientation() {
+    if (this.orientationCp === null || !this.material) return;
+    const axisX = this.material.uniforms.uAxisX.value as THREE.Vector3;
+    const axisY = this.material.uniforms.uAxisY.value as THREE.Vector3;
+    if (this.orientationCp < 0) {
+      // Source world Y and Z in the Y-up scene.
+      axisX.set(0, 0, 1);
+      axisY.set(0, 1, 0);
+      return;
+    }
+    const quat = this.getCp(this.orientationCp, this).worldQuat;
+    axisX.set(0, 1, 0).applyQuaternion(quat);
+    axisY.set(0, 0, 1).applyQuaternion(quat);
   }
 
   private findDeadSlot(): number {
@@ -212,6 +272,7 @@ export class SystemInstance {
     p.baseRadius = this.defaultRadius;
     p.alphaBase = this.defaultAlpha;
     p.rotationDeg = 0;
+    p.yawDeg = 0;
     p.colorInit.copy(this.defaultColor);
     p.rndFadeIn = Math.random();
     p.rndFadeOut = Math.random();
@@ -249,12 +310,8 @@ export class SystemInstance {
     // flashing at its initializer's spawn point for a frame.
     this.applyConstraints(p);
 
-    if (this.points) {
-      const uvOffset = slotIndex * 4;
-      this.uvRects[uvOffset] = p.uvRect[0];
-      this.uvRects[uvOffset + 1] = p.uvRect[1];
-      this.uvRects[uvOffset + 2] = p.uvRect[2];
-      this.uvRects[uvOffset + 3] = p.uvRect[3];
+    if (this.object) {
+      for (let k = 0; k < this.vertsPerParticle; k++) this.uvRects.set(p.uvRect, (slotIndex * this.vertsPerParticle + k) * 4);
       this.uvRectsDirty = true;
     }
   }
@@ -331,7 +388,9 @@ export class SystemInstance {
         switch (op.kind) {
           case 'movement': {
             const m = op.movement;
-            p.vel.addScaledVector(m.gravity, dt);
+            accel.copy(m.gravity);
+            for (const force of this.forces) addForce(accel, force, p.pos, this.getCp(force.cp, this));
+            p.vel.addScaledVector(accel, dt);
             // Movement Basic drag is a per-tick factor at a 30 Hz reference (vel *= 1 - drag each tick),
             // not a per-second coefficient.
             p.vel.multiplyScalar(Math.pow(Math.max(0, 1 - m.drag), dt * 30));
@@ -410,15 +469,22 @@ export class SystemInstance {
             if (end > start && p.age > start) {
               s = THREE.MathUtils.clamp(1 - (p.age - start) / Math.max(1e-6, end - start), 0, 1);
             }
-            if (s > 0) {
-              if (l.lockRot) {
-                tmpV1.subVectors(p.pos, cp.prevPos).applyQuaternion(cp.deltaQuat).add(cp.worldPos);
-                p.pos.lerp(tmpV1, s);
-                if (s >= 1) p.vel.applyQuaternion(cp.deltaQuat);
-              } else {
-                p.pos.addScaledVector(cp.deltaPos, s);
-              }
+            // Source takes the previous transform at the particle's creation time, so a particle born
+            // this tick, already placed at the moved point, does not follow this tick's move.
+            if (p.systemAgeAtSpawn === this.systemAge) s = 0;
+            followControlPoint(p, cp, s, l.lockRot);
+            break;
+          }
+          case 'lockToBone': {
+            // C_OP_LockToBone keeps a particle at its spawn point on the hitbox it was created on.
+            // The weapon is rigid with its control point, so following that point's motion and
+            // rotation is the same transform. Strength fades between the lifetime fractions.
+            const l = op.lockBone;
+            let s = 1;
+            if (l.fadeEnd > l.fadeStart && lifeFrac > l.fadeStart) {
+              s = THREE.MathUtils.clamp(1 - (lifeFrac - l.fadeStart) / (l.fadeEnd - l.fadeStart), 0, 1);
             }
+            followControlPoint(p, this.getCp(l.cp, this), s, true);
             break;
           }
           case 'rotAxis': {
@@ -478,11 +544,13 @@ export class SystemInstance {
       // for the frame, matching the SDK's constraint pass ordering.
       this.applyConstraints(p);
 
-      this.writeVertex(i, p, p.baseRadius * radiusMult, p.alphaBase * alphaScale, frameColor, p.rotationDeg * DEG2RAD);
+      this.writeVertex(i, p, p.baseRadius * radiusMult, p.alphaBase * alphaScale, frameColor, p.rotationDeg * DEG2RAD, p.yawDeg * DEG2RAD);
     }
 
     // Control-point-writing operators run against the post-tick particle
-    // state, feeding the children that tick right after this system.
+    // state, feeding the children that tick right after this system. Set Control Point Positions
+    // refreshes the point's motion against the pose it ended last tick at, so the children's
+    // Movement Lock to Control Point and Velocity Inherit see this tick's move.
     for (const op of this.ops) {
       if (op.kind === 'setChildCps') {
         const s = op.setChildCps;
@@ -519,17 +587,23 @@ export class SystemInstance {
         for (const e of s.entries) {
           let cp = this.cpOverrides.get(e.cp);
           if (!cp) {
+            const current = this.getCp(e.cp, this);
             cp = this.createDynamicCp(e.cp);
+            cp.worldPos.copy(current.worldPos);
+            cp.worldQuat.copy(current.worldQuat);
+            cp.prime();
             this.cpOverrides.set(e.cp, cp);
           }
           tmpV1.set(e.location[0], e.location[1], e.location[2]);
           if (!s.worldSpace) tmpV1.applyQuaternion(ref.worldQuat);
           cp.worldPos.copy(ref.worldPos).add(tmpV1);
           cp.worldQuat.copy(ref.worldQuat);
+          cp.beginFrame(dt);
         }
       }
     }
 
+    this.updateOrientation();
     if (this.attributes) {
       this.attributes.position.needsUpdate = true;
       this.attributes.size.needsUpdate = true;
@@ -537,6 +611,7 @@ export class SystemInstance {
       this.attributes.color.needsUpdate = true;
       this.attributes.frame.needsUpdate = true;
       this.attributes.rotation.needsUpdate = true;
+      this.attributes.yaw.needsUpdate = true;
       if (this.uvRectsDirty) {
         this.attributes.uvRect.needsUpdate = true;
         this.uvRectsDirty = false;
@@ -546,28 +621,48 @@ export class SystemInstance {
     for (const child of this.children) child.update(dt);
   }
 
-  private writeVertex(i: number, p: SimParticle, radius: number, alpha: number, color: THREE.Color, rotationRad: number) {
+  private writeVertex(i: number, p: SimParticle, radius: number, alpha: number, color: THREE.Color, rotationRad: number, yawRad = 0) {
     if (!this.positions) return;
-    this.positions[i * 3] = p.pos.x;
-    this.positions[i * 3 + 1] = p.pos.y;
-    this.positions[i * 3 + 2] = p.pos.z;
-    this.sizes[i] = radius * 2;
-    this.alphas[i] = alpha;
-    this.colors[i * 3] = color.r;
-    this.colors[i * 3 + 1] = color.g;
-    this.colors[i * 3 + 2] = color.b;
     // One playthrough of the sprite animation per particle lifetime.
     const frameCount = this.material ? (this.material.uniforms.uFrames.value as number) : 1;
-    this.frames[i] = p.lifetime > 0 ? Math.min(frameCount - 1, (p.age / p.lifetime) * frameCount) : 0;
-    this.rotations[i] = rotationRad;
+    const frame = p.lifetime > 0 ? Math.min(frameCount - 1, (p.age / p.lifetime) * frameCount) : 0;
+    const first = i * this.vertsPerParticle;
+    for (let v = first; v < first + this.vertsPerParticle; v++) {
+      this.positions[v * 3] = p.pos.x;
+      this.positions[v * 3 + 1] = p.pos.y;
+      this.positions[v * 3 + 2] = p.pos.z;
+      this.sizes[v] = radius * 2;
+      this.alphas[v] = alpha;
+      this.colors[v * 3] = color.r;
+      this.colors[v * 3 + 1] = color.g;
+      this.colors[v * 3 + 2] = color.b;
+      this.frames[v] = frame;
+      this.rotations[v] = rotationRad;
+      this.yaws[v] = yawRad;
+    }
   }
 
   dispose() {
     this.disposed = true;
     this.geometry?.dispose();
-    if (this.material) releaseParticleMaterial(this.material);
+    if (this.material) {
+      if (this.orientationCp === null) releaseParticleMaterial(this.material);
+      else releaseOrientedMaterial(this.material);
+    }
     for (const child of this.children) child.dispose();
     // Sprite textures are cached at module level and shared across effects;
     // they are intentionally not disposed here.
+  }
+}
+
+// Carries a particle with its control point's motion this tick, weighted by s (0..1).
+function followControlPoint(p: SimParticle, cp: ControlPoint, s: number, withRotation: boolean) {
+  if (s <= 0) return;
+  if (withRotation) {
+    tmpV1.subVectors(p.pos, cp.prevPos).applyQuaternion(cp.deltaQuat).add(cp.worldPos);
+    p.pos.lerp(tmpV1, s);
+    if (s >= 1) p.vel.applyQuaternion(cp.deltaQuat);
+  } else {
+    p.pos.addScaledVector(cp.deltaPos, s);
   }
 }

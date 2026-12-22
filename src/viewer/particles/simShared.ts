@@ -14,6 +14,7 @@ export interface SimParticle {
   baseRadius: number;
   alphaBase: number;
   rotationDeg: number;
+  yawDeg: number;
   colorInit: THREE.Color;
   // Per-particle randomness frozen at spawn so the fade/lock windows do not
   // reshuffle every tick (the SDK derives these from the particle id).

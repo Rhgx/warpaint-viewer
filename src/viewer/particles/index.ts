@@ -147,7 +147,7 @@ export function createUnusualEffect(
         return cp;
       };
       const getCp = (index: number, forSystem: SystemInstance): ControlPoint => {
-        return forSystem.cpOverrides.get(index) ?? anchoredCp(index);
+        return forSystem.findCpOverride(index) ?? anchoredCp(index);
       };
       const createDynamicCp = (index: number): ControlPoint => {
         const src = anchoredCp(index);
@@ -171,7 +171,9 @@ export function createUnusualEffect(
         );
         for (const childName of sysDef.children) {
           const child = build(childName, visited);
-          if (child) instance.children.push(child);
+          if (!child) continue;
+          child.parent = instance;
+          instance.children.push(child);
         }
         return instance;
       };
@@ -183,7 +185,7 @@ export function createUnusualEffect(
       }
       root = built;
       const attach = (sys: SystemInstance) => {
-        if (sys.points) group.add(sys.points);
+        if (sys.object) group.add(sys.object);
         for (const child of sys.children) attach(child);
       };
       attach(root);

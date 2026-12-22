@@ -13,6 +13,7 @@ export interface UnusualSystemDef {
   operators: UnusualFunctionEntry[];
   emitters: UnusualFunctionEntry[];
   renderers: UnusualFunctionEntry[];
+  forces?: UnusualFunctionEntry[];
   constraints?: UnusualFunctionEntry[];
 }
 
@@ -74,7 +75,7 @@ export type ParsedInit =
   | { kind: 'rotationRandom'; rotation: { initial: number; offMin: number; offMax: number; exp: number } }
   | { kind: 'yawFlip'; flipPercent: number }
   | { kind: 'remapScalar'; remap: { inMin: number; inMax: number; outMin: number; outMax: number; scalar: boolean } }
-  | { kind: 'velocityNoise'; noise: { min: [number, number, number]; max: [number, number, number]; local: boolean; cp: number } }
+  | { kind: 'velocityNoise'; noise: { min: [number, number, number]; max: [number, number, number]; local: boolean; cp: number; timeScale: number; timeOffset: number; spatialScale: number; spatialOffset: [number, number, number] } }
   | { kind: 'velocityInherit'; inherit: { cp: number; scale: number } }
   | { kind: 'sequence'; sequenceRange: { min: number; max: number } };
 
@@ -105,11 +106,16 @@ export type ParsedOp =
   | { kind: 'colorFade'; colorFade: { color: THREE.Color; start: number; end: number; ease: boolean } }
   | { kind: 'spin'; spin: { rate: number; stopTime: number; rateMin: number } }
   | { kind: 'lock'; lock: { cp: number; startMin: number; startMax: number; endMin: number; endMax: number; lockRot: boolean } }
+  | { kind: 'lockToBone'; lockBone: { cp: number; fadeStart: number; fadeEnd: number } }
   | { kind: 'rotAxis'; rotAxis: { axis: [number, number, number]; rate: number; cp: number; local: boolean } }
   | { kind: 'oscillate'; oscillate: { field: number; rateMin: [number, number, number]; rateMax: [number, number, number]; freqMin: [number, number, number]; freqMax: [number, number, number]; multiplier: number; startPhase: number } }
   | { kind: 'maintainPath'; maintainPath: { startCp: number; endCp: number; count: number; cohesion: number } }
   | { kind: 'setChildCps'; setChildCps: { firstCp: number; count: number; firstParticle: number } }
   | { kind: 'setCpPositions'; setCpPositions: { entries: Array<{ cp: number; location: [number, number, number] }>; worldSpace: boolean; offsetFromCp: number } };
+
+export type ParsedForce =
+  | { kind: 'pull'; cp: number; amount: number; falloff: number }
+  | { kind: 'twist'; cp: number; axis: [number, number, number]; amount: number; local: boolean };
 
 export interface EmitterConfig {
   mode: 'continuous' | 'instant';
@@ -185,11 +191,10 @@ export function parseInitializers(list: UnusualFunctionEntry[]): ParsedInit[] {
         out.push({ kind: 'rotationRandom', rotation: { initial: numOr(p.rotation_initial, 0), offMin: numOr(p.rotation_offset_min, 0), offMax: numOr(p.rotation_offset_max, 0), exp: numOr(p.rotation_random_exponent, 1) } });
         break;
       case 'rotationyawrandom':
-        // YAW (attribute 12) only affects oriented sprites; the screen-aligned Points path
-        // ignores it, as render_animated_sprites does with orientation 0.
+        // The weapon effects only set a random yaw on sprites fixed to a control point's plane
+        // (orientation_type 3), which ignore it.
         break;
       case 'rotationyawfliprandom':
-        // Yaw flip mirrors the sprite; approximate with a 180 degree roll.
         out.push({ kind: 'yawFlip', flipPercent: numOr(p.flip_percentage, 0.5) });
         break;
       case 'sequencerandom':
@@ -220,8 +225,8 @@ export function parseInitializers(list: UnusualFunctionEntry[]): ParsedInit[] {
         break;
       }
       case 'velocitynoise':
-        // The SDK samples curl noise; a per-particle random draw in the same box keeps the
-        // population statistics without the noise field.
+        // C_INIT_InitialVelocityNoise samples smooth noise over creation time and spawn position, so
+        // particles spawned close together leave in nearly the same direction.
         out.push({
           kind: 'velocityNoise',
           noise: {
@@ -229,6 +234,10 @@ export function parseInitializers(list: UnusualFunctionEntry[]): ParsedInit[] {
             max: arrOr3(p.output_maximum, [0, 0, 0]),
             local: boolOr(p['apply_velocity_in_local_space_(0/1)'], false),
             cp: numOr(p.control_point_number, 0),
+            timeScale: numOr(p.time_noise_coordinate_scale, 1),
+            timeOffset: numOr(p.time_coordinate_offset, 0),
+            spatialScale: numOr(p.spatial_noise_coordinate_scale, 0.01),
+            spatialOffset: arrOr3(p.spatial_coordinate_offset, [0, 0, 0]),
           },
         });
         break;
@@ -350,6 +359,16 @@ export function parseOperators(list: UnusualFunctionEntry[]): ParsedOp[] {
           },
         });
         break;
+      case 'movementlocktobone':
+        out.push({
+          kind: 'lockToBone',
+          lockBone: {
+            cp: numOr(p.control_point_number, 0),
+            fadeStart: numOr(p.lifetime_fade_start, 0),
+            fadeEnd: numOr(p.lifetime_fade_end, 0),
+          },
+        });
+        break;
       case 'movementrotateparticlearoundaxis':
         out.push({
           kind: 'rotAxis',
@@ -420,6 +439,41 @@ export function parseOperators(list: UnusualFunctionEntry[]): ParsedOp[] {
     }
   }
   return out;
+}
+
+// Forces only act through Movement Basic, which sums them into its acceleration each tick.
+export function parseForces(list: UnusualFunctionEntry[]): ParsedForce[] {
+  const out: ParsedForce[] = [];
+  for (const entry of list) {
+    const p = normalizeParams(entry.params);
+    switch (normName(entry.functionName)) {
+      case 'pulltowardscontrolpoint':
+        out.push({ kind: 'pull', cp: numOr(p.control_point_number, 0), amount: numOr(p.amount_of_force, 0), falloff: numOr(p.falloff_power, 2) });
+        break;
+      case 'twistaroundaxis':
+        out.push({
+          kind: 'twist',
+          cp: numOr(p.control_point_number, 0),
+          axis: arrOr3(p.twist_axis, [0, 0, 1]),
+          amount: numOr(p.amount_of_force, 0),
+          local: boolOr(p['object_local_space_axis_0/1'], false),
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
+// orientation_type 3 fixes a sprite in the plane its control point faces along (-1 is the world's
+// axes). Returns that control point, or null for sprites that face the camera.
+export function parseFixedOrientation(renderers: UnusualFunctionEntry[]): number | null {
+  for (const entry of renderers) {
+    const p = normalizeParams(entry.params);
+    if (numOr(p.orientation_type, 0) === 3) return numOr(p.orientation_control_point, -1);
+  }
+  return null;
 }
 
 // C_OP_ConstrainDistanceToPath is the motion model for the energy orb (streams from a

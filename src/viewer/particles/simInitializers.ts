@@ -6,6 +6,7 @@ import type { ParsedInit } from './parse';
 import type { SystemInstance } from './sim';
 import type { SimParticle } from './simShared';
 import { lerp, lerpExp, randInUnitBall } from './math';
+import { noise3 } from './noise';
 import { tmpV1, tmpV2, tmpV3 } from './simShared';
 
 export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemInstance): ControlPoint | null {
@@ -124,7 +125,8 @@ export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemI
       p.rotationDeg = init.rotation.initial + lerpExp(init.rotation.offMin, init.rotation.offMax, init.rotation.exp);
       break;
     case 'yawFlip':
-      if (Math.random() < init.flipPercent) p.rotationDeg += 180;
+      // C_INIT_RandomYawFlip turns the sprite about its up axis, which mirrors it left to right.
+      if (Math.random() < init.flipPercent) p.yawDeg += 180;
       break;
     case 'sequence': {
       // C_INIT_RandomSequence: pick a random index in [sequence_min, sequence_max] and wrap it
@@ -151,17 +153,23 @@ export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemI
       const span = Math.max(1e-6, r.inMax - r.inMin);
       const t = THREE.MathUtils.clamp((p.systemAgeAtSpawn - r.inMin) / span, 0, 1);
       const v = lerp(r.outMin, r.outMax, t);
-      if (r.scalar) p.rotationDeg *= v;
-      else p.rotationDeg += v;
+      // C_INIT_RemapScalar replaces the output unless it scales the initial value.
+      p.rotationDeg = r.scalar ? p.rotationDeg * v : v;
       break;
     }
     case 'velocityNoise': {
       const n = init.noise;
       const cp = host.getCp(n.cp, host);
+      // One noise sample per axis, each from the same coordinate turned around so the axes differ.
+      // Source spatial coordinates are scene (x, z, y).
+      const time = p.systemAgeAtSpawn * n.timeScale + n.timeOffset;
+      const x = (p.pos.x + n.spatialOffset[0]) * n.spatialScale + time;
+      const y = (p.pos.z + n.spatialOffset[1]) * n.spatialScale + time;
+      const z = (p.pos.y + n.spatialOffset[2]) * n.spatialScale + time;
       tmpV1.set(
-        lerp(n.min[0], n.max[0], Math.random()),
-        lerp(n.min[1], n.max[1], Math.random()),
-        lerp(n.min[2], n.max[2], Math.random()),
+        lerp(n.min[0], n.max[0], (noise3(x, y, z) + 1) / 2),
+        lerp(n.min[1], n.max[1], (noise3(z + 17.3, x, y) + 1) / 2),
+        lerp(n.min[2], n.max[2], (noise3(y, z + 41.9, x) + 1) / 2),
       );
       if (n.local) tmpV1.applyQuaternion(cp.worldQuat);
       else tmpV1.set(tmpV1.x, tmpV1.z, tmpV1.y);
