@@ -51,6 +51,11 @@ repository variable `TEXTURE_URL` is configured:
 - `deploy-textures.yml` deploys `public/data/textures/` to Cloudflare Pages
   whenever files under `public/data/textures/**` change (or via manual
   `workflow_dispatch`).
+- The same workflow runs `tools/build/small-textures.mjs` to add lossless 512
+  and 1024 px copies (`textures-512/`, `textures-1024/`). Only the showcase
+  board loads them, and they hold exactly the pixels the browser would get by
+  shrinking the full files, so the board looks the same but downloads far less.
+  Where a copy is missing, the board shrinks the full file itself.
 - `deploy-pages.yml` checks out the repository without `public/data/textures/`
   and passes `VITE_TEXTURE_URL` at build time so `src/data/loader.ts` points
   texture fetches at Cloudflare Pages.

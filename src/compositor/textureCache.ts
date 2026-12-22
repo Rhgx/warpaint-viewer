@@ -22,7 +22,7 @@ interface Entry {
   transientFailure: boolean;
   // Decoded by this entry alone (THREE.Cache is off), so it is the bitmap's only owner.
   bitmap?: ImageBitmap;
-  /** The downloaded file, kept until the full texture is up so smaller copies decode from it. */
+  /** The full file, once something needs it; kept until the full texture is up so smaller copies decode from it. */
   file?: Promise<Blob>;
   /** Downscaled copies for small composites, by size. */
   tiers: Map<number, Promise<THREE.Texture>>;
@@ -257,8 +257,9 @@ export class TextureCache {
   /** Streams large uploads when present; without one, textures upload on first use. */
   private renderer: THREE.WebGLRenderer | null;
   private onTransientError: ((ref: string, cause: unknown) => void) | undefined;
+  private smallUrl: ((url: string, size: number) => string | null) | undefined;
 
-  constructor(resolve: TextureResolver, budgetBytes = textureCacheBudgetBytes(), metadata: Record<string, TextureMetadata> = {}, metadataResolver?: (ref: string) => Partial<TextureMetadata> | undefined, maxAnisotropy = 1, renderer: THREE.WebGLRenderer | null = null, onTransientError?: (ref: string, cause: unknown) => void) {
+  constructor(resolve: TextureResolver, budgetBytes = textureCacheBudgetBytes(), metadata: Record<string, TextureMetadata> = {}, metadataResolver?: (ref: string) => Partial<TextureMetadata> | undefined, maxAnisotropy = 1, renderer: THREE.WebGLRenderer | null = null, onTransientError?: (ref: string, cause: unknown) => void, smallUrl?: (url: string, size: number) => string | null) {
     this.renderer = renderer;
     this.resolve = resolve;
     this.budget = budgetBytes;
@@ -267,6 +268,7 @@ export class TextureCache {
     // Cap anisotropy at 8, and never above what the renderer supports.
     this.maxAnisotropy = Math.max(1, Math.min(8, maxAnisotropy));
     this.onTransientError = onTransientError;
+    this.smallUrl = smallUrl;
   }
 
   keyFor(ref: string, opts: LoadOpts = {}): string {
@@ -317,21 +319,20 @@ export class TextureCache {
   }
 
   /**
-   * A copy `size` px square, decoded straight from the file: all a small
-   * composite needs. It does not start the full texture; once that is up, it is
-   * returned instead.
+   * A copy `size` px square: all a small composite needs. It comes from the
+   * ready-made small file where there is one, else straight from the full file. It
+   * does not start the full texture; once that is up, it is returned instead.
    */
   loadTier(ref: string, size: number, opts: LoadOpts = {}): Promise<THREE.Texture> {
     const entry = this.entryFor(ref, opts);
     const renderer = this.renderer;
-    const file = entry.file;
-    if (!renderer || !file || entry.settled) return this.load(ref, opts);
+    if (!renderer || !ref || !this.decodesBitmaps || entry.settled) return this.load(ref, opts);
     const existing = entry.tiers.get(size);
     if (existing) return existing;
     const tier = (async () => {
       // Decode from the file, not by resizing the full bitmap: browsers decode files off
       // the main thread but resize bitmaps on it. Square is fine; the compositor samples by UV.
-      const small = await createImageBitmap(await file, {
+      const decode = (file: Blob) => createImageBitmap(file, {
         resizeWidth: size,
         resizeHeight: size,
         // Group maps hold region ids, which must not blend into each other.
@@ -340,6 +341,12 @@ export class TextureCache {
         premultiplyAlpha: 'none',
         colorSpaceConversion: 'none',
       });
+      // The small file decodes to the same pixels as shrinking the full one here (see
+      // tools/build/small-textures.mjs). Region ids are picked, not averaged, so they need the full file.
+      const smallUrl = entry.file || opts.nearest ? null : this.smallUrl?.(await this.resolve(ref), size);
+      const small = await (smallUrl
+        ? fetchTextureBlob(smallUrl).then(decode).catch(() => this.fileFor(entry, ref).then(decode))
+        : this.fileFor(entry, ref).then(decode));
       entry.tierBitmaps.push(small);
       const texture = new THREE.Texture(small);
       this.configure(texture, ref, opts);
@@ -383,7 +390,7 @@ export class TextureCache {
     tex.needsUpdate = true;
   }
 
-  /** The cache entry for a source, fetching its file on first use; LRU-touched. */
+  /** The cache entry for a source; LRU-touched. */
   private entryFor(ref: string, opts: LoadOpts): Entry {
     const key = this.keyFor(ref, opts);
     const existing = this.cache.get(key);
@@ -408,11 +415,13 @@ export class TextureCache {
       tiers: new Map(),
       tierBitmaps: [],
     };
-    // An empty ref is a stage with no texture picked yet: it stays white, with no fetch
-    // or warning. The file is fetched up front so smaller copies can decode from it.
-    entry.file = ref && this.decodesBitmaps ? Promise.resolve(this.resolve(ref)).then((url) => fetchTextureBlob(url)) : undefined;
     this.cache.set(key, entry);
     return entry;
+  }
+
+  private fileFor(entry: Entry, ref: string): Promise<Blob> {
+    entry.file ??= Promise.resolve(this.resolve(ref)).then((url) => fetchTextureBlob(url));
+    return entry.file;
   }
 
   load(ref: string, opts: LoadOpts = {}): Promise<THREE.Texture> {
@@ -420,7 +429,8 @@ export class TextureCache {
     if (entry.promise) return entry.promise;
     entry.fullStarted = true;
     const resolvedUrl = Promise.resolve(ref ? this.resolve(ref) : '');
-    const file = entry.file;
+    // An empty ref is a stage with no texture picked yet: it stays white, with no fetch or warning.
+    const file = ref && this.decodesBitmaps ? this.fileFor(entry, ref) : undefined;
     const decoded = resolvedUrl.then((url) => new Promise<THREE.Texture>((resolve) => {
       const onLoad = (tex: THREE.Texture) => {
         this.configure(tex, ref, opts);

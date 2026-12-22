@@ -400,7 +400,13 @@ const HOOK = readFileSync(new URL('./pageHook.js', import.meta.url), 'utf8');
 
 if (BUILD) await buildSite();
 if (BUILD_ONLY) process.exit(0);
-const site = await startSite({ siteDir: () => siteFor(current), publicDir: resolve('public'), appPort: APP_PORT, texturePort: TEXTURE_PORT, certDir: join(OUT, 'cert') });
+// The small copies deploy-textures.yml makes. Delete the folder after changing textures.
+const SMALL = join(OUT, 'small');
+if (!existsSync(SMALL)) {
+  const made = spawnSync(process.execPath, ['tools/build/small-textures.mjs', 'public/data/textures', join(SMALL, 'data')], { stdio: 'inherit' });
+  if (made.status !== 0) throw new Error('could not make the small textures');
+}
+const site = await startSite({ siteDir: () => siteFor(current), publicDir: resolve('public'), smallDir: SMALL, appPort: APP_PORT, texturePort: TEXTURE_PORT, certDir: join(OUT, 'cert') });
 
 const raw = [];
 let gpu = null;

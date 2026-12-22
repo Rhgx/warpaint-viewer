@@ -34,6 +34,8 @@ export interface CompositorOptions {
   textureMetadata?: Record<string, TextureMetadata>;
   textureMetadataResolver?: (ref: string) => Partial<TextureMetadata> | undefined;
   onTransientTextureError?: (ref: string, cause: unknown) => void;
+  /** URL of a ready-made `size` px copy of the texture at `url`, or null when there is none. */
+  smallTextureUrl?: (url: string, size: number) => string | null;
 }
 
 export interface ComposeDimensions {
@@ -104,6 +106,7 @@ export class Compositor {
       this.renderer.capabilities.getMaxAnisotropy(),
       this.renderer,
       opts.onTransientTextureError,
+      opts.smallTextureUrl,
     );
     this.latestCompose = new LatestComposeScheduler({
       enqueue: (work) => this.enqueue(work),

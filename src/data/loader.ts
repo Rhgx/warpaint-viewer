@@ -49,6 +49,16 @@ export function joinData(rel: string): string {
   return `${rel.startsWith('textures/') ? TEXTURE_ROOT : DATA_ROOT}/${rel}`;
 }
 
+/**
+ * A shipped texture's pre-shrunk copy, or null when there is none. Only the texture host has them:
+ * deploy-textures.yml makes them with tools/build/small-textures.mjs.
+ */
+export function smallTextureUrl(url: string, size: number): string | null {
+  const full = `${TEXTURE_ROOT}/textures/`;
+  if (TEXTURE_ROOT === DATA_ROOT || !url.startsWith(full) || (size !== 512 && size !== 1024)) return null;
+  return `${TEXTURE_ROOT}/textures-${size}/${url.slice(full.length)}`;
+}
+
 // One per-kit recipe file: every variant's stage tree, deduplicated, plus a
 // lookup from variant key ("<weaponKey>_<team>[_w<n>]") to a `trees` index.
 interface RecipeBundle {

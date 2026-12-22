@@ -65,10 +65,11 @@ function listen(server, port) {
 }
 
 /**
- * Serves the build at /warpaint-viewer/ with public/ behind it, and public/data/textures from the texture origin.
+ * Serves the build at /warpaint-viewer/ with public/ behind it, and public/data/textures from the texture origin
+ * along with the small copies in smallDir.
  * The build leaves out public/ so that a new build takes seconds instead of copying 1.2 GB.
  */
-export async function startSite({ siteDir, publicDir, appPort, texturePort, certDir }) {
+export async function startSite({ siteDir, publicDir, smallDir, appPort, texturePort, certDir }) {
   const { key, cert, spkiHash } = certificate(certDir);
   const gzipped = new Map();
 
@@ -146,7 +147,7 @@ export async function startSite({ siteDir, publicDir, appPort, texturePort, cert
   });
   const textures = createSecureServer({ key, cert, allowHTTP1: true }, (req, res) => {
     req.url = `/data${req.url}`;
-    respond(req, res, [publicDir], 'public, max-age=14400, must-revalidate').catch((cause) => failure(res, cause));
+    respond(req, res, [publicDir, smallDir], 'public, max-age=14400, must-revalidate').catch((cause) => failure(res, cause));
   });
   await listen(app, appPort);
   await listen(textures, texturePort);

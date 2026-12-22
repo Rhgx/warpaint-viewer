@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
+import type { WebGLRenderer } from 'three';
 import { TextureCache } from '../../../src/compositor/textureCache';
 
 afterEach(() => {
@@ -43,6 +44,23 @@ test('evicted bitmaps are closed, pinned ones keep their image', async () => {
   cache.dispose();
   await flush();
   assert.equal(bitmaps.get('c')!.close.mock.calls.length, 1);
+});
+
+test('small copies load their own file, and shrink the full one where it is missing', async () => {
+  const fetched: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    fetched.push(url);
+    return url === 'small/b' ? { ok: false, status: 404 } : { ok: true, status: 200, blob: async () => new Blob([url]) };
+  });
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 4, height: 4, close: vi.fn() }));
+  const renderer = { initTexture: vi.fn() } as unknown as WebGLRenderer;
+  const cache = new TextureCache((ref) => `full/${ref}`, 1024, {}, undefined, 1, renderer, undefined, (url) => url.replace('full', 'small'));
+
+  await cache.loadTier('a', 512);
+  assert.deepEqual(fetched, ['small/a']);
+  await cache.loadTier('b', 512);
+  assert.deepEqual(fetched, ['small/a', 'small/b', 'full/b']);
+  cache.dispose();
 });
 
 test('transient texture failures retry, notify caller, and recover on later loads', async () => {

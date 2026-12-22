@@ -12,6 +12,7 @@ import { createTf2Uniforms } from '../viewer/materialConfig';
 import { DEFAULT_KILLS, supportsStatClock } from '../data/statClock';
 import { StatClock } from '../viewer/statClock';
 import { loadEditorEnvCube, makeEnvCube } from '../viewer/env';
+import { smallTextureUrl } from '../data/loader';
 import type { WeaponEntry } from '../data/types';
 import type { LayoutPacking, LayoutRows } from './layouts';
 import { POSE_RIGS, WEAPON_PARTS, defaultPose, isRigged, partOf, type RestBone } from './poseRigs';
@@ -177,6 +178,7 @@ export class ShowcaseBoard {
       size: 1024,
       textureMetadata: options.textureMetadata,
       textureMetadataResolver: options.textureMetadataResolver,
+      smallTextureUrl,
     });
 
     this.#boardPaints = new BoardPaints({
