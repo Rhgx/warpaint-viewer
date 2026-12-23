@@ -777,7 +777,7 @@ function MainApp() {
         />
       </aside>
       <main className="relative col-2 flex min-h-0 min-w-0 flex-col mobile:col-1 mobile:pb-(--mobile-tabstrip-bottom)">
-        {boardDrop.dragging && (
+        {boardDrop.dragging && !workbenchOpen && (
           <DropHint data-slot="viewer-drop-hint" className="fixed inset-0 z-50">Drop a {LAYOUT_FILE_EXTENSION} file to open it on the Showcase Board.</DropHint>
         )}
         {/* The handles centre on this box rather than on main, which also holds the drawer. */}
@@ -927,7 +927,7 @@ function MainApp() {
                 packageGeneration={packageGeneration}
                 loading={editorLoading}
                 open={workbenchOpen}
-                initialOverrides={assetOverrides}
+                overrides={assetOverrides}
                 onChange={(overrides) => {
                   resetComposeKey();
                   setAssetOverrideCache((cache) => ({ ...cache, [assetOverrideScope]: overrides }));

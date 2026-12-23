@@ -1,12 +1,19 @@
 /// <reference lib="webworker" />
 
 import { TGALoader } from 'three/addons/loaders/TGALoader.js';
+import { decodePsd } from './psd';
 import { encodeTgaPixels, mergeAlphaPixels } from './texturePixels';
 
 interface DecodeTgaRequest {
   id: number;
   kind: 'decode-tga';
   bytes: ArrayBuffer;
+}
+
+interface DecodePsdRequest {
+  id: number;
+  kind: 'decode-psd';
+  file: Blob;
 }
 
 interface MergeAlphaRequest {
@@ -16,7 +23,7 @@ interface MergeAlphaRequest {
   alpha: Blob;
 }
 
-type ProcessingRequest = DecodeTgaRequest | MergeAlphaRequest;
+type ProcessingRequest = DecodeTgaRequest | DecodePsdRequest | MergeAlphaRequest;
 
 class UnsupportedProcessingError extends Error {
   readonly code = 'unsupported';
@@ -69,7 +76,10 @@ self.onmessage = (event: MessageEvent<ProcessingRequest>) => {
   void (async () => {
     try {
       if (event.data.kind === 'decode-tga') await decodeTga(event.data);
-      else await mergeAlpha(event.data);
+      else if (event.data.kind === 'decode-psd') {
+        const png = await decodePsd(event.data.file);
+        self.postMessage({ id: event.data.id, ok: true, png }, [png]);
+      } else await mergeAlpha(event.data);
     } catch (cause) {
       fail(event.data.id, cause);
     }

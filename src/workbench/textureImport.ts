@@ -1,9 +1,9 @@
 import { encodeRgbaPng } from '../source/png';
-import { encodeTgaPixels, mergeAlphaPixels } from './texturePixels';
+import { decodePsd, readPsdLayout } from './psd';
+import { encodeTgaPixels, MAX_TEXTURE_PIXELS, mergeAlphaPixels } from './texturePixels';
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
-const MAX_VTF_PIXELS = 16 * 1024 * 1024;
-const SUPPORTED_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'tga', 'vtf'];
+const SUPPORTED_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'tga', 'vtf', 'psd'];
 
 interface WorkerSuccess {
   id: number;
@@ -156,7 +156,7 @@ async function decodeVtf(file: File): Promise<string> {
   const { decodeVtfToPng, VtfDecodeError } = await import('../source/vtfDecode');
   try {
     const decoded = await decodeVtfToPng(bytes, {
-      maxPixels: MAX_VTF_PIXELS,
+      maxPixels: MAX_TEXTURE_PIXELS,
       limitDescription: '16 megapixel import limit',
     });
     return sourceFromPng(decoded.png);
@@ -176,26 +176,42 @@ async function decodeVtf(file: File): Promise<string> {
   }
 }
 
-export function fileExtension(file: File): string {
+export function fileExtension(file: Pick<File, 'name'>): string {
   return file.name.split('.').pop()?.toLowerCase() ?? '';
+}
+
+export const isTextureFileName = (name: string) => SUPPORTED_EXTENSIONS.includes(fileExtension({ name }));
+
+async function readPsd(file: File) {
+  const { alpha } = await readPsdLayout(file);
+  const png = await processInWorker({ kind: 'decode-psd', file }, [], () => decodePsd(file));
+  return {
+    dataUrl: await sourceFromPng(png),
+    fileName: file.name,
+    isTga: false,
+    hasEmbeddedAlpha: alpha !== null,
+    alphaName: alpha?.name,
+  };
 }
 
 export async function readTexture(file: File, alphaOnly = false) {
   const extension = fileExtension(file);
   if (
     !SUPPORTED_EXTENSIONS.includes(extension) ||
-    (alphaOnly && extension === 'tga')
+    (alphaOnly && (extension === 'tga' || extension === 'psd'))
   ) {
     throw new Error(
       alphaOnly
         ? 'Choose a PNG, JPG, or WebP alpha mask.'
-        : 'Choose a PNG, JPG, WebP, TGA, or VTF texture.',
+        : 'Choose a PNG, JPG, WebP, TGA, VTF, or PSD texture.',
     );
   }
   if (alphaOnly && extension === 'vtf')
     throw new Error(
       'VTF textures contain their own alpha channel and cannot be used as a separate alpha mask.',
     );
+  // Exempt from the size limit: only the flattened image is read, never the layers.
+  if (extension === 'psd') return readPsd(file);
   if (file.size > MAX_FILE_BYTES)
     throw new Error('Files must be 32 MB or smaller.');
   return {
@@ -204,7 +220,8 @@ export async function readTexture(file: File, alphaOnly = false) {
         ? await decodeTga(file)
         : extension === 'vtf'
           ? await decodeVtf(file)
-          : await sourceFromBlob(file),
+          // Copied, as the browser stops reading a file once it changes on disk.
+          : await sourceFromBlob(new Blob([await file.arrayBuffer()], { type: file.type })),
     fileName: file.name,
     isTga: extension === 'tga',
     hasEmbeddedAlpha: extension === 'tga' || extension === 'vtf',

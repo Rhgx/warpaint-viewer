@@ -2,15 +2,15 @@ import { ImageUp, Plus, Trash2 } from 'lucide-react';
 import { EDITOR_BUTTON, STICKER_THUMB } from '../editor/editorStyles';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
-import { referenceLabel, TEXTURE_FILE_ACCEPT } from './workbenchLabels';
+import type { PickedTexture } from '../../workbench/textureLink';
+import { TexturePickButton } from './TexturePickButton';
+import { referenceLabel } from './workbenchLabels';
 import { StickerVariantWeightInput } from './StickerVariantWeightInput';
 import type { WorkbenchSticker, WorkbenchStickerVariant } from './workbenchTypes';
 
 export function StickerVariantList({
   sticker,
   variants,
-  variantFileRef,
-  variantReplaceIndexRef,
   actionsRef,
   pickerOpen,
   pickerPurpose,
@@ -19,13 +19,11 @@ export function StickerVariantList({
 }: {
   sticker: WorkbenchSticker;
   variants: readonly WorkbenchStickerVariant[];
-  variantFileRef: { current: HTMLInputElement | null };
-  variantReplaceIndexRef: { current: number | null };
   actionsRef: { current: HTMLDivElement | null };
   pickerOpen: boolean;
   pickerPurpose: 'sticker' | 'variant';
   onTogglePicker: (purpose: 'sticker' | 'variant') => void;
-  onReplaceVariantImage: (index: number, file: File) => void;
+  onReplaceVariantImage: (index: number, picked: PickedTexture) => void;
 }) {
   const total = variants.reduce((sum, variant) => sum + variant.weight, 0);
   const weightsEqual = variants.every((variant) => variant.weight === variants[0]?.weight);
@@ -64,19 +62,16 @@ export function StickerVariantList({
                 ? <span className="flex-none text-10 font-[650] text-accent" title="Shown in the sticker editor">Previewing</span>
                 : variant.picked && <span className="flex-none text-10 font-[650] text-accent" title="Drawn for the current seed">Picked</span>}
             </span>
-            <Button
+            <TexturePickButton
               size="icon"
               className="col-start-4 row-start-2"
               title="Replace this variant's image"
               aria-label="Replace this variant's image"
               disabled={!variant.baseReference}
-              onClick={() => {
-                variantReplaceIndexRef.current = variant.index;
-                variantFileRef.current?.click();
-              }}
+              onPick={(picked) => onReplaceVariantImage(variant.index, picked)}
             >
               <ImageUp size={12} />
-            </Button>
+            </TexturePickButton>
             <span
               className="col-start-2 row-start-2 min-w-0 truncate text-10 text-dim tabular-nums"
               title={`Weight ${variant.weight} of ${total} total`}
@@ -102,18 +97,6 @@ export function StickerVariantList({
           </div>
         );
       })}
-      <input
-        ref={variantFileRef}
-        type="file"
-        accept={TEXTURE_FILE_ACCEPT}
-        hidden
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          const index = variantReplaceIndexRef.current;
-          event.currentTarget.value = '';
-          if (file && index !== null) onReplaceVariantImage(index, file);
-        }}
-      />
       {/* Add Variant and Equal Weights share one row, so each gets half the inspector. The picker opens beside this row, so that it clears the list. */}
       <div ref={actionsRef} className="mt-1 grid grid-cols-2 gap-1.25 border-t border-border pt-2">
         <Button

@@ -63,8 +63,8 @@ As you change the war paint, weapon, wear, team, seed, sheen, unusual effect,
 lighting preset, projection, field of view, or Stat Clock, the viewer encodes
 the current selection into the URL fragment (`#v=...`). Copying the address bar
 produces a shareable link, and pasting a `#v=` link into an already-open tab
-updates the viewer immediately without reloading the page. Imported custom war
-paints live only in memory and are excluded from share links.
+updates the viewer immediately without reloading the page. Share links exclude
+imported war paints and texture replacements.
 
 ## First Person
 

@@ -1,11 +1,14 @@
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+
 import type { TextureMetadata } from '../../data/types';
 import { texturePublicPath } from '../../protodefs/values';
 import { mergeAlpha, loadImage, readTexture } from '../../workbench/textureImport';
 import { revokeReleasedAssetUrls, revokeTextureUrl } from '../../workbench/assetUrls';
+import type { PickedTexture, TextureLink } from '../../workbench/textureLink';
 import type { WarpaintAssetOverrides, WarpaintAssetState } from '../../workbench/types';
 import { referenceStem } from './workbenchLabels';
 import type { WorkbenchEditor } from './workbenchTypes';
+import { useLinkedTextures } from './useLinkedTextures';
 
 export function useWorkbenchAssetEdits({
   slots,
@@ -13,27 +16,44 @@ export function useWorkbenchAssetEdits({
   editor,
   onChange,
   onResetAll,
-  setAssets,
+  overrides,
   setErrors,
   setBusy,
-  assetsRef,
-  revisionRef,
 }: {
   slots: readonly { ref: string }[];
   textureMetadata: Record<string, TextureMetadata> | undefined;
   editor: WorkbenchEditor | undefined;
   onChange: (overrides: WarpaintAssetOverrides) => void;
   onResetAll?: () => void;
-  setAssets: Dispatch<SetStateAction<Record<string, WarpaintAssetState>>>;
+  overrides: WarpaintAssetOverrides;
   setErrors: Dispatch<SetStateAction<Record<string, string>>>;
   setBusy: Dispatch<SetStateAction<Record<string, boolean>>>;
-  assetsRef: { current: Record<string, WarpaintAssetState> };
-  revisionRef: { current: number };
 }) {
+  // Async imports read and commit edits after awaits, ahead of the next render.
+  const assetsRef = useRef(overrides.assets);
+  const revisionRef = useRef(overrides.revision);
+  // The import each slot is waiting for. An older one, or one whose slot was reset meanwhile, is dropped.
+  const importsRef = useRef(new Map<string, symbol>());
+
+  useLayoutEffect(() => {
+    if (assetsRef.current === overrides.assets) return;
+    // The app cleared the edits, as when a package is mounted.
+    assetsRef.current = overrides.assets;
+    importsRef.current.clear();
+    setErrors({});
+  }, [overrides.assets, setErrors]);
+
+  useEffect(() => {
+    const imports = importsRef.current;
+    return () => imports.clear();
+  }, []);
+
+  // Keyed by id, so that saving the same file twice is announced twice.
+  const [announcement, setAnnouncement] = useState({ id: 0, text: '' });
+
   const commit = (next: Record<string, WarpaintAssetState>) => {
     const previous = assetsRef.current;
     assetsRef.current = next;
-    setAssets(next);
     revisionRef.current += 1;
     onChange({ revision: revisionRef.current, assets: next });
     revokeReleasedAssetUrls(previous, next);
@@ -72,8 +92,13 @@ export function useWorkbenchAssetEdits({
     ref: string,
     file: File | undefined,
     alphaOnly: boolean,
-  ): Promise<string> => {
+    link?: TextureLink,
+  ): Promise<string | null> => {
     if (!file) return '';
+    const importKey = alphaOnly ? `${ref}|alpha` : ref;
+    const importId = Symbol(importKey);
+    importsRef.current.set(importKey, importId);
+    const isCurrent = () => importsRef.current.get(importKey) === importId;
     setSlotError(ref, '');
     setBusy((current) => ({ ...current, [ref]: true }));
     let importedSource: string | undefined;
@@ -89,27 +114,47 @@ export function useWorkbenchAssetEdits({
           }
         : {
             ...current,
-            color: read,
+            color: { ...read, link },
             alpha: read.hasEmbeddedAlpha ? undefined : current.alpha,
           };
-      commit({ ...assetsRef.current, [ref]: await rebuild(nextAsset) });
+      const rebuilt = await rebuild(nextAsset);
+      if (!isCurrent()) {
+        if (rebuilt.output !== rebuilt.color?.dataUrl) revokeTextureUrl(rebuilt.output);
+        return null;
+      }
+      // Spread after the wait, or another slot that finished meanwhile would be lost.
+      commit({ ...assetsRef.current, [ref]: rebuilt });
       committed = true;
+      setAnnouncement(({ id }) => ({ id: id + 1, text: `${read.fileName} loaded` }));
       return '';
     } catch (cause) {
-      if (!committed) revokeTextureUrl(importedSource);
+      if (!isCurrent()) return null;
       const message = cause instanceof Error
         ? cause.message
         : 'The file could not be imported.';
       setSlotError(ref, message);
       return message;
     } finally {
-      setBusy((current) => {
-        const next = { ...current };
-        delete next[ref];
-        return next;
-      });
+      if (!committed) revokeTextureUrl(importedSource);
+      if (isCurrent()) importsRef.current.delete(importKey);
+      if (!importsRef.current.has(ref) && !importsRef.current.has(`${ref}|alpha`)) {
+        setBusy((current) => {
+          const next = { ...current };
+          delete next[ref];
+          return next;
+        });
+      }
     }
   };
+
+  const updateTexture = (ref: string, { file, link }: PickedTexture) => updateFile(ref, file, false, link);
+
+  useLinkedTextures({
+    assetsRef,
+    isImporting: (ref) => importsRef.current.has(ref),
+    onChanged: updateTexture,
+    onMissing: (ref, fileName) => setSlotError(ref, `${fileName} is missing or can no longer be read. Keeping the last texture.`),
+  });
 
   // Shared artwork gets a fresh reference so only the chosen use changes.
   // An image this editor already split off is replaced in place.
@@ -126,7 +171,7 @@ export function useWorkbenchAssetEdits({
   };
   const importEditTexture = async (
     reference: string,
-    file: File,
+    picked: PickedTexture,
     split: boolean,
     onSplit: (reference: string) => void,
   ) => {
@@ -134,28 +179,29 @@ export function useWorkbenchAssetEdits({
     const target = split ? freshReference(referenceStem(reference)) : referenceStem(reference);
     const ref = texturePublicPath(target);
     if (!ref) return;
-    const error = await updateFile(ref, file, false);
+    const error = await updateTexture(ref, picked);
+    if (error === null) return;
     if (error) setEditImportError(error);
     else if (split) onSplit(target);
   };
 
-  const replaceStickerImage = (file: File) => {
+  const replaceStickerImage = (picked: PickedTexture) => {
     const sticker = editor?.sticker;
     const active = sticker?.targets.find((target) => target.id === sticker.activeTargetId);
     if (!sticker?.onSetTargetTexture || !active?.baseReference) return;
     const ref = texturePublicPath(referenceStem(active.baseReference)) ?? '';
     const split = (active.sharedWith ?? 0) > 0 || !isSplitOffReference(ref);
-    void importEditTexture(active.baseReference, file, split, sticker.onSetTargetTexture);
+    void importEditTexture(active.baseReference, picked, split, sticker.onSetTargetTexture);
   };
-  const replaceVariantImage = (index: number, file: File) => {
+  const replaceVariantImage = (index: number, picked: PickedTexture) => {
     const sticker = editor?.sticker;
     const variants = sticker?.variants ?? [];
     const variant = variants.find((row) => row.index === index);
     if (!sticker?.onSetVariantBase || !variant?.baseReference) return;
     // Always split: another sticker or variant may draw the same texture.
-    void importEditTexture(variant.baseReference, file, true, (reference) => sticker.onSetVariantBase?.(index, reference));
+    void importEditTexture(variant.baseReference, picked, true, (reference) => sticker.onSetVariantBase?.(index, reference));
   };
-  const replaceTeamTexture = (team: 'red' | 'blu', file: File) => {
+  const replaceTeamTexture = (team: 'red' | 'blu', picked: PickedTexture) => {
     const colors = editor?.teamColors;
     const side = colors?.[team];
     if (!colors || !side) return;
@@ -164,7 +210,7 @@ export function useWorkbenchAssetEdits({
     const split = !isSplitOffReference(ref) || referenceStem(other ?? '') === referenceStem(side);
     void importEditTexture(
       split ? `${referenceStem(side)}_${team}` : side,
-      file,
+      picked,
       split,
       (reference) => colors.onSetTexture(team, reference),
     );
@@ -174,25 +220,31 @@ export function useWorkbenchAssetEdits({
     const current = assetsRef.current[ref];
     if (!current?.alpha) return;
     const { alpha: _alpha, ...rest } = current;
-    commit({ ...assetsRef.current, [ref]: await rebuild(rest) });
+    const rebuilt = await rebuild(rest);
+    commit({ ...assetsRef.current, [ref]: rebuilt });
   };
 
   const resetSlot = (ref: string) => {
     const next = { ...assetsRef.current };
     delete next[ref];
+    importsRef.current.delete(ref);
+    importsRef.current.delete(`${ref}|alpha`);
     setSlotError(ref, '');
     commit(next);
   };
 
   const resetAll = () => {
     setErrors({});
+    importsRef.current.clear();
     commit({});
     onResetAll?.();
   };
 
   return {
+    announcement,
     editImportError,
     updateFile,
+    updateTexture,
     removeAlpha,
     resetSlot,
     resetAll,

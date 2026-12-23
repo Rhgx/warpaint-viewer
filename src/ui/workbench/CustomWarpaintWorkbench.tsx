@@ -17,8 +17,9 @@ import {
 
 import { isLayoutFileName } from '../../showcase/boardFileName';
 import { collectSlots } from '../../workbench/assetSlots';
-import { fileExtension } from '../../workbench/textureImport';
-import type { WarpaintAssetState, WorkbenchTab } from '../../workbench/types';
+import { fileExtension, isTextureFileName } from '../../workbench/textureImport';
+import { linkDroppedFile } from '../../workbench/textureLink';
+import type { WorkbenchTab } from '../../workbench/types';
 import type { ExportItem } from '../../workbench/exportTypes';
 import type { EditorDownloadFormat } from '../../editor/export/definitionExport';
 import { useArmedConfirm } from '../../hooks/useArmedConfirm';
@@ -28,6 +29,7 @@ import { EditorLayerList } from './EditorLayerList';
 import { StickerEditToolbar } from './StickerEditToolbar';
 import { StickerTexturePicker } from './StickerTexturePicker';
 import { StickerVariantList } from './StickerVariantList';
+import { TexturePickButton } from './TexturePickButton';
 import { WorkbenchHeader } from './WorkbenchHeader';
 import { useWorkbenchAssetEdits } from './useWorkbenchAssetEdits';
 import { startWorkbenchResize } from './workbenchResize';
@@ -36,16 +38,15 @@ import {
   MIN_PANEL_HEIGHT,
   referenceLabel,
   RESET_CONFIRM_MS,
-  TEXTURE_FILE_ACCEPT,
 } from './workbenchLabels';
 import { EDITOR_BUTTON, EDITOR_HEAD } from '../editor/editorStyles';
-import { Button, FileButton } from '../primitives/Button';
+import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { BlockNotice } from '../primitives/Notice';
 import { ToggleGroup } from '../primitives/ToggleGroup';
 import type { CustomWarpaintWorkbenchProps } from './workbenchTypes';
 
-const DROP_OVERLAY = 'pointer-events-none absolute inset-0 z-2 flex items-center justify-center gap-2 text-center text-12 font-[650] outline-2 -outline-offset-2 outline-dashed';
+const DROP_OVERLAY = 'pointer-events-none absolute inset-0 z-2 text-center text-12 font-[650] outline-2 -outline-offset-2 outline-dashed';
 const PANEL = 'flex min-h-0 flex-1 flex-col outline-none';
 
 // Secondary panels load lazily so the Files controls show first. Tabs.Panel
@@ -94,7 +95,7 @@ export function CustomWarpaintWorkbench({
   definitions,
   loading,
   open,
-  initialOverrides,
+  overrides,
   onChange,
   onResetAll,
   onClearWorkspace,
@@ -112,9 +113,7 @@ export function CustomWarpaintWorkbench({
   onExpandedChange,
 }: CustomWarpaintWorkbenchProps) {
   const slots = useMemo(() => collectSlots(recipes), [recipes]);
-  const [assets, setAssets] = useState<Record<string, WarpaintAssetState>>(
-    initialOverrides.assets,
-  );
+  const { assets } = overrides;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [confirmReset, armReset] = useArmedConfirm(RESET_CONFIRM_MS);
@@ -124,7 +123,8 @@ export function CustomWarpaintWorkbench({
   const [editorDownloadFormat, setEditorDownloadFormat] = useState<EditorDownloadFormat>('zip');
   const [resizing, setResizing] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const [dropHint, setDropHint] = useState(false);
+  const [dropRef, setDropRef] = useState<string | null>(null);
+  const [dropHint, setDropHint] = useState('');
   const [stickerPickerOpen, setStickerPickerOpen] = useState(false);
   // One picker serves Add sticker and Add variant; this records the chosen action.
   const [stickerPickerPurpose, setStickerPickerPurpose] = useState<'sticker' | 'variant'>('sticker');
@@ -132,9 +132,6 @@ export function CustomWarpaintWorkbench({
   const [showAllStickerTextures, setShowAllStickerTextures] = useState(false);
   // dragenter/dragleave fire for every child crossed, so the cue is a depth count.
   const dragDepthRef = useRef(0);
-  const revisionRef = useRef(initialOverrides.revision);
-  // Async imports read the edit set after awaits, so it must be readable outside render.
-  const assetsRef = useRef(assets);
   const sectionRef = useRef<HTMLElement | null>(null);
 
   const replacedCount = Object.keys(assets).length;
@@ -167,13 +164,15 @@ export function CustomWarpaintWorkbench({
 
   useEffect(() => {
     if (!dropHint) return;
-    const timer = window.setTimeout(() => setDropHint(false), 2400);
+    const timer = window.setTimeout(() => setDropHint(''), 2400);
     return () => window.clearTimeout(timer);
   }, [dropHint]);
 
   const {
+    announcement,
     editImportError,
     updateFile,
+    updateTexture,
     removeAlpha,
     resetSlot,
     resetAll,
@@ -186,11 +185,9 @@ export function CustomWarpaintWorkbench({
     editor,
     onChange,
     onResetAll,
-    setAssets,
+    overrides,
     setErrors,
     setBusy,
-    assetsRef,
-    revisionRef,
   });
   const toggleStickerPicker = (purpose: 'sticker' | 'variant') => {
     if (stickerPickerOpen && stickerPickerPurpose === purpose) {
@@ -202,15 +199,14 @@ export function CustomWarpaintWorkbench({
     setStickerPickerOpen(true);
   };
 
-  const stickerFileRef = useRef<HTMLInputElement | null>(null);
   const addStickerRef = useRef<HTMLButtonElement | null>(null);
   const variantActionsRef = useRef<HTMLDivElement | null>(null);
-  // One file input serves every variant row; the row that asked for it is remembered here.
-  const variantFileRef = useRef<HTMLInputElement | null>(null);
-  const variantReplaceIndexRef = useRef<number | null>(null);
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) =>
     startWorkbenchResize(event, { sectionRef, onResize, setResizing });
+
+  const dropsOnSlots = tab === 'files' && slots.length > 0;
+  const DropIcon = dropsOnSlots ? ImageUp : PackageOpen;
 
   // Package files can be dropped anywhere on the workbench, not just the short bar.
   // Extensions decide the destination, so dropping and picking behave the same.
@@ -225,11 +221,17 @@ export function CustomWarpaintWorkbench({
     if (definitionFiles.length) definitions.onImport(definitionFiles);
     if (packageFiles.length) onTabChange('package');
     else if (definitionFiles.length) onTabChange('definitions');
-    else setDropHint(true);
+    else if (dropsOnSlots && files.some((file) => isTextureFileName(file.name))) setDropHint('Drop one texture on the slot it should replace');
+    else setDropHint("That isn't a package or definitions file (.zip, .vpk, .vpd, .json)");
   };
 
   const dragging = (event: ReactDragEvent<HTMLElement>) =>
     [...event.dataTransfer.types].includes('Files');
+  const slotUnder = ({ target }: ReactDragEvent<HTMLElement>) => {
+    // Firefox reports the text under the pointer.
+    const element = target instanceof Text ? target.parentElement : target instanceof Element ? target : null;
+    return element?.closest<HTMLElement>('[data-slot="asset-card"]')?.dataset.ref ?? null;
+  };
   const dropHandlers = {
     onDragEnter: (event: ReactDragEvent<HTMLElement>) => {
       if (!dragging(event)) return;
@@ -240,20 +242,28 @@ export function CustomWarpaintWorkbench({
       if (!dragging(event)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
+      setDropRef(slotUnder(event));
     },
     onDragLeave: () => {
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-      if (dragDepthRef.current === 0) setDropping(false);
+      if (dragDepthRef.current > 0) return;
+      setDropping(false);
+      setDropRef(null);
     },
     onDrop: (event: ReactDragEvent<HTMLElement>) => {
       if (!dragging(event)) return;
       dragDepthRef.current = 0;
       setDropping(false);
+      setDropRef(null);
       const files = [...event.dataTransfer.files];
       // A shared board goes to the board, which listens on the window, wherever on the page it was dropped.
       if (files.length === 1 && isLayoutFileName(files[0].name)) return;
       event.preventDefault();
-      if (files.length) routeImportedFiles(files);
+      const ref = slotUnder(event);
+      const [file] = files;
+      if (ref && files.length === 1 && isTextureFileName(file.name)) {
+        void linkDroppedFile(file, event.dataTransfer.items).then((picked) => updateTexture(ref, picked));
+      } else if (files.length) routeImportedFiles(files);
     },
   };
 
@@ -297,6 +307,7 @@ export function CustomWarpaintWorkbench({
       ref={sectionRef}
       {...dropHandlers}
     >
+      <div className="sr-only" role="status"><span key={announcement.id}>{announcement.text}</span></div>
       <div
         // The bar lies over the drawer's top edge. The slot clips everything above that edge, so it starts there.
         className={cn('absolute inset-x-0 -top-0.75 z-1 h-1.75 cursor-ns-resize touch-none outline-none after:absolute after:inset-x-0 after:top-0.75 after:h-0.5 after:bg-accent after:opacity-0 after:transition-opacity after:duration-140 after:ease-[ease] hover:after:opacity-100 focus-visible:after:opacity-100 motion-reduce:after:transition-none data-resizing:after:opacity-100', expanded && 'hidden')}
@@ -344,16 +355,22 @@ export function CustomWarpaintWorkbench({
         />
 
         {/* The whole workbench accepts package files, so there is no small well to hunt for. */}
-        {dropping && (
-          <div className={cn(DROP_OVERLAY, 'bg-[color-mix(in_srgb,var(--panel)_86%,var(--accent))] text-text outline-accent')} data-slot="workbench-dropzone">
-            <PackageOpen size={18} />
-            Drop a .zip/.vpk to mount a package, or a .vpd/.json to add definitions
-          </div>
-        )}
-        {dropHint && (
-          <div className={cn(DROP_OVERLAY, 'bg-[color-mix(in_srgb,var(--panel)_84%,var(--fail))] text-fail-text outline-fail-text')} data-slot="workbench-dropzone" data-variant="hint">
-            <AlertTriangle size={18} />
-            That isn&apos;t a package or definitions file (.zip, .vpk, .vpd, .json)
+        {(dropping || dropHint) && (
+          <div
+            className={cn(DROP_OVERLAY, dropping ? 'text-text outline-accent [--drop:var(--accent)]' : 'text-fail-text outline-fail-text [--drop:var(--fail)]')}
+            data-slot="workbench-dropzone"
+            data-variant={dropping ? undefined : 'hint'}
+            role={dropping ? undefined : 'alert'}
+          >
+            {/* Over the header only when the slots below have to stay in view. */}
+            <span className={cn('flex w-full items-center justify-center gap-2 bg-[color-mix(in_srgb,var(--panel)_85%,var(--drop))] px-3', dropsOnSlots ? 'min-h-8.5' : 'h-full')}>
+              {dropping ? <DropIcon className="flex-none" size={18} aria-hidden="true" /> : <AlertTriangle className="flex-none" size={18} aria-hidden="true" />}
+              {!dropping
+                ? dropHint
+                : dropsOnSlots
+                  ? 'Drop a texture on a slot, or a package or definitions file anywhere'
+                  : 'Drop a .zip/.vpk to mount a package, or a .vpd/.json to add definitions'}
+            </span>
           </div>
         )}
 
@@ -364,6 +381,7 @@ export function CustomWarpaintWorkbench({
             errors={errors}
             busy={busy}
             loading={loading}
+            dropRef={dropRef}
             textureMetadata={textureMetadata}
             resolveTexture={resolveTexture}
             resolvePackageTexture={resolvePackageTexture}
@@ -374,9 +392,8 @@ export function CustomWarpaintWorkbench({
             onConfirmReset={armReset}
             onResetAll={resetAll}
             onExport={() => onTabChange('export')}
-            onUpdateFile={(ref, file, alphaOnly) =>
-              void updateFile(ref, file, alphaOnly)
-            }
+            onPickTexture={(ref, picked) => void updateTexture(ref, picked)}
+            onPickAlpha={(ref, file) => void updateFile(ref, file, true)}
             onRemoveAlpha={(ref) => void removeAlpha(ref)}
             onResetSlot={resetSlot}
           />
@@ -411,7 +428,6 @@ export function CustomWarpaintWorkbench({
                 {!materialsActive && editor.mode === 'sticker' && editor.sticker && (
                   <StickerEditToolbar
                     sticker={editor.sticker}
-                    stickerFileRef={stickerFileRef}
                     addButtonRef={addStickerRef}
                     pickerOpen={stickerPickerOpen}
                     pickerPurpose={stickerPickerPurpose}
@@ -562,8 +578,6 @@ export function CustomWarpaintWorkbench({
                       <StickerVariantList
                         sticker={sticker}
                         variants={variants}
-                        variantFileRef={variantFileRef}
-                        variantReplaceIndexRef={variantReplaceIndexRef}
                         actionsRef={variantActionsRef}
                         pickerOpen={stickerPickerOpen}
                         pickerPurpose={stickerPickerPurpose}
@@ -602,16 +616,16 @@ export function CustomWarpaintWorkbench({
                     // Replace leads, so that the toggle stays under the pointer when it appears.
                     const teamActions = team && (<>
                       {team.enabled && team[team.team] && (
-                        <FileButton
+                        <TexturePickButton
+                          size="compact"
                           className={EDITOR_BUTTON}
-                          label={`Replace the ${teamName} texture`}
-                          accept={TEXTURE_FILE_ACCEPT}
+                          aria-label={`Replace ${teamName} texture`}
                           title={`Replace the ${teamName} texture (${referenceLabel(team[team.team] ?? '')}). Switch the Team toggle to edit the other side.`}
-                          onFiles={([file]) => replaceTeamTexture(team.team, file)}
+                          onPick={(picked) => replaceTeamTexture(team.team, picked)}
                         >
                           <ImageUp size={13} aria-hidden="true" />
                           Replace <strong className={team.team === 'blu' ? 'text-blu' : 'text-red'}>{teamName}</strong>
-                        </FileButton>
+                        </TexturePickButton>
                       )}
                       <Button
                         variant="toggle"

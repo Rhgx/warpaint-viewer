@@ -1,9 +1,10 @@
 # Custom war paints
 
-The panel under the viewer holds four tabs:
+The panel under the viewer lets you import, edit, and export war paints:
 
 - **Files** replaces any single texture the selected recipe reads, with PNG,
-  JPG, WebP, TGA, or VTF, and an optional separate alpha mask.
+  JPG, WebP, TGA, VTF, or PSD, and an optional separate alpha mask. See
+  [Linked textures](#linked-textures) to have them reload as you save.
 - **Package** mounts a Source asset archive (`.zip` or `.vpk`) whose textures
   then take priority over the built-in ones. Archives that keep their textures
   under `materials/` at any depth are read as authored; an archive with no
@@ -21,6 +22,21 @@ The panel under the viewer holds four tabs:
   [custom_items_games](https://github.com/ficool2/custom_items_games) client
   plugin and TF2 must be launched with `-insecure`; stock TF2 rejects modified
   `proto_defs.vpd` files during startup.
+
+## Linked textures
+
+A texture you pick, or drop on its slot in **Files**, updates on the weapon when
+you save its file. A chain icon marks these textures. A broken chain means you
+have to pick the file again after each save, as with files over 128 MB in Firefox
+and Safari. Reloading the page removes the links, and separate alpha masks do not
+update.
+
+A PSD can keep its layers. It must be RGB or Grayscale with 8 bits per channel,
+saved with **Maximize PSD Compatibility** on. The first saved channel in the
+Channels panel (such as `Alpha 1`) becomes the alpha: shine on a paint,
+transparency on a sticker. Without one, the image's transparency is used.
+
+## Definitions and export
 
 Appending a definition creates a new war-paint index that no owned item refers
 to. The [tf2warpaints](https://github.com/Mince1844/tf2warpaints) server plugin
@@ -53,10 +69,10 @@ and wear rather than one for the whole paint. They open in the editor too: it
 edits the operation for the weapon and wear selected in the viewer, as the
 line at the top of the editor says, and exports every operation together.
 
-Any of these files can also be dropped anywhere on the panel; each is routed by
-its extension. Nothing is uploaded anywhere. Imported package and definition
-files, along with definition edits, are saved locally in the browser and
-restored or offered for recovery after a reload.
+Archives and definition files can also be dropped anywhere on the panel. Nothing
+is uploaded anywhere. Imported package and definition files, along with
+definition edits, are saved locally in the browser and restored or offered for
+recovery after a reload.
 
 **Clear Workspace** in the panel header removes all of it in one step: the
 imported archive, the imported definitions, every draft belonging to them, and

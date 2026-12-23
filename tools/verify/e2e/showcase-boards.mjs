@@ -744,12 +744,12 @@ try {
   await evaluate(`(async () => { const start = performance.now(); while (!t.saved() && performance.now() - start < 8000) await t.sleep(50); })()`);
   await click('[aria-label="Close showcase board"]');
   await sleep(500);
-  await evaluate(`(async () => { const b = document.querySelector('[aria-label="Open custom warpaint files"]'); if (b) b.click(); const start = performance.now(); while (!document.querySelector('input[aria-label^="Import a texture for"]') && performance.now() - start < 30000) await new Promise((r) => setTimeout(r, 100)); })()`);
-  const labels = await evaluate(`[...document.querySelectorAll('input[aria-label^="Import a texture for"]')].map((i) => i.getAttribute('aria-label'))`);
+  await evaluate(`(async () => { const b = document.querySelector('[aria-label="Open custom warpaint files"]'); if (b) b.click(); const start = performance.now(); while (!document.querySelector('button[aria-label^="Import a texture for"]') && performance.now() - start < 30000) await new Promise((r) => setTimeout(r, 100)); })()`);
+  const labels = await evaluate(`[...document.querySelectorAll('button[aria-label^="Import a texture for"]')].map((i) => i.getAttribute('aria-label'))`);
   console.log('     texture slots:', labels.slice(0, 6).join(' | '));
   const targets = labels.filter((label) => /albedo|paper|metal base|metal_base/i.test(label));
   for (const label of targets) {
-    const { result } = await send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(`input[aria-label="${label}"]`)})` });
+    const { result } = await send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(`button[aria-label="${label}"] + input`)})` });
     await send('DOM.setFileInputFiles', { objectId: result.objectId, files: [join(FIXTURES, 'magenta.png')] });
     await sleep(700);
   }

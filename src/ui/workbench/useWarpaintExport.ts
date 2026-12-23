@@ -17,6 +17,8 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
       const extras: { path: string; data: Uint8Array }[] = [];
       const notes: string[] = [];
       const { definitions } = inputs;
+      // Copied first: a linked texture that reloads during the export frees the URL of its old image.
+      const sources = await Promise.all(inputs.items.map(async (item) => (await fetch(item.output)).blob()));
 
       if (definitions && definitions.packageFileCount > 0) {
         extras.push(...(await definitions.packageFiles()));
@@ -84,9 +86,9 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
 
       const { buildWarpaintExport } = await import('../../export/bundle');
       const result = await buildWarpaintExport(
-        inputs.items.map((item) => ({
+        inputs.items.map((item, index) => ({
           ref: item.ref,
-          source: item.output,
+          source: sources[index],
           kind: item.kind,
           metadata: inputs.textureMetadata?.[item.ref],
         })),

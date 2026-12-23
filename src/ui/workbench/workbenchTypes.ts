@@ -44,7 +44,7 @@ export type CustomWarpaintWorkbenchProps = {
   definitions: CustomDefinitionsState;
   loading: boolean;
   open: boolean;
-  initialOverrides: WarpaintAssetOverrides;
+  overrides: WarpaintAssetOverrides;
   onChange: (overrides: WarpaintAssetOverrides) => void;
   /** Reset all returns the entire workbench to built-ins, including its package. */
   onResetAll?: () => void;

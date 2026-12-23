@@ -1,6 +1,8 @@
 import { encodeRgbaPng } from '../source/png';
 import { applyAlphaMask } from './alphaMask';
 
+export const MAX_TEXTURE_PIXELS = 16 * 1024 * 1024;
+
 /** Shape of a parsed TGA. The parser stays at the call sites so this module runs in the worker without three.js. */
 interface TgaPixels {
   data?: ArrayLike<number>;

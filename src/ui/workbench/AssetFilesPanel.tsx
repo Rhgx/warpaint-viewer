@@ -6,6 +6,8 @@ import {
   FileImage,
   ImagePlus,
   Layers,
+  Link2,
+  Link2Off,
   LoaderCircle,
   RotateCcw,
   Search,
@@ -16,17 +18,19 @@ import {
 
 import type { TextureMetadata } from '../../data/types';
 import type { AssetSlot, SlotGroup } from '../../workbench/assetSlots';
+import { canLinkFiles, type PickedTexture } from '../../workbench/textureLink';
 import type { WarpaintAssetState } from '../../workbench/types';
+import { useCopyText } from '../catalog/useCopyText';
 import { Button, FileButton } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { SearchField } from '../primitives/Input';
 import { InlineNotice } from '../primitives/Notice';
 import { PATH_TEXT, SECTION_TITLE } from '../primitives/textStyles';
+import { TexturePickButton } from './TexturePickButton';
 
 const EMPTY = 'flex h-full items-center justify-center gap-2 text-11 text-dim';
 const FILE_LINE = 'flex min-w-0 items-center gap-0.75 truncate';
 const FILE_REMOVE = 'grid size-3.25 cursor-pointer place-items-center rounded-xs border-0 bg-transparent p-0 text-inherit focus-ring hover:bg-border hover:text-text';
-const TEXTURE_ACCEPT = '.png,.jpg,.jpeg,.webp,.tga,.vtf';
 
 const KIND_LABEL: Record<AssetSlot['kind'], string> = {
   texture: 'Texture',
@@ -47,6 +51,38 @@ function shortName(ref: string): string {
     .replace(/\.[^.]+$/, '')
     .replace(/^p_/, '')
     .replace(/[_-]+/g, ' ');
+}
+
+function LinkIcon({ linked }: { linked: boolean }) {
+  const label = linked ? 'Updates when the file is saved' : 'Does not update when the file is saved';
+  const Icon = linked ? Link2 : Link2Off;
+  return (
+    <span className={cn('flex-none', linked && 'text-accent')} role="img" aria-label={label} title={label}>
+      <Icon size={11} aria-hidden="true" />
+    </span>
+  );
+}
+
+const BRAVE_FLAG = 'brave://flags/#file-system-access-api';
+
+function NoLinkNotice() {
+  const { notice, copy } = useCopyText();
+  const brave = 'brave' in navigator;
+  return (
+    <div className="flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border px-3 py-1.75" role="status" data-slot="no-link-notice">
+      <InlineNotice>
+        {brave
+          ? 'Brave stops textures from updating when you save. Turn on File System Access API in its flags, then restart Brave.'
+          : 'This browser does not let textures update when you save. Use Replace after each save.'}
+      </InlineNotice>
+      {brave && (
+        // Browsers block links to their own settings pages.
+        <Button variant="outline" size="compact" title={BRAVE_FLAG} onClick={() => void copy(BRAVE_FLAG)}>
+          {notice ?? 'Copy Flag Address'}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 /** Assigns a source only once the card nears the viewport, so large grids stay cheap; the image element stays for layout. */
@@ -120,6 +156,7 @@ export function AssetFilesPanel({
   errors,
   busy,
   loading,
+  dropRef,
   textureMetadata,
   resolveTexture,
   resolvePackageTexture,
@@ -130,7 +167,8 @@ export function AssetFilesPanel({
   onConfirmReset,
   onResetAll,
   onExport,
-  onUpdateFile,
+  onPickTexture,
+  onPickAlpha,
   onRemoveAlpha,
   onResetSlot,
 }: {
@@ -139,6 +177,8 @@ export function AssetFilesPanel({
   errors: Record<string, string>;
   busy: Record<string, boolean>;
   loading: boolean;
+  /** The slot under a dragged file. */
+  dropRef: string | null;
   textureMetadata?: Record<string, TextureMetadata>;
   resolveTexture: (ref: string) => string;
   resolvePackageTexture?: (ref: string) => Promise<string>;
@@ -149,11 +189,13 @@ export function AssetFilesPanel({
   onConfirmReset: () => void;
   onResetAll: () => void;
   onExport: () => void;
-  onUpdateFile: (ref: string, file: File | undefined, alphaOnly: boolean) => void;
+  onPickTexture: (ref: string, picked: PickedTexture) => void;
+  onPickAlpha: (ref: string, file: File) => void;
   onRemoveAlpha: (ref: string) => void;
   onResetSlot: (ref: string) => void;
 }) {
   const [filter, setFilter] = useState('');
+  const [linkable] = useState(canLinkFiles);
   const [comparing, setComparing] = useState<Record<string, boolean>>({});
   const query = filter.trim().toLowerCase();
   const visible = slots.filter(
@@ -208,6 +250,7 @@ export function AssetFilesPanel({
           )}
         </div>
       </div>
+      {replacedCount > 0 && !linkable && <NoLinkNotice />}
       <div className="scrollbar-slim min-h-0 flex-1 overflow-auto px-3 pt-2.5 pb-3">
         {loading ? (
           <div className={EMPTY}>
@@ -245,10 +288,13 @@ export function AssetFilesPanel({
                       asset.size.height !== original.height);
                   return (
                     <article
-                      className="relative grid min-w-0 grid-cols-[82px_minmax(0,1fr)] overflow-hidden rounded-sm border border-border bg-panel-2 transition-fast data-replaced:border-accent-edge"
+                      className="relative grid min-w-0 grid-cols-[82px_minmax(0,1fr)] overflow-hidden rounded-sm border border-border bg-panel-2 transition-fast outline-accent data-drop-target:bg-accent-soft data-drop-target:outline-2 data-drop-target:-outline-offset-2 data-replaced:border-accent-edge"
                       data-slot="asset-card"
                       key={slot.ref}
+                      data-ref={slot.ref}
                       data-replaced={asset || specularAsset ? '' : undefined}
+                      data-drop-target={slot.ref === dropRef ? '' : undefined}
+                      aria-busy={busy[slot.ref] || (specularRef && busy[specularRef]) || undefined}
                     >
                       <div className="relative min-h-29 texture-checkerboard">
                         <TexturePreview
@@ -289,9 +335,13 @@ export function AssetFilesPanel({
                           {asset?.color ? (
                             <>
                               <span className={FILE_LINE} title={asset.color.fileName}>
-                                {asset.color.fileName}
-                                {asset.color.hasEmbeddedAlpha ? ' (embedded alpha)' : ''}
+                                <LinkIcon linked={Boolean(asset.color.link)} />
+                                <span className="truncate">
+                                  {asset.color.fileName}
+                                  {asset.color.hasEmbeddedAlpha && !asset.color.alphaName ? ' (embedded alpha)' : ''}
+                                </span>
                               </span>
+                              {asset.color.alphaName && <span className="truncate" title={asset.color.alphaName}>Alpha: {asset.color.alphaName}</span>}
                               {asset.alpha && (
                                 <span className={FILE_LINE} title={asset.alpha.fileName}>
                                   Alpha: {asset.alpha.fileName}
@@ -321,6 +371,7 @@ export function AssetFilesPanel({
                           {specularRef && (
                             specularAsset?.color ? (
                               <span className={FILE_LINE} title={specularAsset.color.fileName}>
+                                <LinkIcon linked={Boolean(specularAsset.color.link)} />
                                 Specular: {specularAsset.color.fileName}
                                 <button
                                   type="button"
@@ -349,43 +400,45 @@ export function AssetFilesPanel({
                           )}
                         </div>
                         {/* Pinned to the bottom of every card, so buttons align across the grid. */}
-                        <div className="mt-auto flex items-center gap-1.25 pt-2.25">
-                          <FileButton
+                        <div className="mt-auto flex flex-wrap items-center gap-1.25 pt-2.25">
+                          <TexturePickButton
                             variant="primary"
-                            className="min-w-0 flex-1"
-                            title="Import a PNG, JPG, WebP, TGA or VTF texture"
-                            label={`Import a texture for ${shortName(slot.ref)}`}
-                            accept={TEXTURE_ACCEPT}
-                            onFiles={([file]) => onUpdateFile(slot.ref, file, false)}
+                            size="compact"
+                            className="min-w-0 flex-auto px-1.5"
+                            title="Import a PNG, JPG, WebP, TGA, VTF or PSD texture"
+                            aria-label={`${asset?.color ? 'Replace the' : 'Import a'} texture for ${shortName(slot.ref)}`}
+                            current={asset?.color?.link}
+                            onPick={(picked) => onPickTexture(slot.ref, picked)}
                           >
                             <ImagePlus className="flex-none" size={13} />
                             <span className="truncate">{asset?.color ? 'Replace' : 'Texture'}</span>
-                          </FileButton>
+                          </TexturePickButton>
                           {!asset?.color?.hasEmbeddedAlpha && (
                             <FileButton
                               variant="outline"
-                              className="min-w-0 flex-1"
+                              className="min-w-0 flex-auto px-1.5"
                               title="Import a separate greyscale or transparent image to use as this texture's alpha channel"
                               label={`Import an alpha mask for ${shortName(slot.ref)}`}
                               accept=".png,.jpg,.jpeg,.webp"
-                              onFiles={([file]) => onUpdateFile(slot.ref, file, true)}
+                              onFiles={([file]) => onPickAlpha(slot.ref, file)}
                             >
                               <Layers className="flex-none" size={12} />
                               <span className="truncate">Alpha</span>
                             </FileButton>
                           )}
                           {specularRef && (
-                            <FileButton
+                            <TexturePickButton
                               variant="outline"
-                              className="min-w-0 flex-1"
+                              size="compact"
+                              className="min-w-0 flex-auto px-1.5"
                               title="Import this sticker's phong/specular mask"
-                              label={`Import a specular map for ${shortName(slot.ref)}`}
-                              accept={TEXTURE_ACCEPT}
-                              onFiles={([file]) => onUpdateFile(specularRef, file, false)}
+                              aria-label={`${specularAsset?.color ? 'Replace specular map' : 'Import a specular map'} for ${shortName(slot.ref)}`}
+                              current={specularAsset?.color?.link}
+                              onPick={(picked) => onPickTexture(specularRef, picked)}
                             >
                               <Sparkles className="flex-none" size={12} />
                               <span className="truncate">{specularAsset?.color ? 'Replace Spec' : 'Specular'}</span>
-                            </FileButton>
+                            </TexturePickButton>
                           )}
                           {asset && (
                             <Button variant="outline" size="icon" className="flex-none" title="Restore the original file" aria-label={`Restore the original ${shortName(slot.ref)}`} onClick={() => onResetSlot(slot.ref)}>

@@ -2,7 +2,7 @@ import type { EditorDraftStatus } from '../../editor/useEditorDraft';
 
 export const MIN_PANEL_HEIGHT = 190;
 export const RESET_CONFIRM_MS = 3000;
-export const TEXTURE_FILE_ACCEPT = '.png,.jpg,.jpeg,.webp,.tga,.vtf';
+export const TEXTURE_FILE_ACCEPT = '.png,.jpg,.jpeg,.webp,.tga,.vtf,.psd';
 
 /** A definition texture reference without its materials/ root or extension. */
 export function referenceStem(reference: string): string {

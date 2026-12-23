@@ -1,4 +1,5 @@
 import type { RecipeNode } from '../compositor/types';
+import type { TextureLink } from './textureLink';
 
 export interface WarpaintAssetOverrides {
   revision: number;
@@ -18,6 +19,9 @@ export interface WarpaintAssetState {
     fileName: string;
     isTga: boolean;
     hasEmbeddedAlpha: boolean;
+    /** Name of the PSD channel read as alpha. */
+    alphaName?: string;
+    link?: TextureLink;
   };
   alpha?: { dataUrl: string; fileName: string };
   output?: string;
