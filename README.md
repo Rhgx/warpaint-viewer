@@ -8,11 +8,12 @@ Preview TF2 war paints in your browser, rendered by a 1:1 recreation of the game
 
 ## Features
 
-- Browse war paints on every supported weapon, with wear, team, and seed.
+- Browse war paints and decorated skins on every supported weapon, with wear, team, and seed.
 - TF2 lighting environments, sheens, unusual effects, and a first-person view.
 - Export transparent PNGs and animated turntables (GIF, WebP, APNG, MP4).
-- Preview custom war paints from your own definitions and textures.
-- Edit war paints in the browser, or start new ones from a stock template or a copy of a stock paint.
+- Arrange weapons in one image with the Showcase Board.
+- Import, create, and edit custom war paints.
+- Imported textures, including PSD files, can update on the weapon when you save them.
 
 ## Documentation
 
