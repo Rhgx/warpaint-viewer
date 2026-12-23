@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 import type { ViewmodelAsset, ViewmodelWeapon } from './firstPerson/firstPerson';
 import { getPreset } from './lighting/lighting';
-import { LEGACY_PAINTKIT_ICON_LIGHTING_ID } from './lighting/lightingPresetIds';
+import { LEGACY_PAINTKIT_ICON_LIGHTING_ID, PAINTKIT_ICON_LIGHTING_ID } from './lighting/lightingPresetIds';
 import {
   CUSTOM_LIGHTING_ID,
   CUSTOM_LIGHT_POSITION_LIMIT,
@@ -904,7 +904,7 @@ export class Viewer {
       ? this.customLightingRig.cameraRimLight
       : this.activeLightingPresetId === 'inspect'
         || this.activeLightingPresetId === 'inspect-legacy'
-        || this.activeLightingPresetId === LEGACY_PAINTKIT_ICON_LIGHTING_ID;
+        || this.activeLightingPresetId === PAINTKIT_ICON_LIGHTING_ID;
     this.tf2Uniforms.uTf2RimLight.value = enabled ? this.materialRimLight : 0;
   }
 

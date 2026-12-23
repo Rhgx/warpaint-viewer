@@ -56,7 +56,7 @@ export function configureTf2Material(
   uniforms.uTf2RimLight.value = source.rimLight ? 1 : 0;
   uniforms.uTf2RimExponent.value = source.rimLightExponent ?? 4;
   uniforms.uTf2RimBoost.value = source.rimLightBoost ?? 1;
-  uniforms.uTf2RimMask.value = source.rimMask ? 1 : 0;
+  uniforms.uTf2RimMask.value = source.rimMask && source.phongExponentTexture ? 1 : 0;
   uniforms.uTf2SelfIllum.value = source.selfIllum ? 1 : 0;
   uniforms.uTf2SelfIllumFresnel.value = source.selfIllumFresnel ? 1 : 0;
   const tint = source.modelGlowColor ? [1, 1, 1] : (source.selfIllumTint ?? [1, 1, 1]);
