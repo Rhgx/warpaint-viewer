@@ -272,9 +272,24 @@ export const LIGHTING_PRESETS: LightingPreset[] = [
   mapPreset('night'),
 ];
 
+// CPotteryWheelPanel::CreateDefaultLights shines one white light straight down in the panel, where
+// ItemModelPanel.res pitches the model 10 degrees. This is that ray from the model's side: its idle
+// animation has turned it from Y-up to Source's Z-up.
+const ICON_PITCH = THREE.MathUtils.degToRad(10);
+const ICON_LIGHT_RAY = new THREE.Vector3(0, -Math.cos(ICON_PITCH), Math.sin(ICON_PITCH));
+
 const paintkitIconLighting: LightingPreset = {
   id: PAINTKIT_ICON_LIGHTING_ID,
   label: 'War Paint Icon',
+  background: null,
+  exposure: 1,
+  ambientCube: cube([0.4, 0.4, 0.4]),
+  build: () => [directional(0xffffff, 1, ICON_LIGHT_RAY)],
+};
+
+const legacyPaintkitIconLighting: LightingPreset = {
+  id: LEGACY_PAINTKIT_ICON_LIGHTING_ID,
+  label: 'War Paint Icon (Legacy)',
   background: null,
   exposure: 1,
   spotFalloff: 5,
@@ -303,9 +318,7 @@ const paintkitIconLighting: LightingPreset = {
 };
 
 export function getPreset(id: string): LightingPreset {
-  if (id === LEGACY_PAINTKIT_ICON_LIGHTING_ID) {
-    return { ...paintkitIconLighting, id: LEGACY_PAINTKIT_ICON_LIGHTING_ID };
-  }
+  if (id === LEGACY_PAINTKIT_ICON_LIGHTING_ID) return legacyPaintkitIconLighting;
   if (id === PAINTKIT_ICON_LIGHTING_ID) return paintkitIconLighting;
   return LIGHTING_PRESETS.find((preset) => preset.id === id) ?? LIGHTING_PRESETS[0];
 }
