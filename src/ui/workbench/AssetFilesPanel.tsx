@@ -36,7 +36,6 @@ const KIND_LABEL: Record<AssetSlot['kind'], string> = {
   texture: 'Texture',
   mask: 'Region Mask',
   sticker: 'Sticker',
-  'sticker-mask': 'Sticker Specular',
 };
 
 const GROUP_LABEL: Record<SlotGroup, string> = {
@@ -298,7 +297,7 @@ export function AssetFilesPanel({
                       data-drop-target={slot.ref === dropRef ? '' : undefined}
                       aria-busy={busy[slot.ref] || (specularRef && busy[specularRef]) || undefined}
                     >
-                      <div className="relative min-h-29 texture-checkerboard">
+                      <div className="checker-cells relative min-h-29 bg-(--texture-check-2) [--checker-cell:var(--texture-check)] [--checker-size:12px]">
                         <TexturePreview
                           refPath={previewOutput ?? slot.ref}
                           fallbackUrl={previewOutput ?? resolveTexture(slot.ref)}
@@ -329,7 +328,7 @@ export function AssetFilesPanel({
                       </div>
                       <div className="flex min-w-0 flex-col p-2">
                         <div className="flex items-center gap-1 text-11 font-[650] capitalize">
-                          {slot.kind.startsWith('sticker') && <Sticker size={12} />}
+                          {slot.kind === 'sticker' && <Sticker size={12} />}
                           <span className="truncate">{shortName(slot.ref)}</span>
                         </div>
                         <div className={cn('mt-0.5 truncate text-dim', PATH_TEXT)} title={slot.ref}>{slot.ref}</div>

@@ -28,7 +28,6 @@ export interface MaterialTexturesHost {
   readonly getDefaultEnvMap: () => THREE.CubeTexture;
   readonly setMaterialEnvMap: (texture: THREE.CubeTexture) => void;
   readonly setMaterialRimLight: (value: number) => void;
-  readonly syncMaterialRimLight: () => void;
   /** The Viewer owns the counter; a load that is no longer the latest stops before applying. */
   readonly nextMaterialLoadToken: () => number;
   readonly getMaterialLoadToken: () => number;
@@ -108,34 +107,24 @@ export class MaterialTextures {
     const u = this.host.tf2Uniforms;
     configureTf2Material(mat, this.host.material, u);
     this.host.setMaterialRimLight(u.uTf2RimLight.value);
-    this.host.syncMaterialRimLight();
     this.host.invalidate();
-
-    this.host.material.normalMap = null;
-    u.uTf2ExponentMap.value = null;
-    u.uTf2LightwarpMap.value = null;
-    u.uTf2UseExponentMap.value = 0;
-    u.uTf2UseLightwarp.value = 0;
-    u.uTf2UseSelfIllumMask.value = 0;
-    u.uTf2SelfIllumMaskMap.value = null;
-    u.uTf2DetailMap.value = null;
 
     const loads: Promise<void>[] = [];
     if (mat.envmapTexture) {
       loads.push(resolveCubemap(mat.envmapTexture).then((urls) => {
-        if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
+        if (token !== this.host.getMaterialLoadToken()) return;
         if (!urls) {
           this.resetMaterialEnvMap();
           return;
         }
         return new THREE.CubeTextureLoader().loadAsync(urls).then((texture) => {
-          if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) { texture.dispose(); return; }
+          if (token !== this.host.getMaterialLoadToken()) { texture.dispose(); return; }
           this.customEnvMapTexture?.dispose();
           this.customEnvMapTexture = texture;
           this.host.setMaterialEnvMap(texture);
         });
       }).catch(() => {
-        if (token === this.host.getMaterialLoadToken() && !this.host.isDisposed()) this.resetMaterialEnvMap();
+        if (token === this.host.getMaterialLoadToken()) this.resetMaterialEnvMap();
       }));
     } else {
       this.resetMaterialEnvMap();
@@ -143,7 +132,7 @@ export class MaterialTextures {
     const load = (slot: string, ref: string | null | undefined, wrap: THREE.Wrapping, apply: (texture: THREE.Texture) => void) => {
       if (!ref) return;
       loads.push(Promise.resolve(resolveTexture(ref)).then((url) => this.loadTexture(slot, url)).then((t) => {
-        if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
+        if (token !== this.host.getMaterialLoadToken()) return;
         t.colorSpace = THREE.NoColorSpace;
         t.flipY = false; // glTF UV convention, same as the composited map
         t.wrapS = t.wrapT = wrap;

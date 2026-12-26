@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-import { TF2_VERTEXLIT_CACHE_KEY, installTf2VertexLit } from '../viewer/shaders/vertexlit';
+import { applyTf2VertexLit } from '../viewer/shaders/vertexlit';
 import type { Tf2Uniforms } from '../viewer/materialConfig';
 import { FRAME_SIDE } from './boardMetrics';
 
@@ -9,17 +9,10 @@ import { FRAME_SIDE } from './boardMetrics';
 export function makeTf2Material(uniforms: Tf2Uniforms, envMap: THREE.CubeTexture): THREE.MeshPhongMaterial {
   const material = new THREE.MeshPhongMaterial({
     color: 0x9a9a9a,
-    shininess: 30,
-    specular: new THREE.Color(0x333333),
     envMap,
     combine: THREE.AddOperation,
-    reflectivity: 1,
   });
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    installTf2VertexLit(shader);
-  };
-  material.customProgramCacheKey = () => `${TF2_VERTEXLIT_CACHE_KEY}-showcase`;
+  applyTf2VertexLit(material, uniforms, '-showcase');
   return material;
 }
 
@@ -69,8 +62,6 @@ export function vignetteTexture(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
-
-export { FRAME_SIDE };
 
 export function frameTexture(width: number, height: number): THREE.CanvasTexture {
   const scale = 8;

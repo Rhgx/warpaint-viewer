@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { WeaponMaterial, Team } from '../../data/types';
 import { configureTf2Material, createTf2Uniforms, type Tf2Uniforms } from '../materialConfig';
-import { installTf2VertexLit, TF2_VERTEXLIT_CACHE_KEY } from '../shaders/vertexlit';
+import { applyTf2VertexLit } from '../shaders/vertexlit';
 import { advanceTimeline, createTimeline, locateOnTimeline, timelineBoundaries, type AnimationTimeline } from './animationTimeline';
 import { FishBonePhysics, updateChildren, type FishJiggleSettings } from './fishPhysics';
 import type { AttachmentTransformResolver } from '../particles';
@@ -176,8 +176,7 @@ export class FirstPersonPreview {
           const detailTexture = params.animatedWeaponSheen ? null : params.detailTexture;
           configureTf2Material({ ...params, detailTexture }, result, uniforms);
           if (detailTexture && uniforms.uTf2DetailScroll.value.lengthSq() > 0) this.scrollingMaterials.push(uniforms);
-          result.onBeforeCompile = shader => { Object.assign(shader.uniforms, uniforms); installTf2VertexLit(shader); };
-          result.customProgramCacheKey = () => TF2_VERTEXLIT_CACHE_KEY;
+          applyTf2VertexLit(result, uniforms);
           const load = (ref: string | null | undefined, apply: (texture: THREE.Texture) => void) => {
             if (!ref) return;
             textureLoads.push(new THREE.TextureLoader().loadAsync(VIEWMODEL_DATA + ref).then(texture => {
@@ -271,9 +270,9 @@ export class FirstPersonPreview {
   /**
    * Fits the camera to the canvas. `framed` keeps the whole 4:3 frame centered (or
    * lifted above a bottom panel of `bottom` px). A right panel of `right` px shifts
-   * the view left so the weapon stays visible. Insets are CSS pixels; captures pass none.
+   * the view left so the weapon stays visible. Insets are CSS pixels; captures pass zeros.
    */
-  fitCamera(width: number, height: number, framed: boolean, right = 0, bottom = 0): void {
+  fitCamera(width: number, height: number, framed: boolean, right: number, bottom: number): void {
     const camera = this.camera;
     const top = framed ? viewmodelFrameTop(width, height, bottom > 0 ? FP_PORTRAIT_FRAME_CENTER : 1) : null;
     const view = camera.view?.enabled ? camera.view : null;

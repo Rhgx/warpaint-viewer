@@ -79,15 +79,18 @@ export function configureTf2Material(
     Math.sin(detailScrollAngle) * detailScrollRate,
   );
   uniforms.uTf2AlphaTestRef.value = source.alphaTest ? (source.alphaTestReference ?? .5) : 0;
-  material.alphaTest = 0;
-  material.alphaToCoverage = false;
   material.opacity = source.alpha ?? 1;
   material.transparent = !!source.additive || !!source.translucent || material.opacity < 1
     || (!!source.alphaTest && !!source.alphaToCoverage);
   material.blending = source.additive ? THREE.AdditiveBlending : THREE.NormalBlending;
-  material.depthWrite = true;
-  material.specular.setRGB(1, 1, 1);
-  material.shininess = THREE.MathUtils.clamp(source.phongExponent ?? 5, 1, 300);
-  material.reflectivity = 1;
+  // Maps load afterwards, so the previous material's must not show until then.
+  material.normalMap = null;
+  uniforms.uTf2UseExponentMap.value = 0;
+  uniforms.uTf2UseLightwarp.value = 0;
+  uniforms.uTf2UseSelfIllumMask.value = 0;
+  uniforms.uTf2ExponentMap.value = null;
+  uniforms.uTf2LightwarpMap.value = null;
+  uniforms.uTf2SelfIllumMaskMap.value = null;
+  uniforms.uTf2DetailMap.value = null;
   material.needsUpdate = true;
 }

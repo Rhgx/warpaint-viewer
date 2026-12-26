@@ -109,7 +109,7 @@ export class InspectControls {
     this.previewActive = active;
     if (active) {
       this.cancelGesture();
-      this.setAdvancedCamera(false);
+      this.exitAdvancedCamera();
     }
   }
   private editorSelectionActive = false;
@@ -167,10 +167,6 @@ export class InspectControls {
     return this.cameraMode;
   }
 
-  getInspectDistance(): number {
-    return this.dist;
-  }
-
   getInspectQuaternion(): THREE.Quaternion {
     const matrix = new THREE.Matrix4().lookAt(this.viewDir, new THREE.Vector3(), this.camera.up);
     return new THREE.Quaternion().setFromRotationMatrix(matrix);
@@ -185,29 +181,13 @@ export class InspectControls {
     return Math.max(this.radius * 0.85, toModel.dot(forward));
   }
 
-  toggleAdvancedCamera(): CameraMode {
-    if (!this.advancedCameraAvailable || this.interactionLocked) return this.cameraMode;
-    if (this.cameraMode === 'advanced') this.exitAdvancedCamera();
-    else this.enterAdvancedCamera();
-    return this.cameraMode;
-  }
-
-  setAdvancedCamera(enabled: boolean): CameraMode {
-    if (enabled && this.interactionLocked) return this.cameraMode;
-    if (enabled && !this.advancedCameraAvailable) return this.cameraMode;
-    if (enabled && this.cameraMode !== 'advanced') this.enterAdvancedCamera();
-    if (!enabled && this.cameraMode === 'advanced') this.exitAdvancedCamera();
-    return this.cameraMode;
-  }
-
   /**
    * Enables or disables free-fly input. Disabling it leaves Advanced Camera at once if active.
    */
-  setAdvancedCameraAvailable(available: boolean): CameraMode {
+  setAdvancedCameraAvailable(available: boolean): void {
     this.advancedCameraAvailable = available && !TOUCH_ONLY_DEVICE;
     this.altPressed = false;
-    if (!available) this.setAdvancedCamera(false);
-    return this.cameraMode;
+    if (!available) this.exitAdvancedCamera();
   }
 
   /** Freeze all camera input for an exact authored screenshot composition. */
@@ -216,7 +196,7 @@ export class InspectControls {
     this.cancelGesture();
     this.targetDist = this.dist;
     this.altPressed = false;
-    if (locked) this.setAdvancedCamera(false);
+    if (locked) this.exitAdvancedCamera();
   }
 
   /**
@@ -249,19 +229,11 @@ export class InspectControls {
   // Called by the viewer after loading a model: fixes the camera ray and the
   // default distance, then resets the transform state.
   setFraming(distance: number, radius: number, defaultPan = new THREE.Vector2()) {
-    this.setAdvancedCamera(false);
+    this.exitAdvancedCamera();
     this.baseDist = distance;
     this.radius = radius;
     this.defaultPan.copy(defaultPan);
     this.resetInspect();
-  }
-
-  // Changes the projection-specific resting position without discarding any
-  // deliberate pan the user has added on top of it.
-  setDefaultPan(defaultPan: THREE.Vector2) {
-    this.pan.sub(this.defaultPan).add(defaultPan);
-    this.defaultPan.copy(defaultPan);
-    if (this.cameraMode === 'inspect') this.applyInspect();
   }
 
   reset() {
@@ -304,7 +276,7 @@ export class InspectControls {
   // Sets the fixed viewing ray (normalized), or restores the default 3/4 angle when null,
   // then resets rotation, pan and zoom so the angle is exact.
   setViewDirection(dir: THREE.Vector3 | null) {
-    this.setAdvancedCamera(false);
+    this.exitAdvancedCamera();
     // Inspect controls use a stable world-up frame. Authored attachment roll (for inventory icons)
     // would tilt ordinary orbit and pan between weapons, so it is not carried into the camera.
     this.camera.up.set(0, 1, 0);
@@ -338,8 +310,8 @@ export class InspectControls {
     if (this.cameraMode === 'inspect') this.applyInspect();
   }
 
-  // Rescales the framed default distance (e.g. after an FOV change) while
-  // preserving the user's current zoom ratio relative to the old default.
+  // Rescales the framed default distance (e.g. after an FOV change) and moves the resting pan,
+  // while preserving the user's own zoom ratio and pan on top of them.
   rescaleFraming(distance: number, defaultPan: THREE.Vector2) {
     const oldBase = this.baseDist;
     this.baseDist = distance;
@@ -348,7 +320,9 @@ export class InspectControls {
       this.dist = THREE.MathUtils.clamp(this.dist * ratio, this.minDist(), this.maxDist());
       this.targetDist = THREE.MathUtils.clamp(this.targetDist * ratio, this.minDist(), this.maxDist());
     }
-    this.setDefaultPan(defaultPan);
+    this.pan.sub(this.defaultPan).add(defaultPan);
+    this.defaultPan.copy(defaultPan);
+    if (this.cameraMode === 'inspect') this.applyInspect();
   }
 
   private onContextMenu = (e: Event) => e.preventDefault();
@@ -751,7 +725,9 @@ export class InspectControls {
       if (!this.advancedCameraAvailable) return;
       const shouldToggle = this.altPressed;
       this.altPressed = false;
-      if (shouldToggle) this.toggleAdvancedCamera();
+      if (!shouldToggle) return;
+      if (this.cameraMode === 'advanced') this.exitAdvancedCamera();
+      else this.enterAdvancedCamera();
       return;
     }
     if (this.cameraMode !== 'advanced' || document.pointerLockElement !== this.dom) return;
@@ -802,6 +778,7 @@ export class InspectControls {
   }
 
   private exitAdvancedCamera() {
+    if (this.cameraMode !== 'advanced') return;
     this.flyCamera.clearKeys();
     this.flyCamera.zeroVelocity();
     if (document.pointerLockElement === this.dom) document.exitPointerLock?.();

@@ -1,6 +1,6 @@
 // Pure preset data with no three.js imports, so src/ui can import it statically
 // without pulling the lazily loaded viewer chunk into the main bundle.
-
+import type { WeaponEntry } from '../data/types';
 
 export interface SheenPreset {
   id: string;
@@ -48,28 +48,14 @@ export interface ViewAnglePreset {
   id: string;
   label: string;
   dir: [number, number, number] | null; // null = default 3/4 inspect view
-  framingScale?: number;
-  cameraAttachment?: {
-    position: [number, number, number];
-    forward: [number, number, number];
-    up?: [number, number, number];
-  };
+  cameraAttachment?: WeaponEntry['iconCamera'];
   /** Exact inventory-icon framing: preserve authored roll and lock input. */
   lockedCamera?: boolean;
 }
 
-interface IconCameraSource {
-  key: string;
-  iconCamera?: {
-    position: [number, number, number];
-    forward: [number, number, number];
-    up: [number, number, number];
-  };
-}
-
 /** Build the reset/default pose authored into a TF2 weapon model. */
 export function weaponIconView(
-  weapon: IconCameraSource | null | undefined,
+  weapon: WeaponEntry | null | undefined,
   lockedCamera = false,
 ): ViewAnglePreset | undefined {
   if (!weapon?.iconCamera) return undefined;

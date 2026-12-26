@@ -3,10 +3,10 @@ import { CUBEMAP_FACES } from './stockCubemapUrls';
 
 // Cheap PMREM-less environment: a 6-face sky-to-ground gradient cube that fakes
 // VertexLitGeneric envmap reflections on the phong material.
-export function makeEnvCube(sky: THREE.ColorRepresentation, ground: THREE.ColorRepresentation): THREE.CubeTexture {
+export function makeEnvCube(): THREE.CubeTexture {
   const size = 64;
-  const skyC = new THREE.Color(sky);
-  const groundC = new THREE.Color(ground);
+  const skyC = new THREE.Color(0x9fb8d6);
+  const groundC = new THREE.Color(0x40382c);
 
   const face = (top: THREE.Color, bottom: THREE.Color): HTMLCanvasElement => {
     const c = document.createElement('canvas');

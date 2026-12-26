@@ -29,11 +29,11 @@ beforeEach(() => {
     canvas: canvas as unknown as HTMLCanvasElement,
     root,
     getCamera: () => camera,
-    getFrame: () => ({ dimensions: [1, 1, 1] }),
     invalidate: () => {},
     onChange: (rig) => { committed = rig; },
     onSelectionChange: () => {},
   });
+  editor.setFrame({ dimensions: [1, 1, 1] });
 });
 
 afterEach(() => {

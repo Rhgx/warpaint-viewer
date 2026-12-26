@@ -358,7 +358,7 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
   return (
     <div data-slot="board" className="absolute inset-0 z-4 flex flex-col bg-stage" inert={restoring}>
       {/* Strict containment: gizmo and warning updates every frame never reach layout outside the stage. */}
-      <div data-slot="board-stage" className="board-checkerboard relative min-h-0 flex-1 [contain:strict]">
+      <div data-slot="board-stage" className="checker-cells relative min-h-0 flex-1 bg-(--stage-check) [--checker-cell:var(--stage-bg)] [--checker-size:20px] [contain:strict]">
         <canvas ref={canvasRef} className="block size-full touch-none" />
         {board && selected && !snapshot.dragging && (
           <>

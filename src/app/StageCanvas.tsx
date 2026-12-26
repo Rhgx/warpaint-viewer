@@ -103,7 +103,7 @@ export function StageCanvas({
 }: StageCanvasProps) {
   return (
     <div
-      className="stage-backplate relative min-h-0 flex-1 overflow-hidden bg-stage"
+      className="relative min-h-0 flex-1 overflow-hidden bg-stage"
       data-prompt={promptedCandidate ? '' : undefined}
       data-editor-selecting={editorInteractionActive && editorSelectionHeld ? '' : undefined}
       data-model-part-picking={stickerPartPickingActive ? '' : undefined}

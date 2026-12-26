@@ -154,7 +154,6 @@ export class ViewerCapture {
       this.host.renderer.setRenderTarget(prevTarget);
       this.host.scene.background = prevBackground;
       this.host.lightEditor.setCaptureMode(false);
-      setParticlePointScale(h * this.host.renderer.getPixelRatio());
       target.dispose();
     }
 
@@ -344,7 +343,6 @@ export class ViewerCapture {
       this.host.scene.background = prevBackground;
       this.host.renderer.setRenderTarget(prevTarget);
       this.host.lightEditor.setCaptureMode(false);
-      setParticlePointScale(viewH * this.host.renderer.getPixelRatio());
       for (const disposable of disposables) disposable.dispose();
       this.host.canvas.style.pointerEvents = prevPointerEvents;
       this.host.controls.rotateYaw(-turned);

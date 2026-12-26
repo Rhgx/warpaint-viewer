@@ -27,7 +27,6 @@ import { CullableGeometry } from './modelCulling';
 import { createTf2Uniforms } from './materialConfig';
 import type { StickerPlacementQuad } from '../editor/sticker/viewerStickerPlacement';
 import type { StickerGizmoTool } from '../editor/sticker/stickerGizmo';
-import { visibleStickerEditorMap } from './stickerEditorMap';
 import {
   StickerOverlay,
   type GroupStickerPreviewResources,
@@ -141,7 +140,6 @@ export class Viewer {
   // Set by frameCamera; reused by setFov to reframe without resetting pose.
   private framedDims: [number, number, number] | null = null;
   private framedRadius = 1;
-  private framedScale = 1;
   private framedFixedDistance: number | null = null;
   private framedAuthoredPan: THREE.Vector2 | null = null;
   private perspectiveCenterNdc = new THREE.Vector2();
@@ -237,7 +235,6 @@ export class Viewer {
       canvas,
       root: this.customLightRoot,
       getCamera: () => this.projectionMode === 'orthographic' ? this.orthoCamera : this.camera,
-      getFrame: () => this.framedDims ? { dimensions: this.framedDims } : null,
       invalidate: () => this.invalidate(),
       onChange: (rig) => {
         this.customLightingRig = rig;
@@ -249,7 +246,7 @@ export class Viewer {
     });
     this.lightEditor.setRig(this.customLightingRig);
 
-    this.envMap = makeEnvCube(0x9fb8d6, 0x40382c);
+    this.envMap = makeEnvCube();
     this.editorEnvMap = this.envMap;
     this.defaultEnvMap = this.envMap;
     this.lensMaterial.envMap = this.envMap;
@@ -257,11 +254,8 @@ export class Viewer {
     this.material = new THREE.MeshPhongMaterial({
       color: 0xffffff,
       map: this.unpaintedMap,
-      shininess: 30,
-      specular: new THREE.Color(0x333333),
       envMap: this.envMap,
       combine: THREE.AddOperation,
-      reflectivity: 1,
     });
 
     this.groupOverlays = new GroupOverlays({
@@ -306,7 +300,6 @@ export class Viewer {
       getMaterialSide: () => this.material.side,
       getMaterialLoadToken: () => this.materialLoadToken,
       getFirstPerson: () => this.firstPersonStage.preview,
-      isDisposed: () => this.disposed,
       invalidate: () => this.invalidate(),
     });
     this.materialTextures = new MaterialTextures({
@@ -317,8 +310,10 @@ export class Viewer {
       getEnvReady: () => this.envReady,
       getDefaultEnvMap: () => this.defaultEnvMap,
       setMaterialEnvMap: (texture) => this.setMaterialEnvMap(texture),
-      setMaterialRimLight: (value) => { this.materialRimLight = value; },
-      syncMaterialRimLight: () => this.syncMaterialRimLight(),
+      setMaterialRimLight: (value) => {
+        this.materialRimLight = value;
+        this.syncMaterialRimLight();
+      },
       nextMaterialLoadToken: () => ++this.materialLoadToken,
       getMaterialLoadToken: () => this.materialLoadToken,
       isDisposed: () => this.disposed,
@@ -483,7 +478,6 @@ export class Viewer {
     const h = this.canvas.clientHeight || 1;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    setParticlePointScale(h * this.renderer.getPixelRatio());
     this.syncOrthoCamera();
   }
 
@@ -680,8 +674,8 @@ export class Viewer {
     this.controls.reset();
   }
 
-  setAdvancedCameraAvailable(available: boolean): CameraMode {
-    return this.controls.setAdvancedCameraAvailable(available);
+  setAdvancedCameraAvailable(available: boolean): void {
+    this.controls.setAdvancedCameraAvailable(available);
   }
 
   /** Give the paint editor Shift + primary-click without disabling inspection. */
@@ -754,9 +748,6 @@ export class Viewer {
     this.tf2Uniforms.uTf2SpotFalloff.value = preset.spotFalloff ?? 0;
     this.placePresetLights();
     preset.ambientCube.forEach((color, i) => this.tf2Uniforms.uTf2AmbientCube.value[i].copy(color));
-    const host = this.canvas.parentElement;
-    host?.classList.toggle('has-backplate', Boolean(preset.backplate));
-    host?.style.setProperty('--backplate-image', preset.backplate ? `url("${preset.backplate}")` : 'none');
     const backplateToken = ++this.backplateLoadToken;
     this.backplateTexture?.dispose();
     this.backplateTexture = null;
@@ -817,12 +808,8 @@ export class Viewer {
     this.lightGroup.position.set(0, 0, 0);
     this.lightGroup.quaternion.identity();
     this.lightGroup.clear();
-    this.lightEditor.setFrame(this.framedDims ? { dimensions: this.framedDims } : null);
     this.lightGroup.add(this.customLightRoot);
     this.applyCustomLightingSettings();
-    const host = this.canvas.parentElement;
-    host?.classList.remove('has-backplate');
-    host?.style.removeProperty('--backplate-image');
     this.backplateLoadToken++;
     this.backplateTexture?.dispose();
     this.backplateTexture = null;
@@ -901,7 +888,7 @@ export class Viewer {
   }
 
   private applyVisibleMap() {
-    this.material.map = visibleStickerEditorMap(this.composedMap, this.stickerEditorBaseMap) ?? this.unpaintedMap;
+    this.material.map = this.stickerEditorBaseMap ?? this.composedMap ?? this.unpaintedMap;
     this.invalidate();
   }
 
@@ -1089,7 +1076,7 @@ export class Viewer {
   private updateInspectFraming() {
     if (!this.framedDims) return;
     const dist = this.framedFixedDistance
-      ?? this.computeFramingDistance(this.framedDims, this.framedRadius) * this.framedScale;
+      ?? this.computeFramingDistance(this.framedDims, this.framedRadius);
     const defaultPan = this.projectionMode === 'perspective'
       ? this.framedAuthoredPan?.clone() ?? this.computePerspectivePan(dist)
       : new THREE.Vector2();
@@ -1109,7 +1096,7 @@ export class Viewer {
     const authoredTarget = cameraPosition.clone().addScaledVector(forward, distance);
     const centeredModelPosition = this.framedCenter.clone().sub(authoredTarget);
     this.controls.setViewDirection(forward.clone().negate());
-    if (preserveAuthoredRoll && cameraAttachment.up) {
+    if (preserveAuthoredRoll) {
       this.camera.up.set(...cameraAttachment.up).normalize();
       this.camera.lookAt(0, 0, 0);
       this.camera.updateMatrixWorld();
@@ -1300,7 +1287,6 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
 
   private frameView(view?: ViewAnglePreset) {
     this.controls.setInteractionLocked(Boolean(view?.lockedCamera));
-    this.framedScale = view?.framingScale ?? 1;
     this.framedFixedDistance = null;
     this.framedAuthoredPan = null;
     this.perspectiveCenterNdc.set(0, 0);
@@ -1313,7 +1299,7 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
       this.controls.setFraming(distance, this.framedRadius, pan);
       return;
     }
-    const dist = this.computeFramingDistance(this.framedDims, this.framedRadius) * this.framedScale;
+    const dist = this.computeFramingDistance(this.framedDims, this.framedRadius);
     this.controls.setFraming(dist, this.framedRadius);
 
     // A centered bounding box can still look off-center after perspective (long,
@@ -1374,8 +1360,6 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     window.clearTimeout(this.resizeTimer);
     this.resizeObserver.disconnect();
-    this.canvas.parentElement?.classList.remove('has-backplate');
-    this.canvas.parentElement?.style.removeProperty('--backplate-image');
     this.controls.dispose();
     this.lightEditor.dispose();
     this.cameraModeListeners.clear();

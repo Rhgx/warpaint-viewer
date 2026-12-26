@@ -65,7 +65,6 @@ test('material cancellation while waiting for the environment prevents material 
     getDefaultEnvMap: () => untouched('defaultEnvMap'),
     setMaterialEnvMap: () => untouched('setMaterialEnvMap'),
     setMaterialRimLight: () => untouched('setMaterialRimLight'),
-    syncMaterialRimLight: () => untouched('syncMaterialRimLight'),
     nextMaterialLoadToken: () => ++materialLoadToken,
     getMaterialLoadToken: () => materialLoadToken,
     isDisposed: () => false,

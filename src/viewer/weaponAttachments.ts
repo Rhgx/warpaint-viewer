@@ -3,7 +3,7 @@ import type { WeaponAttachment } from '../data/types';
 import { joinData } from '../data/loader';
 import type { ModelLoader } from './modelLoader';
 import { configureTf2Material, createTf2Uniforms, type Tf2Uniforms } from './materialConfig';
-import { installTf2VertexLit, TF2_VERTEXLIT_CACHE_KEY } from './shaders/vertexlit';
+import { applyTf2VertexLit } from './shaders/vertexlit';
 
 interface LoadedAttachment {
   meshes: THREE.Mesh[];
@@ -71,12 +71,8 @@ export class WeaponAttachments {
     const material = new THREE.MeshPhongMaterial({ color: 0xffffff, map: map.value });
     configureTf2Material(params, material, uniforms);
     uniforms.uTf2DetailMap.value = detail.value;
-    material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, uniforms);
-      installTf2VertexLit(shader);
-    };
     // Kept apart from the Viewer's paint program, which adds isolation uniforms.
-    material.customProgramCacheKey = () => `${TF2_VERTEXLIT_CACHE_KEY}-attachment`;
+    applyTf2VertexLit(material, uniforms, '-attachment');
     return { meshes: parts.value.map(({ geometry }) => new THREE.Mesh(geometry, material)), material, uniforms };
   }
 

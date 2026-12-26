@@ -5,7 +5,7 @@ export type SlotGroup = 'artwork' | 'mask' | 'support';
 
 export interface AssetSlot {
   ref: string;
-  kind: 'texture' | 'mask' | 'sticker' | 'sticker-mask';
+  kind: 'texture' | 'mask' | 'sticker';
   group: SlotGroup;
   /** Optional phong mask shown and edited as a companion of this sticker. */
   specularRef?: string;
@@ -50,7 +50,7 @@ export function collectSlots(recipes: WearRecipe[]): AssetSlot[] {
     if (ref.includes('/patterns/') && !ref.includes('/blank')) return 1;
     if (slot.kind === 'sticker' && !ref.includes('/blank')) return 2;
     if (ref.includes('albedo')) return 3;
-    if (slot.kind === 'mask' || slot.kind === 'sticker-mask') return 4;
+    if (slot.kind === 'mask') return 4;
     if (ref.includes('ao') || ref.includes('wearblend') || ref.includes('/blank')) return 6;
     return 5;
   };

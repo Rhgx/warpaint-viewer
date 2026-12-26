@@ -19,7 +19,6 @@ export interface EmissiveOverlayHost {
   /** Each material load captures the token it started with, so stale loads can stop. */
   readonly getMaterialLoadToken: () => number;
   readonly getFirstPerson: () => FirstPersonPreview | null;
-  readonly isDisposed: () => boolean;
   readonly invalidate: () => void;
 }
 
@@ -90,7 +89,7 @@ export class EmissiveOverlay {
     ];
     await Promise.all(slots.map(([ref, slot]) => (ref
       ? Promise.resolve(resolveTexture(ref)).then((url) => this.host.texLoader.loadAsync(url)).then((t) => {
-        if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) { t.dispose(); return; }
+        if (token !== this.host.getMaterialLoadToken()) { t.dispose(); return; }
         // The shader decodes the color maps; the flow map carries UVs, not color.
         t.colorSpace = THREE.NoColorSpace;
         t.flipY = false;
@@ -100,7 +99,7 @@ export class EmissiveOverlay {
         this.host.renderer.initTexture(t);
       }).catch(() => undefined)
       : Promise.resolve())));
-    if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
+    if (token !== this.host.getMaterialLoadToken()) return;
     // Without a base map there is nothing to draw.
     this.emissiveEnabled = !!this.emissiveMaterial.uniforms.uEmissiveBaseMap.value;
     if (this.emissiveEnabled) this.rebuildEmissiveMeshes();

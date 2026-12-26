@@ -51,7 +51,7 @@ function parseLight(value) {
 
 function lightingOrigin(preset) {
   const origin = preset.sampleOrigin;
-  if (!origin || !preset.focusDistance) return origin;
+  if (!preset.focusDistance) return origin;
   const pitch = preset.captureAngles[0] * Math.PI / 180;
   const yaw = preset.captureAngles[1] * Math.PI / 180;
   return [
@@ -101,8 +101,7 @@ function distanceSquared(a, b) {
 
 function extractMapCubemap(map, bspPath, position) {
   const pak = readBspPak(bspPath);
-  const mapPattern = map.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`^materials/maps/${mapPattern}/c(-?\\d+)_(-?\\d+)_(-?\\d+)\\.vtf$`, 'i');
+  const pattern = new RegExp(`^materials/maps/${map}/c(-?\\d+)_(-?\\d+)_(-?\\d+)\\.vtf$`, 'i');
   const candidates = pak.entries.flatMap((entry) => {
     const match = entry.name.match(pattern);
     if (!match) return [];
@@ -144,8 +143,7 @@ function main() {
     result[preset.id] = {
       label: preset.label,
       map: preset.map,
-      sampleOrigin: preset.sampleOrigin ?? null,
-      captureAngles: preset.captureAngles ?? [0, 0, 0],
+      captureAngles: preset.captureAngles,
       focusDistance: preset.focusDistance ?? 0,
       lightingOrigin: modelOrigin,
       cubemapOrigin,

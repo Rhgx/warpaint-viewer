@@ -115,14 +115,6 @@ export class BoardPaints {
     configureTf2Material(source, material, uniforms);
     // The shader tests alpha with its own uniform; three's shadow pass only reads this, so cut-away parts cast no shadow.
     material.alphaTest = uniforms.uTf2AlphaTestRef.value;
-    material.normalMap = null;
-    uniforms.uTf2UseExponentMap.value = 0;
-    uniforms.uTf2UseLightwarp.value = 0;
-    uniforms.uTf2UseSelfIllumMask.value = 0;
-    uniforms.uTf2ExponentMap.value = null;
-    uniforms.uTf2LightwarpMap.value = null;
-    uniforms.uTf2SelfIllumMaskMap.value = null;
-    uniforms.uTf2DetailMap.value = null;
     material.envMap = this.host.getEnvMap();
     this.removeEmissive(runtime);
     this.host.markDirty();

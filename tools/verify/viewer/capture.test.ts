@@ -38,7 +38,6 @@ test('an animated turntable capture leaves the model at the yaw it started from'
     getRenderTarget: () => null,
     setRenderTarget: () => undefined,
     render: () => undefined,
-    getPixelRatio: () => 1,
     readRenderTargetPixels: (_target: unknown, _x: number, _y: number, width: number, height: number, buffer: Uint8Array) => {
       buffer.fill(0);
       buffer[(Math.floor(height / 2) * width + Math.floor(width / 2)) * 4 + 3] = 255;

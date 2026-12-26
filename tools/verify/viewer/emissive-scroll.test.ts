@@ -14,7 +14,6 @@ test('the emissive scroll never jumps on either axis', async () => {
     getMaterialSide: () => THREE.FrontSide,
     getMaterialLoadToken: () => 1,
     getFirstPerson: () => null,
-    isDisposed: () => false,
     invalidate: () => undefined,
   } as unknown as EmissiveOverlayHost;
   for (const scroll of [[0.11, 0.124], [0, 1.5]] as [number, number][]) {

@@ -16,8 +16,8 @@ import { smallTextureUrl } from '../data/loader';
 import type { WeaponEntry } from '../data/types';
 import type { LayoutPacking, LayoutRows } from './layouts';
 import { POSE_RIGS, WEAPON_PARTS, defaultPose, isRigged, partOf, type RestBone } from './poseRigs';
-import { FRAME_SIDE, frameTexture, makeTf2Material, pegboardTexture, vignetteTexture } from './boardTextures';
-import { BOARD_HEIGHT, BOARD_WIDTH, GRID_CELL, LOGO_SPACE } from './boardMetrics';
+import { frameTexture, makeTf2Material, pegboardTexture, vignetteTexture } from './boardTextures';
+import { BOARD_HEIGHT, BOARD_WIDTH, FRAME_SIDE, GRID_CELL, LOGO_SPACE, exportHeight } from './boardMetrics';
 import { arrange, type BoardLayoutHost } from './boardLayout';
 import { compose } from './boardComposition';
 import { cellKey, refreshFootprint } from './footprint';
@@ -49,7 +49,7 @@ const FIT_PADDING = 1.06;
 const LOW_END = (navigator.hardwareConcurrency ?? 8) <= 4
   || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
 
-const wrapRoll = (roll: number) => (((roll + 180) % 360) + 360) % 360 - 180;
+export const wrapRoll = (roll: number) => (((roll + 180) % 360) + 360) % 360 - 180;
 
 const keyI = (key: number) => Math.floor(key / 4096) - 2048;
 const keyJ = (key: number) => (key % 4096) - 2048;
@@ -76,7 +76,7 @@ export class ShowcaseBoard {
   readonly #loader = new GLTFLoader();
   readonly #gltfs = new Map<string, Promise<GLTF>>();
   /** What weapons reflect when their material names no cubemap: TF2's item preview cubemap. */
-  #envMap = makeEnvCube(0x9fb8d6, 0x40382c);
+  #envMap = makeEnvCube();
   /** Ambient light on weapons, Source's six-sided ambient cube, shared by all of them. */
   readonly #ambientCube = Array.from({ length: 6 }, () => new THREE.Vector3(0.4, 0.4, 0.4));
   readonly #boardPaints: BoardPaints;
@@ -1823,11 +1823,6 @@ export class ShowcaseBoard {
     return context && url.startsWith('data:image/') ? url : null;
   }
 
-  outputSize(width: number): { width: number; height: number } {
-    const bounds = this.#frameBounds();
-    return { width, height: Math.round(width * bounds.height / bounds.width) };
-  }
-
   /** Resolves once every weapon on the board wears its finished paint and material. */
   async whenPainted(): Promise<void> {
     let waitedFor = '';
@@ -1848,7 +1843,7 @@ export class ShowcaseBoard {
     this.#boardPaints.sharpenPaints(this.#boardPaints.pixelsPerUnit() * outputWidth / Math.max(1, this.renderer.domElement.width));
     await this.whenPainted();
     this.#flushReshapes();
-    const outputHeight = this.outputSize(outputWidth).height;
+    const outputHeight = exportHeight(outputWidth, this.#background);
     const hidden = [this.#cells, this.#ghost].filter((object) => object.visible);
     for (const object of hidden) object.visible = false;
     const previousRatio = this.renderer.getPixelRatio();

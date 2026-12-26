@@ -81,7 +81,7 @@ export async function screenshotPixelsToBlob(
   height: number,
   paddingScale: number,
   outputMaxEdge: number | null,
-  firstPersonWatermark = false,
+  firstPersonWatermark: boolean,
 ): Promise<Blob> {
   const image = new ImageData(width, height);
   const out = image.data;

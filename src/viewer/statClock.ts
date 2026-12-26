@@ -4,7 +4,7 @@ import { joinData } from '../data/loader';
 import type { WeaponMaterial } from '../data/types';
 import { configureTf2Material, createTf2Uniforms, type Tf2Uniforms } from './materialConfig';
 import { ModelLoader, type ModelPart } from './modelLoader';
-import { installTf2VertexLit, TF2_VERTEXLIT_CACHE_KEY } from './shaders/vertexlit';
+import { applyTf2VertexLit } from './shaders/vertexlit';
 
 // TF2's Stat Clock on a weapon, for both the viewer and the Showcase board. It sits on the weapon's c_weapon_stattrack
 // bone at the size items_game gives that weapon, as the game's bone merge does (tools/extract/stat-clock.mjs).
@@ -254,16 +254,12 @@ export class StatClock {
     const { programKey, lighting: { uTf2AmbientCube, uTf2AmbientBasis, uTf2SpotFalloff }, clippingPlanes } = this.#host;
     // Only these three are shared: the host usually passes all its uniforms, and the rest are the weapon's own material.
     const uniforms: Tf2Uniforms = { ...createTf2Uniforms(), uTf2AmbientCube, uTf2AmbientBasis, uTf2SpotFalloff };
-    const material = new THREE.MeshPhongMaterial({ color: 0xffffff, map, envMap: this.#envMap, combine: THREE.AddOperation, reflectivity: 1 });
+    const material = new THREE.MeshPhongMaterial({ color: 0xffffff, map, envMap: this.#envMap, combine: THREE.AddOperation });
     configureTf2Material(params, material, uniforms);
     uniforms.uTf2UseLightwarp.value = lightwarp ? 1 : 0;
     uniforms.uTf2LightwarpMap.value = lightwarp;
     uniforms.uTf2DetailMap.value = detail;
-    material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, uniforms);
-      installTf2VertexLit(shader);
-    };
-    material.customProgramCacheKey = () => `${TF2_VERTEXLIT_CACHE_KEY}-${programKey}`;
+    applyTf2VertexLit(material, uniforms, `-${programKey}`);
     if (clippingPlanes) material.clippingPlanes = clippingPlanes;
     return { material, uniforms };
   }

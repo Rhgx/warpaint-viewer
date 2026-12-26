@@ -1,12 +1,11 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { ShowcaseBoard } from '../../showcase/ShowcaseBoard';
+import { wrapRoll, type ShowcaseBoard } from '../../showcase/ShowcaseBoard';
 import type { ShowcaseItem } from '../../showcase/showcaseTypes';
 import { POSE_RIGS, snapPose } from '../../showcase/poseRigs';
 
 type Handle = 'roll' | 'tilt' | 'turn';
 
-const wrap = (degrees: number) => ((((degrees + 180) % 360) + 360) % 360) - 180;
 const DRAG_DEGREES_PER_PX = 0.35;
 
 const LABELS: Record<Handle, string> = { roll: 'Roll', tilt: 'Tilt', turn: 'Turn' };
@@ -51,7 +50,7 @@ export function ShowcaseGizmo({ board, item, snap }: { board: ShowcaseBoard; ite
     if (active === 'roll') {
       let roll = s.roll - ((angleAt(event) - s.angle) * 180) / Math.PI;
       if (snap > 0 && !event.shiftKey) roll = Math.round(roll / snap) * snap;
-      board.update(item.id, { roll: wrap(Math.round(roll)) });
+      board.update(item.id, { roll: wrapRoll(Math.round(roll)) });
       return;
     }
     const dx = event.clientX - s.x;

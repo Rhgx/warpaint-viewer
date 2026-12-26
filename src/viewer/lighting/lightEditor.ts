@@ -27,7 +27,6 @@ export interface LightEditorOptions {
   readonly canvas: HTMLCanvasElement;
   readonly root: THREE.Group;
   readonly getCamera: () => THREE.Camera;
-  readonly getFrame: () => Pick<LightingFrame, 'dimensions'> | null;
   readonly invalidate: () => void;
   readonly onChange: (rig: CustomLightingRig) => void;
   readonly onSelectionChange: (id: string | null) => void;
@@ -63,7 +62,6 @@ export class LightEditor {
   private readonly helpersRoot = new THREE.Group();
   private readonly transformControls: TransformControls;
   private readonly getCamera: () => THREE.Camera;
-  private readonly getFrame: () => Pick<LightingFrame, 'dimensions'> | null;
   private readonly invalidate: () => void;
   private readonly onChange: (rig: CustomLightingRig) => void;
   private readonly onSelectionChange: (id: string | null) => void;
@@ -102,7 +100,6 @@ export class LightEditor {
     this.canvas = options.canvas;
     this.root = options.root;
     this.getCamera = options.getCamera;
-    this.getFrame = options.getFrame;
     this.invalidate = options.invalidate;
     this.onChange = options.onChange;
     this.onSelectionChange = options.onSelectionChange;
@@ -372,7 +369,6 @@ export class LightEditor {
 
   private rebuild(): void {
     this.transformControls.detach();
-    this.frame = this.frame ?? this.getFrame();
     this.clearVisuals();
     this.helpersRoot.add(this.transformControls.getHelper());
     const runtimes = buildCustomLights(this.rig, this.frame);

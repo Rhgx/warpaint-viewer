@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Tf2Uniforms } from '../materialConfig';
 
 // TF2's VertexLitGeneric/Skin controls, layered onto three's MeshPhongMaterial.
 // Not a standalone shader: three compiles its phong program and this module rewrites
@@ -284,4 +285,13 @@ export function installTf2VertexLit(shader: THREE.WebGLProgramParametersWithUnif
   shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', normalFragmentMaps());
   shader.fragmentShader = shader.fragmentShader.replace('#include <lights_phong_pars_fragment>', lightsPhongPars());
   shader.fragmentShader = shader.fragmentShader.replace('#include <lights_pars_begin>', lightsParsBegin());
+}
+
+/** Compiles a material with the TF2 shader. The suffix keeps its program apart from materials that patch the shader further. */
+export function applyTf2VertexLit(material: THREE.Material, uniforms: Tf2Uniforms, keySuffix = ''): void {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    installTf2VertexLit(shader);
+  };
+  material.customProgramCacheKey = () => `${TF2_VERTEXLIT_CACHE_KEY}${keySuffix}`;
 }
