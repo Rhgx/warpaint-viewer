@@ -21,9 +21,6 @@ Public codes use `WV-AREA-NNNN`:
 Codes identify failure categories, not message wording. Never rename or reuse a
 released code. Add codes to `ERROR_CODES` in `src/errors.ts`.
 
-This is an app convention. An HTTP API can expose the code as an extension to
-[RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457).
-
 ## Application API
 
 Throw `AppError` for an understood failure:
@@ -54,19 +51,8 @@ const diagnostic = appErrorDiagnostic(cause, {
 Known errors keep their data. Unknown errors receive the fallback code and
 message, with internal context placed in `technicalDetail`.
 
-The UI receives this shape:
-
-```ts
-interface SourceDiagnostic {
-  id: string;
-  level: 'error' | 'warning' | 'info';
-  message: string;
-  code?: string;
-  detail?: string;
-  location?: { line: number; column: number };
-  technicalDetail?: string;
-}
-```
+The UI receives a `SourceDiagnostic`, declared in
+[`src/source/contracts.ts`](../src/source/contracts.ts).
 
 Render panel diagnostics with `DiagnosticsList` from
 `src/ui/workbench/DiagnosticItem.tsx`. It filters informational entries,

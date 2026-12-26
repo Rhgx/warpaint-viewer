@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EditorDraftState } from '../../editor/useEditorDraft';
 import { ManagedToast } from './Toast';
 
@@ -27,8 +27,6 @@ export function DraftToast({
     setShowSaved(true);
   }, [draft.status, draftKey]);
 
-  const hideSaved = useCallback(() => setShowSaved(false), []);
-
   return (
     <ManagedToast
       id="editor-draft-saved"
@@ -38,7 +36,7 @@ export function DraftToast({
       dismissible
       tone="success"
       timeout={3_500}
-      onClose={hideSaved}
+      onClose={() => setShowSaved(false)}
     />
   );
 }

@@ -2,6 +2,7 @@ import { Toast as BaseToast } from '@base-ui/react/toast';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useEffect, type ReactNode } from 'react';
 
+import { useStableCallback } from '../../hooks/useStableCallback';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 
@@ -56,6 +57,9 @@ export function ManagedToast({
   tone = 'default',
   progress,
 }: ManagedToastProps) {
+  // A new identity would add the toast again, which restarts its timeout.
+  const handleClose = useStableCallback(() => onClose?.());
+
   useEffect(() => {
     if (!open) {
       appToastManager.close(id);
@@ -70,9 +74,9 @@ export function ManagedToast({
       priority,
       type: tone,
       data: { actions, dismissible, progress },
-      onClose,
+      onClose: handleClose,
     });
-  }, [actions, description, dismissible, id, onClose, open, priority, progress, timeout, title, tone]);
+  }, [actions, description, dismissible, handleClose, id, open, priority, progress, timeout, title, tone]);
 
   return null;
 }

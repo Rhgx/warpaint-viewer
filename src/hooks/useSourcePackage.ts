@@ -61,7 +61,7 @@ function summaryFor(pkg: SourcePackage, provider: SourceTextureProvider): Source
   return {
     ...summary,
     usedCount: snapshot.usedPaths.size, fallbackCount: snapshot.fallbackIdentities.size,
-    nameMatchedCount: snapshot.nameMatchedPaths.size, ambiguousNameCount: snapshot.ambiguousNameMatches.size,
+    nameMatchedCount: snapshot.nameMatchedIdentities.size, ambiguousNameCount: snapshot.ambiguousNameMatches.size,
     appliedMaterialPaths: [...new Set(snapshot.materialPaths.values())],
   };
 }
@@ -70,14 +70,16 @@ function summaryFor(pkg: SourcePackage, provider: SourceTextureProvider): Source
 export function useSourcePackage(
   fallback: (ref: string) => string,
   onSuccessfulImport: () => void,
-  hasBuiltIn: (ref: string) => boolean = () => true,
+  hasBuiltIn: (ref: string) => boolean,
   enabled = WORKSHOP_ENABLED,
 ) {
   const [activityRevision, setActivityRevision] = useState(0);
   const [state, setState] = useState<Pick<SourcePackageState, 'status' | 'diagnostics' | 'summary'>>({ status: 'empty', diagnostics: [] });
   const [suggestedPaintkitId, setSuggestedPaintkitId] = useState<number | undefined>();
   const importOperationRef = useRef(0);
-  const persistenceDiagnosticRef = useRef<ReturnType<typeof importDiagnostic> | null>(null);
+  const importingRef = useRef(false);
+  /** The last import or storage problem. The provider's snapshot does not know about these. */
+  const hookDiagnosticRef = useRef<SourceDiagnostic | null>(null);
   const latestFallback = useStableCallback(fallback);
   const latestHasBuiltIn = useStableCallback(hasBuiltIn);
   const [provider] = useState(() => new SourceTextureProvider(
@@ -87,9 +89,11 @@ export function useSourcePackage(
   ));
 
   const sync = useCallback(() => {
+    // Textures of the mounted package can still finish while another one is imported.
+    if (importingRef.current) return;
     const snapshot = provider.snapshot();
-    const diagnostics = persistenceDiagnosticRef.current
-      ? [...snapshot.diagnostics, persistenceDiagnosticRef.current]
+    const diagnostics = hookDiagnosticRef.current
+      ? [...snapshot.diagnostics, hookDiagnosticRef.current]
       : [...snapshot.diagnostics];
     setState(snapshot.package
       ? { status: 'mounted', summary: summaryFor(snapshot.package, provider), diagnostics }
@@ -100,7 +104,8 @@ export function useSourcePackage(
   const importFiles = useCallback((files: File[], persist: boolean) => {
     if (!enabled || !files.length) return;
     const operation = ++importOperationRef.current;
-    persistenceDiagnosticRef.current = null;
+    importingRef.current = true;
+    hookDiagnosticRef.current = null;
     const format = files.some((file) => file.name.toLowerCase().endsWith('.vpk')) ? 'vpk' : 'zip';
     setState({ status: 'importing', summary: { name: files[0]?.name ?? 'package', format, entryCount: 0, materialsByExtension: [], usedCount: 0, fallbackCount: 0, nameMatchedCount: 0, ambiguousNameCount: 0, materialCount: 0, appliedMaterialPaths: [] }, diagnostics: [] });
     void (async () => {
@@ -134,6 +139,7 @@ export function useSourcePackage(
           );
         }
         if (operation !== importOperationRef.current) { opened.package.dispose(); return; }
+        importingRef.current = false;
         provider.mount(opened.package, opened.diagnostics);
         setSuggestedPaintkitId(opened.suggestedPaintkitId);
         onSuccessfulImport();
@@ -143,7 +149,7 @@ export function useSourcePackage(
             await writeCustomSourceFiles('package', files);
           } catch {
             if (operation !== importOperationRef.current) return;
-            persistenceDiagnosticRef.current = persistenceDiagnostic(
+            hookDiagnosticRef.current = persistenceDiagnostic(
               'The package is loaded, but its source files could not be saved locally.',
             );
             sync();
@@ -151,12 +157,9 @@ export function useSourcePackage(
         }
       } catch (cause) {
         if (operation !== importOperationRef.current) return;
-        const snapshot = provider.snapshot();
-        setState({
-          status: snapshot.package ? 'mounted' : 'empty',
-          summary: snapshot.package ? summaryFor(snapshot.package, provider) : undefined,
-          diagnostics: [...snapshot.diagnostics, importDiagnostic(cause)],
-        });
+        importingRef.current = false;
+        hookDiagnosticRef.current = importDiagnostic(cause);
+        sync();
       }
     })();
   }, [enabled, onSuccessfulImport, provider, sync]);
@@ -170,7 +173,7 @@ export function useSourcePackage(
       if (!cancelled && files?.length) importFiles(files, false);
     }).catch(() => {
       if (cancelled) return;
-      persistenceDiagnosticRef.current = persistenceDiagnostic(
+      hookDiagnosticRef.current = persistenceDiagnostic(
         'The locally saved package files could not be restored.',
       );
       sync();
@@ -181,12 +184,13 @@ export function useSourcePackage(
   const onRemove = useCallback(() => {
     if (!enabled) return;
     importOperationRef.current += 1;
-    persistenceDiagnosticRef.current = null;
+    importingRef.current = false;
+    hookDiagnosticRef.current = null;
     setSuggestedPaintkitId(undefined);
     provider.unmount();
     sync();
     void deleteCustomSourceFiles('package').catch(() => {
-      persistenceDiagnosticRef.current = persistenceDiagnostic(
+      hookDiagnosticRef.current = persistenceDiagnostic(
         'The saved package files could not be removed from local storage.',
       );
       sync();
@@ -194,7 +198,7 @@ export function useSourcePackage(
   }, [enabled, provider, sync]);
   useEffect(() => () => {
     importOperationRef.current += 1;
-    provider.dispose();
+    provider.unmount();
   }, [provider]);
   return {
     provider,

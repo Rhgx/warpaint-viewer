@@ -13,7 +13,6 @@ import { SourceTextureProvider } from '../../../src/source/provider';
 /* oxlint-disable react-hooks/rules-of-hooks -- see above; no real React runtime is involved */
 const runtime = vi.hoisted(() => {
   interface Slot {
-    set: boolean;
     value: unknown;
     deps?: readonly unknown[];
     cleanup?: unknown;
@@ -23,25 +22,24 @@ const runtime = vi.hoisted(() => {
   let index = 0;
   const pending: Array<() => void> = [];
   const next = (): Slot => {
-    slots[index] ??= { set: false, value: undefined };
+    slots[index] ??= { value: undefined };
     return slots[index++];
   };
   const changed = (slot: Slot, deps?: readonly unknown[]): boolean => (
-    !slot.set || !deps || !slot.deps || deps.length !== slot.deps.length
-    || deps.some((dep, i) => !Object.is(dep, slot.deps?.[i]))
+    !deps || !slot.deps || deps.some((dep, i) => !Object.is(dep, slot.deps?.[i]))
   );
   const resolve = (value: unknown, previous?: unknown): unknown => (
     typeof value === 'function' ? (value as (prev: unknown) => unknown)(previous) : value
   );
   const memo = (deps: readonly unknown[] | undefined, compute: () => unknown): unknown => {
     const slot = next();
-    if (changed(slot, deps)) Object.assign(slot, { set: true, deps, value: compute() });
+    if (changed(slot, deps)) Object.assign(slot, { deps, value: compute() });
     return slot.value;
   };
   const useEffect = (effect: () => unknown, deps?: readonly unknown[]) => {
     const slot = next();
     if (!changed(slot, deps)) return;
-    Object.assign(slot, { set: true, deps });
+    Object.assign(slot, { deps });
     pending.push(() => {
       if (typeof slot.cleanup === 'function') (slot.cleanup as () => void)();
       slot.cleanup = effect();
@@ -60,8 +58,7 @@ const runtime = vi.hoisted(() => {
     react: {
       useState(initial: unknown) {
         const slot = next();
-        if (!slot.set) {
-          slot.set = true;
+        if (!slot.setter) {
           slot.value = resolve(initial);
           slot.setter = (value) => { slot.value = resolve(value, slot.value); };
         }
@@ -116,8 +113,8 @@ beforeEach(() => {
 
 test('a disabled workshop never reads, writes, or deletes saved drafts and custom files', async () => {
   const draft = mountDraft(false);
-  const pkg = runtime.mount(() => useSourcePackage((ref) => ref, () => undefined, undefined, false));
-  const provider = new SourceTextureProvider((ref) => ref);
+  const pkg = runtime.mount(() => useSourcePackage((ref) => ref, () => undefined, () => true, false));
+  const provider = new SourceTextureProvider((ref) => ref, () => undefined, () => true);
   const manifest: Manifest = { generatedAt: '', paintkits: [], weapons: [], wearLevels: [], wearNames: [] };
   const definitions = runtime.mount(() => useCustomDefinitions({ manifest, getAssetUrl: (rel) => rel, provider, packageGeneration: 0, enabled: false }));
   for (const render of [draft, pkg, definitions]) render();
@@ -125,8 +122,11 @@ test('a disabled workshop never reads, writes, or deletes saved drafts and custo
 
   draft().save();
   pkg().sourcePackage.onImport(files);
-  pkg().removePackage();
   definitions().state.onImport(files);
+  await flushEffects();
+  // An import that ran would have left a problem here, as these files are not valid.
+  assert.deepEqual([pkg().sourcePackage.diagnostics, definitions().state.diagnostics], [[], []]);
+  pkg().removePackage();
   definitions().state.onRemove();
   await flushEffects();
   assert.equal(Object.values(storage).reduce((total, mock) => total + mock.mock.calls.length, 0), 0);

@@ -1,5 +1,6 @@
 import type { TextureMetadata } from '../data/types';
 import type { SourceDiagnostic, SourcePackage } from './contracts';
+import { MAX_DECODED_PIXELS } from './limits';
 import {
   isSupportedTexturePath,
   normalizeSourcePath,
@@ -13,14 +14,10 @@ import { opaqueRgbaThumbnail, SOURCE_THUMBNAIL_SIDE } from './thumbnail';
 
 export interface SourceTextureProviderSnapshot {
   package: SourcePackage | null;
-  generation: number;
   usedPaths: ReadonlySet<string>;
   fallbackIdentities: ReadonlySet<string>;
-  /**
-   * Refs bound by filename rather than exact path (possible only for a rootIsMaterials
-   * package), keyed by texture identity.
-   */
-  nameMatchedPaths: ReadonlyMap<string, string>;
+  /** Identities bound by filename rather than exact path, possible only for a rootIsMaterials package. */
+  nameMatchedIdentities: ReadonlySet<string>;
   /** Identities whose filename stem matched two or more package entries, so were deliberately left unmatched. */
   ambiguousNameMatches: ReadonlySet<string>;
   /** Weapon key -> the package VMT currently standing in for its material. */
@@ -28,7 +25,13 @@ export interface SourceTextureProviderSnapshot {
   diagnostics: readonly SourceDiagnostic[];
 }
 
-const MAX_DECODED_PIXELS = 16 * 1024 * 1024;
+interface PackageBinding {
+  identity: string;
+  /** The package entry the ref binds to, if any. */
+  path: string | undefined;
+  /** Entries sharing the ref's filename. Zero when an exact path matched. */
+  nameMatches: number;
+}
 
 /** A single lazy Source-package layer over the normal built-in URL resolver. */
 export class SourceTextureProvider {
@@ -42,26 +45,23 @@ export class SourceTextureProvider {
   #cubemapUrls = new Set<string>();
   #usedPaths = new Set<string>();
   #fallbackIdentities = new Set<string>();
-  #nameMatchedPaths = new Map<string, string>();
+  #nameMatchedIdentities = new Set<string>();
   #ambiguousNameMatches = new Set<string>();
-  #nameIndexPackage: SourcePackage | null = null;
   #nameIndexByStem: Map<string, string[]> | null = null;
   #materials = new Map<string, Promise<PackageMaterial | null>>();
   #materialPaths = new Map<string, string>();
   #diagnostics: SourceDiagnostic[] = [];
   #notificationPending = false;
-  #notificationToken = 0;
   private readonly fallback: (ref: string) => string;
-  private readonly onChange: (() => void) | undefined;
+  private readonly onChange: () => void;
   private readonly hasBuiltIn: (ref: string) => boolean;
 
   constructor(
     fallback: (ref: string) => string,
-    onChange?: () => void,
+    onChange: () => void,
     /** Whether the viewer ships a texture, used to keep import warnings to
-     * inputs that really have nowhere to come from. Assumes it does when the
-     * caller cannot say. */
-    hasBuiltIn: (ref: string) => boolean = () => true,
+     * inputs that really have nowhere to come from. */
+    hasBuiltIn: (ref: string) => boolean,
   ) {
     this.fallback = fallback;
     this.onChange = onChange;
@@ -74,10 +74,9 @@ export class SourceTextureProvider {
   snapshot(): SourceTextureProviderSnapshot {
     return {
       package: this.#package,
-      generation: this.#generation,
       usedPaths: this.#usedPaths,
       fallbackIdentities: this.#fallbackIdentities,
-      nameMatchedPaths: this.#nameMatchedPaths,
+      nameMatchedIdentities: this.#nameMatchedIdentities,
       ambiguousNameMatches: this.#ambiguousNameMatches,
       materialPaths: this.#materialPaths,
       diagnostics: this.#diagnostics,
@@ -86,12 +85,8 @@ export class SourceTextureProvider {
 
   /** Sampling flags from an already-decoded VTF, if this Source path won. */
   metadataFor(ref: string): Partial<TextureMetadata> | undefined {
-    const pkg = this.#package;
-    if (!pkg) return undefined;
-    try {
-      const path = sourceTextureCandidates(ref).find((candidate) => pkg.has(candidate));
-      return path ? this.#metadata.get(path) : undefined;
-    } catch { return undefined; }
+    const path = this.packagePathFor(ref);
+    return path ? this.#metadata.get(path) : undefined;
   }
 
   mount(next: SourcePackage, diagnostics: readonly SourceDiagnostic[] = []): void {
@@ -115,8 +110,6 @@ export class SourceTextureProvider {
     this.#notifyImmediately();
   }
 
-  dispose(): void { this.unmount(); this.#clearTransientState(); }
-
   async resolve(ref: string): Promise<string> {
     return this.#resolve(ref, true);
   }
@@ -135,20 +128,24 @@ export class SourceTextureProvider {
     if (!pkg) return null;
     const path = this.packagePathFor(ref);
     if (!path || sourcePathExtension(path) !== 'vtf') return null;
-    const key = `${this.#generation}:${path}`;
-    const cached = this.#cubemapLoads.get(key);
+    const cached = this.#cubemapLoads.get(path);
     if (cached) return cached;
     const generation = this.#generation;
     const load = pkg.read(path).then(async (bytes) => {
       const { decodeVtfCubemapToPng } = await import('./vtfDecode');
       const faces = await decodeVtfCubemapToPng(bytes);
-      if (generation !== this.#generation || pkg !== this.#package) return null;
+      if (generation !== this.#generation) return null;
       const urls = faces.map((png) => URL.createObjectURL(new Blob([png], { type: 'image/png' })));
       urls.forEach((url) => this.#cubemapUrls.add(url));
-      this.#recordUsed(path);
+      this.#record(this.#usedPaths, path);
       return urls;
-    }).catch(() => null);
-    this.#cubemapLoads.set(key, load);
+    }).catch((cause: unknown) => {
+      if (generation === this.#generation) {
+        this.#addDecodeDiagnostic(path, 'Could not use package cubemap, so it was left out.', cause);
+      }
+      return null;
+    });
+    this.#cubemapLoads.set(path, load);
     return load;
   }
 
@@ -167,16 +164,7 @@ export class SourceTextureProvider {
    */
   packagePathFor(ref: string): string | undefined {
     const pkg = this.#package;
-    if (!pkg) return undefined;
-    let identity: string;
-    let candidates: string[];
-    try { identity = sourceTextureIdentity(ref); candidates = sourceTextureCandidates(ref); }
-    catch { return undefined; }
-    const exact = candidates.find((candidate) => pkg.has(candidate));
-    if (exact) return exact;
-    if (!pkg.rootIsMaterials) return undefined;
-    const nameMatch = this.#matchByName(pkg, identity);
-    return nameMatch && nameMatch !== 'ambiguous' ? nameMatch : undefined;
+    return pkg ? this.#bind(pkg, ref)?.path : undefined;
   }
 
   /**
@@ -204,38 +192,23 @@ export class SourceTextureProvider {
     if (ref.startsWith('data:') || ref.startsWith('blob:') || /^https?:/i.test(ref)) return ref;
     const pkg = this.#package;
     if (!pkg) return this.fallback(ref);
-    let identity: string;
-    let candidates: string[];
-    try { identity = sourceTextureIdentity(ref); candidates = sourceTextureCandidates(ref); }
-    catch { return this.fallback(ref); }
-    let path = candidates.find((candidate) => pkg.has(candidate));
-    // A rootIsMaterials package has no materials/ tree, so as a last resort (never ahead of
-    // an exact hit) bind by filename.
-    if (!path && pkg.rootIsMaterials) {
-      const nameMatch = this.#matchByName(pkg, identity);
-      if (nameMatch === 'ambiguous') {
-        if (consume && !this.#ambiguousNameMatches.has(identity)) { this.#ambiguousNameMatches.add(identity); this.#notifySoon(); }
-      } else if (nameMatch) {
-        path = nameMatch;
-        if (consume && this.#nameMatchedPaths.get(identity) !== nameMatch) { this.#nameMatchedPaths.set(identity, nameMatch); this.#notifySoon(); }
-      }
-    }
+    const binding = this.#bind(pkg, ref);
+    if (!binding) return this.fallback(ref);
+    const { identity, path, nameMatches } = binding;
+    if (consume && nameMatches === 1) this.#record(this.#nameMatchedIdentities, identity);
+    if (consume && nameMatches > 1) this.#record(this.#ambiguousNameMatches, identity);
     if (!path) {
-      if (consume && !this.#fallbackIdentities.has(identity)) { this.#fallbackIdentities.add(identity); this.#notifySoon(); }
+      if (consume) this.#record(this.#fallbackIdentities, identity);
       return this.fallback(ref);
     }
-    const key = `${this.#generation}:${path}`;
-    const cached = this.#loads.get(key);
-    if (cached) {
-      const url = await cached;
-      if (consume) this.#recordUsed(path);
-      return url;
+    let load = this.#loads.get(path);
+    if (!load) {
+      load = this.#load(pkg, path, this.#generation, ref);
+      this.#loads.set(path, load);
     }
-    const generation = this.#generation;
-    const load = this.#load(pkg, path, generation, ref);
-    this.#loads.set(key, load);
     const url = await load;
-    if (consume) this.#recordUsed(path);
+    // A file that failed to decode has no URL here: the built-in texture stands in for it.
+    if (consume && this.#urls.has(path)) this.#record(this.#usedPaths, path);
     return url;
   }
 
@@ -247,7 +220,7 @@ export class SourceTextureProvider {
   async resolveMaterial(weaponKey: string, materialOverrideId?: string): Promise<PackageMaterial | null> {
     const pkg = this.#package;
     if (!pkg || !weaponKey) return null;
-    const key = `${this.#generation}:${weaponKey}:${materialOverrideId ?? ''}`;
+    const key = `${weaponKey}:${materialOverrideId ?? ''}`;
     const cached = this.#materials.get(key);
     if (cached) return cached;
     const generation = this.#generation;
@@ -264,7 +237,7 @@ export class SourceTextureProvider {
   ): Promise<PackageMaterial | null> {
     const lookup = await readPackageWeaponMaterial(pkg, weaponKey, materialOverrideId);
     // A package removed or replaced mid-read must leave no trace behind.
-    if (generation !== this.#generation || pkg !== this.#package) return null;
+    if (generation !== this.#generation) return null;
     if (lookup.status === 'none') return null;
     if (lookup.status === 'ambiguous') {
       this.#addDiagnostic({
@@ -286,7 +259,7 @@ export class SourceTextureProvider {
     }
 
     const { material } = lookup;
-    this.#recordUsed(material.path);
+    this.#record(this.#usedPaths, material.path);
     if (this.#materialPaths.get(weaponKey) !== material.path) {
       this.#materialPaths.set(weaponKey, material.path);
       this.#notifySoon();
@@ -303,7 +276,7 @@ export class SourceTextureProvider {
       this.#addDiagnostic({
         id: `material-unsupported:${material.path}`,
         level: 'warning',
-        message: `This material uses ${listPhrase(material.unsupported)}, which this viewer does not reproduce.`,
+        message: `This material uses ${new Intl.ListFormat('en-GB').format(material.unsupported)}, which this viewer does not reproduce.`,
         detail: material.path,
       });
     }
@@ -340,41 +313,47 @@ export class SourceTextureProvider {
     this.#notifySoon();
   }
 
+  #addDecodeDiagnostic(path: string, message: string, cause: unknown): void {
+    const reason = cause instanceof Error ? cause.message : 'Could not decode this package texture.';
+    this.#addDiagnostic({ id: `decode:${path}`, level: 'warning', message, detail: `${path}: ${reason}` });
+  }
+
   #clearTransientState(): void {
     for (const url of this.#urls.values()) URL.revokeObjectURL(url);
     for (const url of this.#cubemapUrls) URL.revokeObjectURL(url);
     for (const url of this.#thumbnailUrls.values()) URL.revokeObjectURL(url);
     this.#urls.clear(); this.#cubemapUrls.clear(); this.#cubemapLoads.clear(); this.#thumbnailUrls.clear(); this.#metadata.clear(); this.#loads.clear(); this.#usedPaths.clear(); this.#fallbackIdentities.clear();
-    this.#nameMatchedPaths.clear(); this.#ambiguousNameMatches.clear();
+    this.#nameMatchedIdentities.clear(); this.#ambiguousNameMatches.clear();
     this.#materials.clear(); this.#materialPaths.clear();
-    this.#nameIndexPackage = null; this.#nameIndexByStem = null;
+    this.#nameIndexByStem = null;
   }
 
   /**
-   * Binds an identity to the package entry with its filename stem. Two or more such
-   * entries are ambiguous by design: a wrong guess would silently apply the wrong texture.
+   * How a ref binds to the package: by exact path, else by a unique filename when the package has
+   * no materials/ tree. Two or more same-named entries stay unbound by design: a wrong guess would
+   * silently apply the wrong texture. Undefined when the ref is not a Source path.
    */
-  #matchByName(pkg: SourcePackage, identity: string): string | 'ambiguous' | undefined {
-    if (this.#nameIndexPackage !== pkg) {
-      this.#nameIndexPackage = pkg;
-      this.#nameIndexByStem = buildNameIndex(pkg);
-    }
-    const stem = identity.slice(identity.lastIndexOf('/') + 1);
-    const matches = this.#nameIndexByStem?.get(stem);
-    if (!matches || matches.length === 0) return undefined;
-    if (matches.length > 1) return 'ambiguous';
-    return matches[0];
+  #bind(pkg: SourcePackage, ref: string): PackageBinding | undefined {
+    let identity: string;
+    let candidates: string[];
+    try { identity = sourceTextureIdentity(ref); candidates = sourceTextureCandidates(ref); }
+    catch { return undefined; }
+    const exact = candidates.find((candidate) => pkg.has(candidate));
+    if (exact || !pkg.rootIsMaterials) return { identity, path: exact, nameMatches: 0 };
+    this.#nameIndexByStem ??= buildNameIndex(pkg);
+    const matches = this.#nameIndexByStem.get(identity.slice(identity.lastIndexOf('/') + 1)) ?? [];
+    return { identity, path: matches.length === 1 ? matches[0] : undefined, nameMatches: matches.length };
   }
 
   async #load(pkg: SourcePackage, path: string, generation: number, fallbackRef: string): Promise<string> {
     try {
       const bytes = await pkg.read(path);
-      if (generation !== this.#generation || pkg !== this.#package) throw new Error('Source package changed while this texture was loading.');
+      if (generation !== this.#generation) throw new Error('Source package changed while this texture was loading.');
       const extension = sourcePathExtension(path);
       if (!extension) throw new Error('Package entry has no supported texture extension.');
       const decoded = await decodePackageTexture(bytes, extension);
       const url = decoded.url;
-      if (generation !== this.#generation || pkg !== this.#package) {
+      if (generation !== this.#generation) {
         URL.revokeObjectURL(url);
         if (decoded.thumbnailUrl) URL.revokeObjectURL(decoded.thumbnailUrl);
         throw new Error('Source package changed while this texture was decoding.');
@@ -385,50 +364,35 @@ export class SourceTextureProvider {
       return url;
     } catch (cause) {
       // A removed or replaced package must leave no trace, so a late read may not add a diagnostic.
-      if (generation !== this.#generation || pkg !== this.#package) throw cause;
-      const message = cause instanceof Error ? cause.message : 'Could not decode this package texture.';
-      this.#addDiagnostic({
-        id: `decode:${path}`,
-        level: 'warning',
-        message: 'Could not use package texture; the built-in asset was used instead.',
-        detail: `${path}: ${message}`,
-      });
+      if (generation !== this.#generation) throw cause;
+      this.#addDecodeDiagnostic(path, 'Could not use package texture; the built-in asset was used instead.', cause);
       return this.fallback(fallbackRef);
     }
   }
 
-  #recordUsed(path: string): void {
-    if (this.#usedPaths.has(path)) return;
-    this.#usedPaths.add(path);
+  #record(set: Set<string>, value: string): void {
+    if (set.has(value)) return;
+    set.add(value);
     this.#notifySoon();
   }
 
   /** Texture resolution completes in bursts, so one summary update covers them.
    * Mount and remove stay immediate. */
   #notifySoon(): void {
-    if (!this.onChange || this.#notificationPending) return;
+    if (this.#notificationPending) return;
     this.#notificationPending = true;
-    const token = ++this.#notificationToken;
-    const flush = () => {
-      if (token !== this.#notificationToken) return;
+    requestAnimationFrame(() => {
+      if (!this.#notificationPending) return;
       this.#notificationPending = false;
-      this.onChange?.();
-    };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(flush);
-    else queueMicrotask(flush);
+      this.onChange();
+    });
   }
 
   #notifyImmediately(): void {
     // Cancels a queued summary update, so mount or remove renders exactly once.
     this.#notificationPending = false;
-    this.#notificationToken += 1;
-    this.onChange?.();
+    this.onChange();
   }
-}
-
-function listPhrase(items: readonly string[]): string {
-  if (items.length <= 1) return items[0] ?? '';
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 /**
@@ -455,7 +419,7 @@ async function decodePackageTexture(
   if (extension === 'vtf') {
     // VTF and PNG work runs in a lazy Worker, so reads do not block the active paint.
     const { decodeVtfToPng } = await import('./vtfDecode');
-    const decoded = await decodeVtfToPng(bytes, { maxPixels: MAX_DECODED_PIXELS });
+    const decoded = await decodeVtfToPng(bytes);
     return {
       url: URL.createObjectURL(new Blob([decoded.png], { type: 'image/png' })),
       thumbnailUrl: URL.createObjectURL(new Blob([decoded.thumbnailPng], { type: 'image/png' })),
@@ -464,15 +428,12 @@ async function decodePackageTexture(
   }
   if (extension === 'tga') {
     const { TGALoader } = await import('three/addons/loaders/TGALoader.js');
-    const parsed = new TGALoader().parse(toArrayBuffer(bytes));
+    const parsed = new TGALoader().parse(bytes.slice().buffer);
     if (!parsed.data || !parsed.width || !parsed.height || parsed.width * parsed.height > MAX_DECODED_PIXELS) throw new Error('TGA has invalid or oversized pixel data.');
-    const png = await encodeRgbaPng(Uint8Array.from(parsed.data as ArrayLike<number>), parsed.width, parsed.height);
+    const pixels = Uint8Array.from(parsed.data);
+    const png = await encodeRgbaPng(pixels, parsed.width, parsed.height);
     const thumbnailPng = await encodeRgbaPng(
-      opaqueRgbaThumbnail(
-        Uint8Array.from(parsed.data as ArrayLike<number>),
-        parsed.width,
-        parsed.height,
-      ),
+      opaqueRgbaThumbnail(pixels, parsed.width, parsed.height),
       SOURCE_THUMBNAIL_SIDE,
       SOURCE_THUMBNAIL_SIDE,
     );
@@ -482,36 +443,16 @@ async function decodePackageTexture(
     };
   }
   const type = extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg' : `image/${extension}`;
-  const blob = new Blob([toArrayBuffer(bytes)], { type });
+  const blob = new Blob([bytes.slice()], { type });
   await validateImageDimensions(blob);
   return { url: URL.createObjectURL(blob) };
 }
 
 async function validateImageDimensions(blob: Blob): Promise<void> {
-  let width: number;
-  let height: number;
-  if (typeof createImageBitmap === 'function') {
-    const bitmap = await createImageBitmap(blob);
-    try { width = bitmap.width; height = bitmap.height; } finally { bitmap.close(); }
-  } else {
-    const url = URL.createObjectURL(blob);
-    try {
-      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const value = new Image();
-        value.onload = () => resolve(value);
-        value.onerror = () => reject(new Error('The image could not be decoded.'));
-        value.src = url;
-      });
-      width = image.naturalWidth;
-      height = image.naturalHeight;
-    } finally { URL.revokeObjectURL(url); }
-  }
-  if (!Number.isSafeInteger(width * height) || width * height > MAX_DECODED_PIXELS) {
+  const bitmap = await createImageBitmap(blob);
+  const { width, height } = bitmap;
+  bitmap.close();
+  if (width * height > MAX_DECODED_PIXELS) {
     throw new Error(`Image dimensions ${width} x ${height} exceed the 16 megapixel limit.`);
   }
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const copy = Uint8Array.from(bytes);
-  return copy.buffer as ArrayBuffer;
 }

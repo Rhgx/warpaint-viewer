@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WORKSHOP_ENABLED } from '../device';
+import { useStableCallback } from '../hooks/useStableCallback';
 import type { ProtoDefKitBundle } from '../protodefs/types';
 import {
   DRAFT_VERSION,
@@ -8,6 +9,7 @@ import {
   writeEditorDraft,
   type EditorDraftRecord,
 } from './draftStorage';
+import { sameBundleContent } from './kitBundle';
 
 const SAVE_DELAY_MS = 300;
 
@@ -37,10 +39,6 @@ export interface EditorDraftState {
   status: EditorDraftStatus;
   recovery?: EditorDraftRecovery;
   save: () => void;
-}
-
-function bundlesEqual(left: ProtoDefKitBundle, right: ProtoDefKitBundle): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 export function useEditorDraft({
@@ -83,7 +81,7 @@ export function useEditorDraft({
       kitId,
       ...(paintName ? { paintName } : {}),
       savedAt: timestamp,
-      bundle: structuredClone(current),
+      bundle: current,
     };
     void enqueue(() => writeEditorDraft(record)).then(() => {
       if (operation !== operationRef.current) return;
@@ -93,6 +91,7 @@ export function useEditorDraft({
       if (operation === operationRef.current) setStorageStatus('error');
     });
   }, [candidate, current, dirty, enqueue, key, kitId, paintName, revision]);
+  const saveLatest = useStableCallback(save);
 
   // A new paint, kit or baseline starts its draft check over.
   if (checkedInputs.key !== key || checkedInputs.kitId !== kitId || checkedInputs.original !== original) {
@@ -110,18 +109,20 @@ export function useEditorDraft({
     void readEditorDraft(key).then((draft) => {
       if (operation !== operationRef.current) return;
       settledKeyRef.current = key;
-      if (draft && !bundlesEqual(draft.bundle, original)) {
-        setCandidate(draft);
-      } else if (draft) {
-        void enqueue(() => deleteEditorDraft(key)).catch(() => undefined);
-      }
       setStorageStatus('idle');
+      if (draft && !sameBundleContent(draft.bundle, original)) {
+        setCandidate(draft);
+        return;
+      }
+      if (draft) void enqueue(() => deleteEditorDraft(key)).catch(() => undefined);
+      // Autosave skips edits made during this check.
+      saveLatest();
     }).catch(() => {
       if (operation !== operationRef.current) return;
       settledKeyRef.current = key;
       setStorageStatus('error');
     });
-  }, [enqueue, key, kitId, original]);
+  }, [enqueue, key, kitId, original, saveLatest]);
 
   useEffect(() => {
     if (!key || kitId === null || !current || settledKeyRef.current !== key || candidate) return;

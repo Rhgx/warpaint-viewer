@@ -1,43 +1,18 @@
-import type { TextureMetadata } from '../data/types';
-import type { DecodedVTF, VTFHeader } from '../../tools/lib/vtf-core.mjs';
+import { decodeVTF, parseVTFHeader, type VTFHeader } from '../../tools/lib/vtf-core.mjs';
+import { MAX_DECODED_PIXELS } from './limits';
 import { encodeRgbaPng } from './png';
 import { opaqueRgbaThumbnail, SOURCE_THUMBNAIL_SIDE } from './thumbnail';
-
-export interface VtfHeaderDetails {
-  verMajor: number;
-  verMinor: number;
-  width: number;
-  height: number;
-  highResFormat: number;
-  sampling: Partial<TextureMetadata>;
-}
 
 export interface DecodedVtfPng {
   png: ArrayBuffer;
   thumbnailPng: ArrayBuffer;
-  width: number;
-  height: number;
-  header: VtfHeaderDetails;
-}
-
-export interface VtfDecodeLimits {
-  maxPixels: number;
-  limitDescription: string;
-}
-
-/**
- * vtf-core entry points, passed in so the main thread can load vtf-core lazily while the
- * worker imports it up front.
- */
-export interface VtfCodec {
-  parseVTFHeader(input: Uint8Array): VTFHeader;
-  decodeVTF(input: Uint8Array): DecodedVTF;
+  header: VTFHeader;
 }
 
 export class VtfDecodeError extends Error {
-  readonly header: VtfHeaderDetails | undefined;
+  readonly header: VTFHeader | undefined;
 
-  constructor(message: string, header?: VtfHeaderDetails) {
+  constructor(message: string, header?: VTFHeader) {
     super(message);
     this.name = 'VtfDecodeError';
     this.header = header;
@@ -49,19 +24,14 @@ export class VtfDecodeError extends Error {
  * main-thread fallback and the worker so both apply the same limits and errors. Failures
  * throw VtfDecodeError, carrying the header if it was already parsed.
  */
-export async function decodeVtfToPngPair(
-  codec: VtfCodec,
-  bytes: Uint8Array,
-  limits: VtfDecodeLimits,
-): Promise<DecodedVtfPng> {
-  let header: VtfHeaderDetails | undefined;
+export async function decodeVtfToPngPair(bytes: Uint8Array): Promise<DecodedVtfPng> {
+  let header: VTFHeader | undefined;
   try {
-    header = codec.parseVTFHeader(bytes) as VtfHeaderDetails;
-    const pixels = header.width * header.height;
-    if (!Number.isSafeInteger(pixels) || pixels > limits.maxPixels) {
-      throw new Error(`VTF dimensions ${header.width} x ${header.height} exceed the ${limits.limitDescription}.`);
+    header = parseVTFHeader(bytes);
+    if (header.width * header.height > MAX_DECODED_PIXELS) {
+      throw new Error(`VTF dimensions ${header.width} x ${header.height} exceed the 16 megapixel limit.`);
     }
-    const decoded = codec.decodeVTF(bytes);
+    const decoded = decodeVTF(bytes);
     const [png, thumbnailPng] = await Promise.all([
       encodeRgbaPng(decoded.rgba, decoded.width, decoded.height),
       encodeRgbaPng(
@@ -70,7 +40,7 @@ export async function decodeVtfToPngPair(
         SOURCE_THUMBNAIL_SIDE,
       ),
     ]);
-    return { png, thumbnailPng, width: decoded.width, height: decoded.height, header };
+    return { png, thumbnailPng, header };
   } catch (cause) {
     throw new VtfDecodeError(
       cause instanceof Error ? cause.message : 'The image data could not be decoded.',

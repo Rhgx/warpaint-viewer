@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { applyAlphaMask } from '../../../src/workbench/alphaMask';
@@ -8,16 +9,23 @@ import {
   stickerSpecularRef,
 } from '../../../src/workbench/assetSlots';
 import { revokeAssetOverrideCache, revokeReleasedAssetUrls } from '../../../src/workbench/assetUrls';
+import { encodeWithAlphaMask } from '../../../src/workbench/texturePixels';
 import type { WarpaintAssetState } from '../../../src/workbench/types';
 
 afterEach(() => vi.restoreAllMocks());
 
 test('alpha masks use transparency when present and luminance otherwise', () => {
-  const color = Uint8ClampedArray.from([10, 20, 30, 255, 40, 50, 60, 255]);
-  applyAlphaMask(color, Uint8ClampedArray.from([255, 255, 255, 0, 0, 0, 0, 128]));
+  const color = Uint8Array.from([10, 20, 30, 255, 40, 50, 60, 255]);
+  applyAlphaMask(color, Uint8Array.from([255, 255, 255, 0, 0, 0, 0, 128]));
   expect([...color]).toEqual([10, 20, 30, 0, 40, 50, 60, 128]);
-  applyAlphaMask(color, Uint8ClampedArray.from([255, 0, 0, 255, 0, 255, 0, 255]));
+  applyAlphaMask(color, Uint8Array.from([255, 0, 0, 255, 0, 255, 0, 255]));
   expect([...color]).toEqual([10, 20, 30, 76, 40, 50, 60, 150]);
+});
+
+test('a black alpha mask keeps the color under it', async () => {
+  const color = { width: 2, height: 1, pixels: Uint8Array.from([200, 20, 10, 255, 40, 50, 60, 0]) };
+  const png = await encodeWithAlphaMask(color, Uint8Array.from([0, 0, 0, 255, 255, 255, 255, 255]));
+  expect([...await sharp(png).raw().toBuffer()]).toEqual([200, 20, 10, 0, 40, 50, 60, 255]);
 });
 
 test('sticker slots expose an inferred _s specular input unless one is authored', () => {
@@ -66,11 +74,11 @@ test('package specular discovery retains refs without resolving texture data', (
 test('asset URL cleanup revokes only released blob URLs once', () => {
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
   const retained: WarpaintAssetState = {
-    color: { dataUrl: 'blob:retained', fileName: 'retained.png', isTga: false, hasEmbeddedAlpha: false },
+    color: { dataUrl: 'blob:retained', fileName: 'retained.png', hasEmbeddedAlpha: false },
     output: 'blob:retained',
   };
   const removed: WarpaintAssetState = {
-    color: { dataUrl: 'blob:removed-color', fileName: 'removed.png', isTga: false, hasEmbeddedAlpha: false },
+    color: { dataUrl: 'blob:removed-color', fileName: 'removed.png', hasEmbeddedAlpha: false },
     alpha: { dataUrl: 'blob:removed-alpha', fileName: 'alpha.png' },
     output: 'blob:removed-output',
   };
@@ -90,7 +98,7 @@ test('cache cleanup ignores non-blob sources and deduplicates shared output URLs
       revision: 1,
       assets: {
         paint: {
-          color: { dataUrl: 'blob:shared', fileName: 'paint.png', isTga: false, hasEmbeddedAlpha: false },
+          color: { dataUrl: 'blob:shared', fileName: 'paint.png', hasEmbeddedAlpha: false },
           output: 'blob:shared',
         },
       },
@@ -99,7 +107,7 @@ test('cache cleanup ignores non-blob sources and deduplicates shared output URLs
       revision: 1,
       assets: {
         paint: {
-          color: { dataUrl: 'https://example.test/stock.webp', fileName: 'stock.webp', isTga: false, hasEmbeddedAlpha: false },
+          color: { dataUrl: 'https://example.test/stock.webp', fileName: 'stock.webp', hasEmbeddedAlpha: false },
           output: 'blob:shared',
         },
       },

@@ -17,7 +17,6 @@ export interface WarpaintAssetState {
   color?: {
     dataUrl: string;
     fileName: string;
-    isTga: boolean;
     hasEmbeddedAlpha: boolean;
     /** Name of the PSD channel read as alpha. */
     alphaName?: string;

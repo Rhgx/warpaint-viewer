@@ -1,5 +1,5 @@
+import { MAX_DECODED_PIXELS } from '../source/limits';
 import { encodeRgbaPng } from '../source/png';
-import { MAX_TEXTURE_PIXELS } from './texturePixels';
 
 const COLOR_CHANNELS: Record<number, number> = { 1: 1, 3: 3 }; // Grayscale, RGB
 const RESOURCE = { alphaNames: 1006, unicodeAlphaNames: 1045, versionInfo: 1057 };
@@ -75,7 +75,7 @@ export async function readPsdLayout(file: Blob): Promise<PsdLayout> {
   if (!colorChannels || header.getUint16(22) !== 8) {
     throw new Error('Set the PSD to RGB Color and 8 Bits/Channel under Image > Mode.');
   }
-  if (width * height > MAX_TEXTURE_PIXELS) throw new Error(`PSD dimensions ${width} x ${height} exceed the 16 megapixel import limit.`);
+  if (width * height > MAX_DECODED_PIXELS) throw new Error(`PSD dimensions ${width} x ${height} exceed the 16 megapixel import limit.`);
 
   const { resources, end } = await readResources(file);
   const versionInfo = resources.get(RESOURCE.versionInfo);

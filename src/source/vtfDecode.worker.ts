@@ -1,13 +1,10 @@
 /// <reference lib="webworker" />
 
-import { decodeVTF, parseVTFHeader } from '../../tools/lib/vtf-core.mjs';
 import { decodeVtfToPngPair, VtfDecodeError } from './vtfDecodeCore';
 
 interface DecodeRequest {
   id: number;
   bytes: ArrayBuffer;
-  maxPixels: number;
-  limitDescription: string;
 }
 
 function failure(id: number, cause: unknown): void {
@@ -17,14 +14,10 @@ function failure(id: number, cause: unknown): void {
 }
 
 self.onmessage = async (event: MessageEvent<DecodeRequest>) => {
-  const { id, bytes, maxPixels, limitDescription } = event.data;
+  const { id, bytes } = event.data;
   try {
-    const decoded = await decodeVtfToPngPair(
-      { decodeVTF, parseVTFHeader },
-      new Uint8Array(bytes),
-      { maxPixels, limitDescription },
-    );
-    self.postMessage({ id, ok: true, ...decoded }, [decoded.png, decoded.thumbnailPng]);
+    const result = await decodeVtfToPngPair(new Uint8Array(bytes));
+    self.postMessage({ id, ok: true, result }, [result.png, result.thumbnailPng]);
   } catch (cause) {
     failure(id, cause);
   }

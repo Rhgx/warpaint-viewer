@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
+
 import { clearCustomWorkspace } from '../editor/draftStorage';
 import { WORKSHOP_ENABLED } from '../device';
 import type { useEditorDraft } from '../editor/useEditorDraft';
 import type { PaintkitEntry } from '../data/types';
+import { isCustomKitId } from '../protodefs/types';
 import type { WarpaintAssetOverrides, WorkbenchTab } from '../workbench/types';
 import type { useCustomDefinitions } from '../hooks/useCustomDefinitions';
 import type { useSourcePackage } from '../hooks/useSourcePackage';
@@ -45,19 +47,21 @@ export function useWorkspace({
   const definitionsLoaded = definitions.state.status === 'loaded';
   const hasWorkspace = packageMounted || definitionsLoaded;
 
-  const openClearWorkspace = useCallback(() => {
+  const openClearWorkspace = () => {
     setClearWorkspaceError(null);
     setClearWorkspaceOpen(true);
-  }, []);
+  };
 
-  const clearWorkspaceWarning = editorDraft.status === 'error'
-    ? 'Your editor draft could not be saved locally, so it will not come back after this.'
-    : editorDirty
-      ? `You have unsaved edits${selectedKit?.name ? ` to ${selectedKit.name}` : ''}. They are part of what gets removed.`
-      : null;
+  // Clearing keeps the edits to a built-in paint.
+  const clearWorkspaceWarning = !selectedKit || !isCustomKitId(selectedKit.id)
+    ? null
+    : editorDraft.status === 'error'
+      ? 'Your editor draft could not be saved locally, so it will not come back after this.'
+      : editorDirty
+        ? `You have unsaved edits to ${selectedKit.name}. They are part of what gets removed.`
+        : null;
 
-  const clearWorkspace = useCallback(() => {
-    // Wipes every saved workshop file and draft.
+  const clearWorkspace = () => {
     if (!WORKSHOP_ENABLED) return;
     setClearingWorkspace(true);
     setClearWorkspaceError(null);
@@ -74,7 +78,7 @@ export function useWorkspace({
         ? cause.message
         : 'The local data could not be deleted.');
     }).finally(() => setClearingWorkspace(false));
-  }, [clearAssetOverrideCache, definitions.state, removePackage, setWorkbenchExpanded, setWorkbenchTab]);
+  };
 
   // Custom files live only in memory, so warn before a refresh or navigation discards cached edits.
   useEffect(() => {

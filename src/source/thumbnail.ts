@@ -21,8 +21,8 @@ export function opaqueRgbaThumbnail(
       let green = 0;
       let blue = 0;
       let samples = 0;
-      for (let sourceY = sourceY0; sourceY < Math.min(sourceY1, height); sourceY += 1) {
-        for (let sourceX = sourceX0; sourceX < Math.min(sourceX1, width); sourceX += 1) {
+      for (let sourceY = sourceY0; sourceY < sourceY1; sourceY += 1) {
+        for (let sourceX = sourceX0; sourceX < sourceX1; sourceX += 1) {
           const source = (sourceY * width + sourceX) * 4;
           red += rgba[source];
           green += rgba[source + 1];

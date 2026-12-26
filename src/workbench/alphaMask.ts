@@ -1,4 +1,4 @@
-export function applyAlphaMask(color: Uint8ClampedArray, mask: Uint8ClampedArray): void {
+export function applyAlphaMask(color: Uint8Array, mask: Uint8Array): void {
   let hasTransparency = false;
   for (let index = 3; index < mask.length; index += 4) {
     if (mask[index] < 255) {
