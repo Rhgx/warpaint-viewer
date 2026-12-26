@@ -13,6 +13,7 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
     setBusy(true);
     setError('');
     setDone('');
+    setBuildNotes([]);
     try {
       const extras: { path: string; data: Uint8Array }[] = [];
       const notes: string[] = [];

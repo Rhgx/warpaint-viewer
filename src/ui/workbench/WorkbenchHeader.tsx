@@ -21,6 +21,7 @@ export function WorkbenchHeader({
   tab,
   onTabChange,
   slotCount,
+  replacedSlotCount,
   replacedCount,
   editor,
   sourcePackage,
@@ -33,7 +34,9 @@ export function WorkbenchHeader({
 }: {
   tab: WorkbenchTab;
   onTabChange: (tab: WorkbenchTab) => void;
+  /** Zero while no recipe is loaded, as on the archive and definitions views. */
   slotCount: number;
+  replacedSlotCount: number;
   replacedCount: number;
   editor?: WorkbenchEditor;
   sourcePackage: SourcePackageState;
@@ -46,7 +49,7 @@ export function WorkbenchHeader({
 }) {
   // Tab badges show the other tabs' state without switching to them.
   const filesBadge =
-    replacedCount > 0 ? `${replacedCount}/${slotCount}` : `${slotCount}`;
+    replacedSlotCount > 0 ? `${replacedSlotCount}/${slotCount}` : `${slotCount}`;
   const packageSummary =
     sourcePackage.status === 'mounted' ? sourcePackage.summary : undefined;
   const loadedDefinitionCount = definitions.kits.filter(
@@ -59,7 +62,7 @@ export function WorkbenchHeader({
         <Tabs.Tab value="files" className={TAB} data-slot="workbench-tab">
           <Files className={TAB_ICON} size={13} />
           <span>Files</span>
-          <span className={TAB_BADGE}>{filesBadge}</span>
+          {slotCount > 0 && <span className={TAB_BADGE}>{filesBadge}</span>}
         </Tabs.Tab>
         <Tabs.Tab
           value="editor"

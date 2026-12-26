@@ -135,15 +135,23 @@ export function CustomWarpaintWorkbench({
   const sectionRef = useRef<HTMLElement | null>(null);
 
   const replacedCount = Object.keys(assets).length;
+  const replacedSlotCount = slots.filter((slot) => assets[slot.ref] || (slot.specularRef && assets[slot.specularRef])).length;
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) onClose();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (!expanded) {
+        onClose();
+        return;
+      }
+      event.preventDefault();
+      onExpandedChange(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, expanded, onExpandedChange, onClose]);
 
   useEffect(() => {
     if (!confirmRevert) return;
@@ -267,33 +275,20 @@ export function CustomWarpaintWorkbench({
     },
   };
 
-  useEffect(() => {
-    if (!expanded) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      event.preventDefault();
-      onExpandedChange(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [expanded, onExpandedChange]);
-
   // Only the slot list knows each slot's kind, so export items are paired here.
-  const exportItems = useMemo<ExportItem[]>(
-    () =>
-      slots.flatMap((slot) => {
-        const asset = assets[slot.ref];
-        const specular = slot.specularRef ? assets[slot.specularRef] : undefined;
-        const items: ExportItem[] = [];
-        if (asset?.output) items.push({ ref: slot.ref, kind: slot.kind, output: asset.output, size: asset.size });
-        if (slot.specularRef && specular?.output) {
-          items.push({ ref: slot.specularRef, kind: 'sticker-mask', output: specular.output, size: specular.size });
-        }
-        return items;
-      }),
-    [slots, assets],
-  );
+  const exportItems = useMemo<ExportItem[]>(() => {
+    // Keyed by ref, as stickers can share one specular texture.
+    const items = new Map<string, ExportItem>();
+    const add = (ref: string, kind: ExportItem['kind']) => {
+      const asset = assets[ref];
+      if (asset?.output && !items.has(ref)) items.set(ref, { ref, kind, output: asset.output, size: asset.size });
+    };
+    for (const slot of slots) {
+      add(slot.ref, slot.kind);
+      if (slot.specularRef) add(slot.specularRef, 'sticker-mask');
+    }
+    return [...items.values()];
+  }, [slots, assets]);
 
   return (
     <section
@@ -343,6 +338,7 @@ export function CustomWarpaintWorkbench({
           tab={tab}
           onTabChange={onTabChange}
           slotCount={slots.length}
+          replacedSlotCount={replacedSlotCount}
           replacedCount={replacedCount}
           editor={editor}
           sourcePackage={sourcePackage}

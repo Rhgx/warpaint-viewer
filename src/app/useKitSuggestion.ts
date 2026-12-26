@@ -32,14 +32,19 @@ export function useKitSuggestion({
   const suggestionToken = definitionsSuggestedKitId !== undefined
     ? `defs:${definitionsGeneration}:${definitionsSuggestedKitId}`
     : `pkg:${packageGeneration}:${suggestedPaintkitId}`;
-  // Keep every applied token. When a later suggestion clears, an earlier one
+  // Keep every handled token. When a later suggestion clears, an earlier one
   // must not select its paint a second time.
-  const appliedSuggestionsRef = useRef(new Set<string>());
+  const handledSuggestionsRef = useRef(new Set<string>());
   useEffect(() => {
-    if (suggestedKitId === undefined || appliedSuggestionsRef.current.has(suggestionToken) || editorDirty) return;
+    if (suggestedKitId === undefined || handledSuggestionsRef.current.has(suggestionToken)) return;
+    if (editorDirty) {
+      // Dropped rather than held, or it would override the paint the user picks once these edits are gone.
+      handledSuggestionsRef.current.add(suggestionToken);
+      return;
+    }
     const kit = paintkits.find((entry) => entry.id === suggestedKitId);
     if (!kit) return;
-    appliedSuggestionsRef.current.add(suggestionToken);
+    handledSuggestionsRef.current.add(suggestionToken);
     setSelectedKitId(kit.id);
     setState((current) => ({
       ...current,
