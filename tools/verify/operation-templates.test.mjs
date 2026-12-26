@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { test } from 'vitest';
+import { PUBLIC_DATA } from './fixtures';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'data', 'operation-templates.json'), 'utf8'));
+const data = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'operation-templates.json'), 'utf8'));
 
 const STAGE_KINDS = ['texture_lookup', 'combine_add', 'combine_lerp', 'combine_multiply', 'select', 'apply_sticker'];
 

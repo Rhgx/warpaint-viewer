@@ -20,10 +20,6 @@ function fillPattern(size) {
   return bytes;
 }
 
-function bytesEqual(a, b) {
-  return a.byteLength === b.byteLength && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
-}
-
 // Our reader agreeing with our writer proves nothing about the tools people install mods with,
 // so TF2's own vpk.exe lists and extracts our archives. vpk.exe locates the data section at a
 // fixed offset after the tree, which is how a bad version-1 header extracted shifted garbage.
@@ -31,7 +27,6 @@ test('VPK and VTF survive Valve tooling', (context) => {
   if (!fs.existsSync(VPK_EXE)) {
     assert.ok(!process.env.TF2_VPK_EXE, `Missing vpk.exe: ${VPK_EXE}`);
     context.skip('Valve vpk.exe is unavailable');
-    return;
   }
 
   const files = [
@@ -62,7 +57,7 @@ test('VPK and VTF survive Valve tooling', (context) => {
   for (const file of files) {
     const target = path.join(extractDir, file.path);
     assert.ok(fs.existsSync(target), `vpk.exe did not extract "${file.path}"`);
-    assert.ok(bytesEqual(new Uint8Array(fs.readFileSync(target)), file.data), `vpk.exe extracted "${file.path}" with different bytes`);
+    assert.ok(fs.readFileSync(target).equals(file.data), `vpk.exe extracted "${file.path}" with different bytes`);
   }
 
   // The shipping combination: encodeVtf output inside writeVpk, pulled out by vpk.exe and
@@ -81,7 +76,7 @@ test('VPK and VTF survive Valve tooling', (context) => {
   const pulled = spawnSync(VPK_EXE, ['x', packArchive, packPath], { cwd: packDir, encoding: 'utf8' });
   assert.equal(pulled.status, 0, 'vpk.exe x failed on the realistic pack');
   const extractedVtf = fs.readFileSync(path.join(packDir, packPath));
-  assert.ok(bytesEqual(new Uint8Array(extractedVtf), vtf), 'vpk.exe extracted a different VTF than was packed');
+  assert.ok(extractedVtf.equals(vtf), 'vpk.exe extracted a different VTF than was packed');
   const decoded = decodeVTF(extractedVtf);
   assert.deepEqual([decoded.width, decoded.height], [size, size]);
 }, 30000);

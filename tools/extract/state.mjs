@@ -24,16 +24,10 @@ export function vpkFingerprintMatches(previous, current) {
 }
 
 export function loadExtractState(statePath) {
-  if (!fs.existsSync(statePath)) return emptyState();
   try {
-    const parsed = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-    return {
-      vpkFingerprint: parsed.vpkFingerprint || null,
-      textureHashes: parsed.textureHashes || {},
-      iconHashes: parsed.iconHashes || {},
-    };
+    return JSON.parse(fs.readFileSync(statePath, 'utf8'));
   } catch {
-    return emptyState();
+    return { vpkFingerprint: null, textureHashes: {}, iconHashes: {} };
   }
 }
 
@@ -44,8 +38,4 @@ export function saveExtractState(statePath, state) {
 
 export function sha1(buffer) {
   return crypto.createHash('sha1').update(buffer).digest('hex');
-}
-
-function emptyState() {
-  return { vpkFingerprint: null, textureHashes: {}, iconHashes: {} };
 }

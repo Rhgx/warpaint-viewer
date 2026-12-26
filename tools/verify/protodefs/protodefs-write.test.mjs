@@ -14,18 +14,12 @@ import {
 import { decodeLocalization, encodeLocalization, setPaintkitName, paintkitNameToken } from '../../../src/export/localization';
 import { loadRoot, parseContainer as parseContainerNode, decodeType, DEF_TYPE } from '../../lib/proto.mjs';
 import { loadLocalization } from '../../lib/localization.mjs';
-import { TF_DIR } from '../../lib/vpk.mjs';
 import { PUBLIC_DATA, ROOT } from '../fixtures';
 
 const STAGING = path.join(ROOT, 'staging');
-const CONTAINER = process.env.TF2_PROTODEFS ?? [
-  path.join(PUBLIC_DATA, 'protodefs-full.bin'),
-  `${TF_DIR}/tf/scripts/protodefs/proto_defs.vpd`,
-].find((candidate) => fs.existsSync(candidate));
+const CONTAINER = process.env.TF2_PROTODEFS ?? path.join(PUBLIC_DATA, 'protodefs-full.bin');
 
 test('container and localization survive independent readers', (context) => {
-  if (!CONTAINER) { context.skip('No proto_defs fixture'); return; }
-
   const original = new Uint8Array(fs.readFileSync(CONTAINER));
   const groups = parseProtoDefGroups(original);
   assert.equal(Buffer.compare(Buffer.from(writeProtoDefGroups(groups)), Buffer.from(original)), 0, 'an unchanged rewrite is byte-exact');
@@ -66,7 +60,6 @@ test('container and localization survive independent readers', (context) => {
 
   // The pack ships a complete localization file, read back with the extraction pipeline's parser.
   const LOCALIZATION = path.join(PUBLIC_DATA, 'protodefs-loc', 'english.txt');
-  if (!fs.existsSync(LOCALIZATION)) return;
   const originalLocBytes = new Uint8Array(fs.readFileSync(LOCALIZATION));
   const before = loadLocalization(LOCALIZATION);
   const decoded = decodeLocalization(originalLocBytes);

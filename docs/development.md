@@ -1,6 +1,6 @@
 # Development
 
-Requires Node 22+. Install dependencies with `npm install`, then:
+Requires Node 22.15+. Install dependencies with `npm install`, then:
 
 | Script | Purpose |
 | ------ | ------- |
@@ -80,21 +80,19 @@ repository variable `TEXTURE_URL` is configured:
   (using `BROWSER_PATH` or platform defaults, with SwiftShader WebGL on Linux)
   and exits non-zero on failure. Pass `-- --preview` to test the built `dist/`
   output (as CI does).
-- `tools/dev/selftest-driver.mjs` attaches to an already-running browser on CDP
-  port `9334` for manual debugging of `/?selftest=1`.
 - `/?data=mock` boots the app against tiny generated placeholder data, with no
   real assets required.
 - `npm run verify:e2e` drives Showcase Board saves, `.pegboard` export/import,
-  and replaced textures in a real headless browser. Set `BROWSER_PATH` if your
-  browser is not in a standard location.
+  and replaced textures in a real headless browser.
 - `npx vitest run tools/verify/protodefs/protodefs.test.mjs` resolves every shipped recipe
   variant through the in-browser proto_defs decoder and compares it against
   both the recipe bundles and the extraction pipeline, so a porting difference
   is told apart from data that predates the installed game.
 - `npm test` runs the typed Vitest suites, including deterministic VTF
   encoder/decoder, VPK writer/reader, GIF, and APNG round trips.
-- `npm run verify:vtf -- <path>` additionally compares a re-encode of a real
-  Valve texture against the original's header, flags and image-section size.
+- `npm run verify:vtf` additionally compares a re-encode of the real Valve
+  texture named by `TF2_VTF_FIXTURE` against the original's header, flags and
+  image-section size.
 - `npm run verify:vpk-interop` checks the VPK writer against TF2's own
   `bin/vpk.exe`, which catches a container Valve's tools read differently than
   this repository's reader.

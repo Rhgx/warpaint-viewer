@@ -1,10 +1,10 @@
 // Minimal Source BSP reader for the compiled HDR ambient cubes and world lights.
 // Structures follow Source SDK 2013's bspfile.h.
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
-const HEADER_LUMPS = 64;
+import { decodeRawLzma } from './lzma.mjs';
+
 const LUMP_PLANES = 1;
 const LUMP_VISIBILITY = 4;
 const LUMP_NODES = 5;
@@ -13,49 +13,22 @@ const LUMP_LEAF_AMBIENT_INDEX_HDR = 51;
 const LUMP_LEAF_AMBIENT_LIGHTING_HDR = 55;
 const LUMP_WORLDLIGHTS_HDR = 54;
 
-function lumpInfo(bsp, index) {
-  if (index < 0 || index >= HEADER_LUMPS) throw new Error(`Invalid BSP lump ${index}`);
-  const offset = 8 + index * 16;
-  return {
-    fileOffset: bsp.readInt32LE(offset),
-    fileLength: bsp.readInt32LE(offset + 4),
-    version: bsp.readInt32LE(offset + 8),
-    uncompressedSize: bsp.readInt32LE(offset + 12),
-  };
-}
-
 function decompressSourceLzma(data, expectedSize) {
   if (data.toString('ascii', 0, 4) !== 'LZMA') return data;
   const actualSize = data.readUInt32LE(4);
   const compressedSize = data.readUInt32LE(8);
-  const property = data[12];
-  const lc = property % 9;
-  const remainder = Math.floor(property / 9);
-  const lp = remainder % 5;
-  const pb = Math.floor(remainder / 5);
-  const dictionarySize = data.readUInt32LE(13);
-  const payload = data.subarray(17, 17 + compressedSize);
-  let output;
-  try {
-    output = execFileSync('xz', [
-      '--format=raw', '--decompress', '--stdout',
-      `--lzma1=lc=${lc},lp=${lp},pb=${pb},dict=${dictionarySize}`,
-    ], { input: payload, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: Math.max(actualSize * 2, 16 * 1024 * 1024) });
-  } catch (error) {
-    // Source writes raw LZMA with no end marker, so xz reports truncated input after a complete
-    // output. Accept stdout only when it matches the header size.
-    if (error.stdout?.length >= actualSize && error.stdout.length <= actualSize + 4) output = error.stdout.subarray(0, actualSize);
-    else throw new Error(`Unable to decompress BSP lighting lump; xz returned ${error.stdout?.length ?? 0}/${actualSize} bytes (${error.message})`);
-  }
+  const output = decodeRawLzma(data.subarray(12, 17), data.subarray(17, 17 + compressedSize), actualSize);
   const targetSize = expectedSize || actualSize;
   if (output.length !== targetSize) throw new Error(`BSP lump decompressed to ${output.length}, expected ${targetSize}`);
   return output;
 }
 
 function readLump(bsp, index) {
-  const info = lumpInfo(bsp, index);
-  const stored = bsp.subarray(info.fileOffset, info.fileOffset + info.fileLength);
-  return { ...info, data: decompressSourceLzma(stored, info.uncompressedSize) };
+  const header = 8 + index * 16;
+  const offset = bsp.readInt32LE(header);
+  const length = bsp.readInt32LE(header + 4);
+  const uncompressedSize = bsp.readInt32LE(header + 12);
+  return decompressSourceLzma(bsp.subarray(offset, offset + length), uncompressedSize);
 }
 
 function findLeaf(position, planes, nodes) {
@@ -120,11 +93,11 @@ function decodeRgbExp32(data, offset) {
 export function sampleBspAmbientCube(bspPath, position) {
   const bsp = fs.readFileSync(bspPath);
   if (bsp.toString('ascii', 0, 4) !== 'VBSP') throw new Error(`Not a Source BSP: ${bspPath}`);
-  const planes = readLump(bsp, LUMP_PLANES).data;
-  const nodes = readLump(bsp, LUMP_NODES).data;
-  const leaves = readLump(bsp, LUMP_LEAFS).data;
-  const indices = readLump(bsp, LUMP_LEAF_AMBIENT_INDEX_HDR).data;
-  const samples = readLump(bsp, LUMP_LEAF_AMBIENT_LIGHTING_HDR).data;
+  const planes = readLump(bsp, LUMP_PLANES);
+  const nodes = readLump(bsp, LUMP_NODES);
+  const leaves = readLump(bsp, LUMP_LEAFS);
+  const indices = readLump(bsp, LUMP_LEAF_AMBIENT_INDEX_HDR);
+  const samples = readLump(bsp, LUMP_LEAF_AMBIENT_LIGHTING_HDR);
 
   const requestedLeaf = findLeaf(position, planes, nodes);
   let sampleLeaf = requestedLeaf;
@@ -166,10 +139,8 @@ export function sampleBspAmbientCube(bspPath, position) {
   };
 }
 
-function readBspWorldLights(bspPath) {
-  const bsp = fs.readFileSync(bspPath);
-  if (bsp.toString('ascii', 0, 4) !== 'VBSP') throw new Error(`Not a Source BSP: ${bspPath}`);
-  const data = readLump(bsp, LUMP_WORLDLIGHTS_HDR).data;
+function readBspWorldLights(bsp) {
+  const data = readLump(bsp, LUMP_WORLDLIGHTS_HDR);
   const lights = [];
   for (let offset = 0; offset + 88 <= data.length; offset += 88) {
     const vector = (at) => [data.readFloatLE(offset + at), data.readFloatLE(offset + at + 4), data.readFloatLE(offset + at + 8)];
@@ -229,22 +200,20 @@ function localLightAtPoint(light, position) {
   };
 }
 
-export function sampleBspLocalLights(bspPath, position, count = 4) {
+export function sampleBspLocalLights(bspPath, position, count) {
   const bsp = fs.readFileSync(bspPath);
   if (bsp.toString('ascii', 0, 4) !== 'VBSP') throw new Error(`Not a Source BSP: ${bspPath}`);
-  const planes = readLump(bsp, LUMP_PLANES).data;
-  const nodes = readLump(bsp, LUMP_NODES).data;
-  const leaves = readLump(bsp, LUMP_LEAFS).data;
-  const visibility = readLump(bsp, LUMP_VISIBILITY).data;
-  const leaf = findLeaf(position, planes, nodes);
-  const cluster = leafInfo(leaves, leaf).cluster;
+  const planes = readLump(bsp, LUMP_PLANES);
+  const nodes = readLump(bsp, LUMP_NODES);
+  const leaves = readLump(bsp, LUMP_LEAFS);
+  const visibility = readLump(bsp, LUMP_VISIBILITY);
+  const { cluster } = leafInfo(leaves, findLeaf(position, planes, nodes));
   const isVisible = visibleClusters(visibility, cluster);
-  const lights = readBspWorldLights(bspPath)
+  return readBspWorldLights(bsp)
     .filter((light) => !isVisible || isVisible(light.cluster))
     .map((light) => localLightAtPoint(light, position))
     .filter(Boolean)
     .sort((a, b) => b.score - a.score)
     .slice(0, count)
     .map(({ score: _score, ...light }) => light);
-  return { source: 'LUMP_WORLDLIGHTS_HDR', position, leaf, cluster, lights };
 }

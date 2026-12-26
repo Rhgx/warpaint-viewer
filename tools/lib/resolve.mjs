@@ -89,19 +89,10 @@ function buildVarDict(baseHeaderVars) {
 // Apply CMsgVarField overrides (variable=name, value in oneof) - only updates existing keys.
 function applyVarFieldOverrides(dict, varFields) {
   for (const vf of varFields || []) {
-    const name = vf.variable;
-    if (name == null) continue;
-    const entry = dict.get(name);
+    const entry = dict.get(vf.variable);
     if (!entry || !entry.canOverride) continue;
-    let val;
-    if (vf.string !== undefined) val = vf.string;
-    else {
-      for (const k of ['float', 'double', 'uint32', 'uint64', 'sint32', 'sint64', 'bool']) {
-        if (vf[k] !== undefined) { val = String(vf[k]); break; }
-      }
-    }
-    if (val === undefined) continue;
-    if (entry.value !== val) entry.value = val;
+    const val = varFieldValue({ ...vf, variable: undefined }, dict);
+    if (val !== undefined) entry.value = val;
   }
 }
 
@@ -110,8 +101,7 @@ function applyVarDefOverrides(dict, varDefs) {
   for (const vd of varDefs || []) {
     const entry = dict.get(vd.name);
     if (!entry || !entry.canOverride) continue;
-    const val = vd.value != null ? vd.value : '';
-    if (entry.value !== val) entry.value = val;
+    entry.value = vd.value != null ? vd.value : '';
   }
 }
 

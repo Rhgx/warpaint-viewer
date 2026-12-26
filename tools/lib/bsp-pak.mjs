@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import zlib from 'node:zlib';
+
+import { decodeRawLzma } from './lzma.mjs';
 
 const BSP_LUMP_OFFSET = 8;
 const BSP_LUMP_SIZE = 16;
@@ -49,32 +49,9 @@ function parseZipEntries(data) {
 
 function decompressZipLzma(data, expectedSize) {
   // ZIP method 14 stores a 4-byte LZMA version, 5-byte properties block, then
-  // the raw LZMA1 stream. xz can decode the raw stream when given those props.
+  // the raw LZMA1 stream.
   if (data.length < 9) throw new Error('BSP pakfile LZMA entry is truncated');
-  const properties = data[4];
-  const remainder = Math.floor(properties / 9);
-  const lc = properties % 9;
-  const lp = remainder % 5;
-  const pb = Math.floor(remainder / 5);
-  const dictionary = data.readUInt32LE(5);
-  const args = [
-    '--format=raw',
-    '--decompress',
-    '--stdout',
-    `--lzma1=lc=${lc},lp=${lp},pb=${pb},dict=${dictionary}`,
-  ];
-  try {
-    return execFileSync('xz', args, {
-      input: data.subarray(9),
-      stdio: ['pipe', 'pipe', 'pipe'],
-      maxBuffer: Math.max(expectedSize + 1024, 1024 * 1024),
-    });
-  } catch (error) {
-    // xz reports an unterminated stream after producing the full payload; accept that output.
-    const output = error?.stdout;
-    if (Buffer.isBuffer(output) && output.length >= expectedSize) return output.subarray(0, expectedSize);
-    throw new Error(`Could not decompress BSP pakfile LZMA entry: ${error?.message ?? error}`);
-  }
+  return decodeRawLzma(data.subarray(4, 9), data.subarray(9), expectedSize);
 }
 
 export function readBspPak(bspPath) {
@@ -101,7 +78,6 @@ export function readBspPakEntry(data, entry) {
   const compressed = data.subarray(dataOffset, dataEnd);
   let result;
   if (entry.compression === 0) result = Buffer.from(compressed);
-  else if (entry.compression === 8) result = zlib.inflateRawSync(compressed);
   else if (entry.compression === 14) result = decompressZipLzma(compressed, entry.uncompressedSize);
   else throw new Error(`Unsupported BSP pakfile compression method ${entry.compression}: ${entry.name}`);
   if (result.length !== entry.uncompressedSize) {

@@ -1,25 +1,11 @@
-import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import { parseWeaponMaterialVmt } from '../../../src/source/vmt';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { PUBLIC_DATA, ROOT } from '../fixtures';
 
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
 const STAGING = path.join(ROOT, 'staging');
 const VMT_DIR = path.join(STAGING, 'vmt');
-
-function walk(dir, extension) {
-  if (!fs.existsSync(dir)) return [];
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(full, extension));
-    else if (entry.name.toLowerCase().endsWith(extension)) out.push(full);
-  }
-  return out;
-}
 
 // The pipeline writes only the fields it models; the browser parser adds the
 // package-only ones (alpha test, emissive blend) that no stock VMT sets. Diff
@@ -40,37 +26,22 @@ test('staged VMTs match extracted materials', (context) => {
   for (const weapon of manifest.weapons) {
     const model = weaponModels[weapon.key]?.[0];
     if (!model) continue;
-    expected.set(`materials/${model.replace(/\\/g, '/').replace(/\.mdl$/i, '.vmt')}`.toLowerCase(), {
-      label: weapon.key,
-      material: weapon.material,
-    });
+    expected.set(`materials/${model.replace(/\\/g, '/').replace(/\.mdl$/i, '.vmt')}`.toLowerCase(), weapon.material);
   }
   for (const [id, material] of Object.entries(manifest.materials ?? {})) {
-    expected.set(`materials/${id}.vmt`.toLowerCase(), { label: id, material });
+    expected.set(`materials/${id}.vmt`.toLowerCase(), material);
   }
 
   let checked = 0;
-  let mismatched = 0;
-  for (const full of walk(VMT_DIR, '.vmt')) {
-    const staged = path.relative(VMT_DIR, full).replace(/\\/g, '/').toLowerCase();
-    const target = expected.get(staged);
-    if (!target) continue;
+  const stagedVmts = fs.existsSync(VMT_DIR) ? fs.readdirSync(VMT_DIR, { recursive: true }) : [];
+  for (const file of stagedVmts) {
+    const staged = file.replace(/\\/g, '/').toLowerCase();
+    const material = expected.get(staged);
+    if (!material) continue;
     checked += 1;
-    const keys = Object.keys(target.material);
-    const actual = pick(parseWeaponMaterialVmt(fs.readFileSync(full, 'utf8')).material, keys);
-    const wanted = pick(target.material, keys);
-    if (JSON.stringify(actual) === JSON.stringify(wanted)) continue;
-    mismatched += 1;
-    console.log(`\n[mismatch] ${target.label}  (${staged})`);
-    for (const key of keys) {
-      const a = JSON.stringify(actual[key]);
-      const b = JSON.stringify(wanted[key]);
-      if (a !== b) console.log(`    ${key}: browser ${a} vs pipeline ${b}`);
-    }
+    const keys = Object.keys(material);
+    const actual = pick(parseWeaponMaterialVmt(fs.readFileSync(path.join(VMT_DIR, file), 'utf8')).material, keys);
+    expect.soft(actual, staged).toEqual(pick(material, keys));
   }
-  console.log(`\n[verify] stock materials: ${checked - mismatched}/${checked} identical to the pipeline`);
   if (!checked) context.skip('No matching staged VMTs');
-
-  assert.equal(mismatched, 0, 'Stock material mismatches');
-
 }, 30000);

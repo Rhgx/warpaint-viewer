@@ -1,6 +1,4 @@
 // Proto loader + proto_defs.vpd container parser.
-// protobufjs cannot handle the custom option extensions in tf_proto_def_messages.proto,
-// so we preprocess the schema text to strip them before loading.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,9 +24,8 @@ const MSG_FOR_DEFTYPE = {
   9: 'CMsgPaintKit_Definition',
 };
 
-// Remove custom options, extends and imports that protobufjs rejects. Exported so the browser
-// schema generator reuses the same preprocessing.
-export function stripProtoOptions(src) {
+// Remove custom options, extends and imports that protobufjs cannot resolve.
+function stripProtoOptions(src) {
   let s = src;
   // Drop the descriptor import (we do not need descriptor.proto for decoding).
   s = s.replace(/import\s+"google\/protobuf\/descriptor\.proto"\s*;/g, '');
@@ -39,25 +36,19 @@ export function stripProtoOptions(src) {
   return s;
 }
 
-let cachedRoot = null;
-
 export function loadRoot() {
-  if (cachedRoot) return cachedRoot;
   const raw = fs.readFileSync(PROTO_PATH, 'utf8');
   const stripped = stripProtoOptions(raw);
-  const parsed = protobuf.parse(stripped, { keepCase: true });
-  cachedRoot = parsed.root;
-  return cachedRoot;
+  return protobuf.parse(stripped, { keepCase: true }).root;
 }
 
 // Parse the proto_defs.vpd container. Little-endian. Repeated blocks until EOF:
 //   int32 defType; int32 numDefs; repeat numDefs: int32 size; byte[size] payload
-// Returns { root, byType: { [defType]: [ {size, buffer} ] } }.
+// Returns { byType: { [defType]: [ {size, buffer} ] } }.
 export function parseContainer(vpdPath) {
   const buf = fs.readFileSync(vpdPath);
   const byType = {};
   let off = 0;
-  const blocks = [];
   while (off + 8 <= buf.length) {
     const defType = buf.readInt32LE(off); off += 4;
     const numDefs = buf.readInt32LE(off); off += 4;
@@ -74,12 +65,11 @@ export function parseContainer(vpdPath) {
       off += size;
       list.push({ size, buffer: payload });
     }
-    blocks.push({ defType, numDefs });
   }
-  return { byType, blocks, totalBytes: buf.length, consumed: off };
+  return { byType };
 }
 
-// Decode all payloads of the given container into plain JS objects keyed by defindex.
+// Decode all payloads of the given container into plain JS objects, in container order.
 export function decodeType(root, byType, defType) {
   const typeName = MSG_FOR_DEFTYPE[defType];
   if (!typeName) throw new Error(`No message mapping for defType ${defType}`);

@@ -1,4 +1,4 @@
-// Extract TF2 lighting presets from BSPSource VMFs and their real skybox faces.
+// Extract TF2 lighting presets from BSPSource VMFs, compiled BSP lighting and map cubemaps.
 //
 // Usage:
 //   node tools/extract/map-lighting.mjs
@@ -6,25 +6,20 @@
 //   BSPSOURCE_HOME=C:/path/to/BSPSource
 //   TF2_DIR=C:/path/to/Team Fortress 2
 
-// The generated TS keeps raw Hammer environment values next to the compiled BSP ambient and local-light values.
-
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodeVTF, decodeVTFCubemap } from '../lib/vtf.mjs';
+import { decodeVTFCubemap } from '../lib/vtf.mjs';
 import { encodePNG } from '../lib/png.mjs';
-import { extractBatch, listVPK, TEXTURES_VPK, TF_DIR as TF2_DIR } from '../lib/vpk.mjs';
+import { TF_DIR as TF2_DIR } from '../lib/vpk.mjs';
 import { sampleBspAmbientCube, sampleBspLocalLights } from '../lib/bsp-lighting.mjs';
 import { readBspPak, readBspPakEntry } from '../lib/bsp-pak.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BSPSOURCE = process.env.BSPSOURCE_HOME || 'C:/Users/TR/Desktop/BSPSource';
 const TF_DIR = path.join(TF2_DIR, 'tf');
-const WORK_DIR = path.join(ROOT, '.tmp', 'map-lighting');
-const VMF_DIR = path.join(WORK_DIR, 'vmf');
-const VTF_DIR = path.join(WORK_DIR, 'vtf');
-const SKYBOX_OUT = path.join(ROOT, 'public', 'data', 'env', 'maps');
+const VMF_DIR = path.join(ROOT, '.tmp', 'map-lighting', 'vmf');
 const MAP_CUBEMAP_OUT = path.join(ROOT, 'public', 'data', 'env', 'map-cubemaps');
 const GENERATED_OUT = path.join(ROOT, 'src', 'viewer', 'lighting', 'mapLighting.generated.ts');
 
@@ -68,9 +63,9 @@ function lightingOrigin(preset) {
 
 function parseVmf(text) {
   const blocks = [];
-  for (const match of text.matchAll(/^(world|entity)\s*\{([\s\S]*?)^\}/gm)) {
+  for (const match of text.matchAll(/^entity\s*\{([\s\S]*?)^\}/gm)) {
     const values = {};
-    for (const pair of match[2].matchAll(/"([^"]+)"\s+"([^"]*)"/g)) values[pair[1]] = pair[2];
+    for (const pair of match[1].matchAll(/"([^"]+)"\s+"([^"]*)"/g)) values[pair[1]] = pair[2];
     blocks.push(values);
   }
   return blocks;
@@ -78,16 +73,9 @@ function parseVmf(text) {
 
 function entityData(entity) {
   return {
-    classname: entity.classname,
-    origin: parseVector(entity.origin),
     angles: parseVector(entity.angles),
     pitch: Number(entity.pitch ?? 0),
     light: parseLight(entity._lightHDR)?.[0] === -1 ? parseLight(entity._light) : (parseLight(entity._lightHDR) || parseLight(entity._light)),
-    ambient: parseLight(entity._ambientHDR)?.[0] === -1 ? parseLight(entity._ambient) : (parseLight(entity._ambientHDR) || parseLight(entity._ambient)),
-    cone: Number(entity._cone ?? 45),
-    innerCone: Number(entity._inner_cone ?? entity._cone ?? 30),
-    fiftyPercentDistance: Number(entity._fifty_percent_distance ?? 0),
-    zeroPercentDistance: Number(entity._zero_percent_distance ?? 0),
   };
 }
 
@@ -105,52 +93,7 @@ function decompileMaps() {
   ], { cwd: BSPSOURCE, stdio: 'inherit' });
 }
 
-const FACE_SUFFIXES = { px: 'rt', nx: 'lf', py: 'up', ny: 'dn', pz: 'ft', nz: 'bk' };
 const CUBEMAP_FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
-
-function squareSkyFace(decoded) {
-  if (decoded.width === decoded.height) return decoded;
-  // TF2 side faces are stored 2:1 and the sky VMT scales them 1x2. WebGL cubes need square
-  // faces, so stretch vertically here with bilinear sampling.
-  const size = Math.max(decoded.width, decoded.height);
-  const rgba = Buffer.alloc(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    const sourceY = (y / Math.max(1, size - 1)) * (decoded.height - 1);
-    const y0 = Math.floor(sourceY);
-    const y1 = Math.min(decoded.height - 1, y0 + 1);
-    const blend = sourceY - y0;
-    for (let x = 0; x < size; x++) {
-      const sourceX = Math.round((x / Math.max(1, size - 1)) * (decoded.width - 1));
-      const target = (y * size + x) * 4;
-      const top = (y0 * decoded.width + sourceX) * 4;
-      const bottom = (y1 * decoded.width + sourceX) * 4;
-      for (let channel = 0; channel < 4; channel++) {
-        rgba[target + channel] = Math.round(decoded.rgba[top + channel] * (1 - blend) + decoded.rgba[bottom + channel] * blend);
-      }
-    }
-  }
-  return { ...decoded, width: size, height: size, rgba };
-}
-
-function extractSkybox(skyName, vpkFiles) {
-  const outputDir = path.join(SKYBOX_OUT, skyName);
-  fs.mkdirSync(outputDir, { recursive: true });
-  fs.mkdirSync(path.join(VTF_DIR, 'materials', 'skybox'), { recursive: true });
-
-  const jobs = Object.entries(FACE_SUFFIXES).map(([face, suffix]) => {
-    const exact = `materials/skybox/${skyName}${suffix}.vtf`.toLowerCase();
-    const sharedSide = `materials/skybox/${skyName}side.vtf`.toLowerCase();
-    const source = vpkFiles.has(exact) ? exact : (['rt', 'lf', 'ft', 'bk'].includes(suffix) && vpkFiles.has(sharedSide) ? sharedSide : null);
-    if (!source) throw new Error(`Missing ${face} face for skybox ${skyName}`);
-    return { face, source };
-  });
-
-  extractBatch(TEXTURES_VPK, [...new Set(jobs.map((job) => job.source))], VTF_DIR);
-  for (const { face, source } of jobs) {
-    const decoded = squareSkyFace(decodeVTF(fs.readFileSync(path.join(VTF_DIR, source))));
-    fs.writeFileSync(path.join(outputDir, `${face}.png`), encodePNG(decoded.rgba, decoded.width, decoded.height));
-  }
-}
 
 function distanceSquared(a, b) {
   return a.reduce((sum, value, index) => sum + (value - b[index]) ** 2, 0);
@@ -185,30 +128,22 @@ function extractMapCubemap(map, bspPath, position) {
 }
 
 function main() {
-  assertFile(TEXTURES_VPK, 'TF2 textures VPK');
   decompileMaps();
-  const vpkFiles = listVPK(TEXTURES_VPK);
   const result = {};
 
   for (const preset of PRESETS) {
     const vmfPath = path.join(VMF_DIR, `${preset.map}_d.vmf`);
     assertFile(vmfPath, 'BSPSource VMF');
     const entities = parseVmf(fs.readFileSync(vmfPath, 'utf8'));
-    const world = entities.find((entity) => entity.classname === 'worldspawn');
     const environment = entities.find((entity) => entity.classname === 'light_environment');
     const fog = entities.find((entity) => entity.classname === 'env_fog_controller');
-    if (!world?.skyname || !environment) throw new Error(`Incomplete lighting entities in ${preset.map}`);
-    extractSkybox(world.skyname, vpkFiles);
+    if (!environment) throw new Error(`No light_environment in ${preset.map}`);
     const bspPath = path.join(TF_DIR, 'maps', `${preset.map}.bsp`);
     const modelOrigin = lightingOrigin(preset);
     const cubemapOrigin = extractMapCubemap(preset.map, bspPath, modelOrigin);
-    const localLighting = preset.localLightCount
-      ? sampleBspLocalLights(bspPath, modelOrigin, preset.localLightCount)
-      : null;
     result[preset.id] = {
       label: preset.label,
       map: preset.map,
-      skybox: world.skyname,
       sampleOrigin: preset.sampleOrigin ?? null,
       captureAngles: preset.captureAngles ?? [0, 0, 0],
       focusDistance: preset.focusDistance ?? 0,
@@ -216,20 +151,15 @@ function main() {
       cubemapOrigin,
       ambientProbe: sampleBspAmbientCube(bspPath, modelOrigin),
       environment: entityData(environment),
-      localLights: localLighting?.lights ?? [],
-      fog: fog ? {
-        color: parseVector(fog.fogcolor)?.map(Math.round) ?? null,
-        color2: parseVector(fog.fogcolor2)?.map(Math.round) ?? null,
-        start: Number(fog.fogstart ?? 0),
-        end: Number(fog.fogend ?? 0),
-      } : null,
+      localLights: preset.localLightCount ? sampleBspLocalLights(bspPath, modelOrigin, preset.localLightCount) : [],
+      fog: fog ? { color: parseVector(fog.fogcolor)?.map(Math.round) ?? null } : null,
     };
   }
 
   const generated = `// Generated by tools/extract/map-lighting.mjs using BSPSource. Do not hand-edit.\n` +
     `export const BSP_MAP_LIGHTING = ${JSON.stringify(result, null, 2)} as const;\n`;
   fs.writeFileSync(GENERATED_OUT, generated);
-  console.log(`Wrote ${path.relative(ROOT, GENERATED_OUT)}, ${PRESETS.length} skyboxes, and ${PRESETS.length} map cubemaps.`);
+  console.log(`Wrote ${path.relative(ROOT, GENERATED_OUT)} and ${PRESETS.length} map cubemaps.`);
 }
 
 main();

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { decodeProtoDefs } from '../../../src/protodefs/decoder';
+import { applyImplicitStickerSpecs } from '../../../src/protodefs/implicitStickerSpecs';
 import { resolveKitRecipe } from '../../../src/protodefs/kitQueries';
 import { buildBundle } from '../../lib/recipe-pack.mjs';
 import { loadRoot, parseContainer as parseContainerNode, decodeType, DEF_TYPE } from '../../lib/proto.mjs';
@@ -11,22 +12,6 @@ import { buildIndex, resolveRecipe as resolveRecipeNode, WEAPON_SLOTS } from '..
 import { PUBLIC_DATA } from '../fixtures';
 
 const MISMATCHES_TO_REPORT = 3;
-
-// tools/extract/warpaints.mjs adds implicit `<base>_s` sticker specs after resolving,
-// using the game's vpk listing. The decoder deliberately leaves that to its
-// caller (a worker cannot see the mounted package), so apply the same rule here
-// against the textures the pipeline actually shipped.
-function addImplicitStickerSpecs(node, textureKeys) {
-  if (!node || typeof node !== 'object') return;
-  if (node.type === 'apply_sticker') {
-    for (const sticker of node.stickers ?? []) {
-      if (!sticker.base || sticker.spec) continue;
-      const implicit = sticker.base.replace(/\.webp$/i, '_s.webp');
-      if (textureKeys.has(implicit)) sticker.spec = implicit;
-    }
-  }
-  for (const child of node.nodes ?? []) addImplicitStickerSpecs(child, textureKeys);
-}
 
 function parseVariantKey(key) {
   const wear = key.match(/_w(\d+)$/);
@@ -47,17 +32,16 @@ function firstDifference(a, b, trail = '') {
   return `${trail || '(root)'}: differing object shape`;
 }
 
-test('decoder agrees with independent pipeline', (context) => {
+test('decoder agrees with independent pipeline', () => {
   const vpdPath = process.env.TF2_PROTODEFS ?? path.join(PUBLIC_DATA, 'protodefs-full.bin');
-  if (!fs.existsSync(vpdPath)) {
-    assert.ok(!process.env.TF2_PROTODEFS, `Missing proto_defs: ${vpdPath}`);
-    context.skip('No proto_defs fixture');
-    return;
-  }
 
   const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'manifest.json'), 'utf8'));
   const weaponsByItemDef = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'item-defs.json'), 'utf8'));
+  // tools/extract/warpaints.mjs adds implicit `<base>_s` sticker specs after resolving, from the
+  // game's vpk listing. The decoder leaves that to its caller, so apply the same rule here
+  // against the textures the pipeline actually shipped.
   const textureKeys = new Set(Object.keys(manifest.textures ?? {}));
+  const addImplicitStickerSpecs = (tree) => applyImplicitStickerSpecs(tree, (ref) => textureKeys.has(ref));
 
   const decoded = decodeProtoDefs(new Uint8Array(fs.readFileSync(vpdPath)), { weaponsByItemDef, builtInIds: [] });
 
@@ -84,15 +68,13 @@ test('decoder agrees with independent pipeline', (context) => {
         if (!itemDef || weaponsByItemDef[String(itemDef.item_definition_index)] !== weaponKey) continue;
         const resolved = resolveRecipeNode(def, slot, itemDef, wearIndex, team, nodeCtx);
         if (!resolved) return null;
-        addImplicitStickerSpecs(resolved.tree, textureKeys);
+        addImplicitStickerSpecs(resolved.tree);
         return buildBundle([{ key: 'x', tree: resolved.tree }]).trees[0];
       }
     }
     return null;
   }
 
-  let missing = 0;
-  let portingBugs = 0;
   const mismatches = [];
 
   for (const file of fs.readdirSync(path.join(PUBLIC_DATA, 'recipes'))) {
@@ -104,11 +86,10 @@ test('decoder agrees with independent pipeline', (context) => {
       const { weaponKey, team, wearIndex } = parseVariantKey(key);
       const resolved = resolveKitRecipe(decoded, kitId, weaponKey, team, wearIndex);
       if (!resolved) {
-        missing += 1;
         if (mismatches.length < MISMATCHES_TO_REPORT) mismatches.push(`kit ${kitId} ${key}: the decoder resolved no recipe`);
         continue;
       }
-      addImplicitStickerSpecs(resolved.tree, textureKeys);
+      addImplicitStickerSpecs(resolved.tree);
       // buildBundle applies the same default-field compaction the shipped bundles
       // were written with, so both sides are compared in one canonical form.
       const packed = buildBundle([{ key, tree: resolved.tree }]).trees[0];
@@ -117,10 +98,9 @@ test('decoder agrees with independent pipeline', (context) => {
       // Stale bundles (the pipeline agrees with the port) are a data-freshness observation, not a failure.
       const pipeline = resolveWithPipeline(kitId, weaponKey, team, wearIndex);
       if (JSON.stringify(pipeline) === JSON.stringify(packed)) continue;
-      portingBugs += 1;
       if (mismatches.length < MISMATCHES_TO_REPORT) mismatches.push(`kit ${kitId} ${key}: ${firstDifference(expected, packed)}`);
     }
   }
 
-  assert.ok(portingBugs === 0 && missing === 0, `The browser decoder disagrees with the independent pipeline:\n${mismatches.join('\n')}`);
+  assert.equal(mismatches.length, 0, `The browser decoder disagrees with the independent pipeline:\n${mismatches.join('\n')}`);
 }, 120000);

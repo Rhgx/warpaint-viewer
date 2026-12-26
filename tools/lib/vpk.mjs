@@ -33,14 +33,6 @@ export function extractBatch(vpkPath, relPaths, cwdDir) {
   // vpk.exe x <vpk> <rel...> ; run in batches to avoid command-line length limits.
   const BATCH = 40;
   for (let i = 0; i < relPaths.length; i += BATCH) {
-    const chunk = relPaths.slice(i, i + BATCH);
-    try {
-      execFileSync(VPK_EXE, ['x', vpkPath, ...chunk], { cwd: cwdDir, stdio: 'ignore' });
-    } catch {
-      // vpk.exe returns nonzero if any single file is missing; retry individually so the rest survive.
-      for (const one of chunk) {
-        try { execFileSync(VPK_EXE, ['x', vpkPath, one], { cwd: cwdDir, stdio: 'ignore' }); } catch { /* missing */ }
-      }
-    }
+    execFileSync(VPK_EXE, ['x', vpkPath, ...relPaths.slice(i, i + BATCH)], { cwd: cwdDir, stdio: 'ignore' });
   }
 }

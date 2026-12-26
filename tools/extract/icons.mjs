@@ -1,52 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 import sharp from 'sharp';
 
 import { kvGet } from '../lib/kv.mjs';
 import { decodeVTF } from '../lib/vtf.mjs';
-import { extractBatch, listVPK, MISC_VPK, TEXTURES_VPK } from '../lib/vpk.mjs';
+import { extractBatch, listVPK, TEXTURES_VPK } from '../lib/vpk.mjs';
 import { sha1 } from './state.mjs';
 
 // Inventory icons ship at 512px but the UI draws at most 28px; 64px covers high-DPI screens.
 const INVENTORY_ICON_MAX = 64;
 
-// Halve with an alpha-weighted 2x2 box filter until the image fits; VTF sizes are powers of two.
-export function downscaleRGBA(rgba, width, height, max) {
-  while (Math.max(width, height) > max && width > 1 && height > 1) {
-    const w = width >> 1;
-    const h = height >> 1;
-    const out = new Uint8Array(w * h * 4);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        let r = 0, g = 0, b = 0, a = 0;
-        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-          const i = ((y * 2 + dy) * width + x * 2 + dx) * 4;
-          const alpha = rgba[i + 3];
-          r += rgba[i] * alpha; g += rgba[i + 1] * alpha; b += rgba[i + 2] * alpha; a += alpha;
-        }
-        const o = (y * w + x) * 4;
-        if (a > 0) {
-          out[o] = Math.round(r / a); out[o + 1] = Math.round(g / a); out[o + 2] = Math.round(b / a);
-        }
-        out[o + 3] = Math.round(a / 4);
-      }
-    }
-    rgba = out;
-    width = w;
-    height = h;
-  }
-  return { rgba, width, height };
-}
-
 const PAINT_ICON_JUNK = /blank_|paint_dirt|paint_blood|paint_scratches|_wearblend|_ao\.|_albedo\./;
 
 export function pickPaintIconRef(tree) {
   const ordered = [];
-  walkTree(tree, (node) => {
+  const visit = (node) => {
     if (node.type === 'texture_lookup' && node.texture) ordered.push(node.texture);
-  });
+    node.nodes?.forEach(visit);
+  };
+  visit(tree);
   const patterns = ordered.filter((ref) => ref.startsWith('textures/patterns/') && !PAINT_ICON_JUNK.test(ref));
   return patterns.find((ref) => !/\/solid_/.test(ref)) || patterns[0] || null;
 }
@@ -54,9 +27,6 @@ export function pickPaintIconRef(tree) {
 export async function generatePaintIcons({
   manifestPaintkits, paintIconRefByKit, publicDataPath, stagingPath, force = false, log = console.log,
 }) {
-  const magick = spawnSync('magick', ['-version'], { stdio: 'ignore', shell: false });
-  const magickAvailable = !(magick.error || magick.status !== 0);
-  if (!magickAvailable) log('[icons] ImageMagick (magick) not found; will not be able to swatch missing paintkit thumbnails');
   const outputDirectory = path.join(publicDataPath, 'icons', 'paints');
   fs.mkdirSync(outputDirectory, { recursive: true });
   const statePath = path.join(stagingPath, 'swatch_icons.json');
@@ -68,27 +38,25 @@ export async function generatePaintIcons({
   for (const paintkit of manifestPaintkits) {
     const outputRef = `icons/paints/${paintkit.id}.webp`;
     const outputPath = path.join(publicDataPath, outputRef);
-    if (fs.existsSync(outputPath) && !(force && swatchedIds.has(paintkit.id))) {
+    const sourceRef = paintIconRefByKit.get(paintkit.id);
+    const sourcePath = sourceRef && path.join(publicDataPath, sourceRef);
+    const canSwatch = sourcePath && fs.existsSync(sourcePath);
+    if (fs.existsSync(outputPath) && !(force && canSwatch && swatchedIds.has(paintkit.id))) {
       paintkit.icon = outputRef;
       kept++;
       continue;
     }
-    const sourceRef = paintIconRefByKit.get(paintkit.id);
-    const sourcePath = sourceRef && path.join(publicDataPath, sourceRef);
-    if (!magickAvailable || !sourcePath || !fs.existsSync(sourcePath)) {
+    if (!canSwatch) {
       missing++;
       continue;
     }
-    // magick only resizes (PNG on stdout); sharp writes the lossless WebP so every icon shares one encoder.
-    const result = spawnSync('magick', [sourcePath, '-resize', '96x96^', '-gravity', 'center', '-extent', '96x96', 'png:-'], { stdio: ['ignore', 'pipe', 'ignore'], shell: false });
-    if (result.status === 0) {
-      await sharp(result.stdout).webp({ lossless: true, effort: 6, exact: true }).toFile(outputPath);
-      paintkit.icon = outputRef;
-      swatchedIds.add(paintkit.id);
-      swatched++;
-    } else {
-      missing++;
-    }
+    // Pattern alpha is a data channel, so the icon must stay opaque.
+    await sharp(sourcePath).resize(96, 96).flatten({ background: '#fff' })
+      .webp({ lossless: true, effort: 6, exact: true })
+      .toFile(outputPath);
+    paintkit.icon = outputRef;
+    swatchedIds.add(paintkit.id);
+    swatched++;
   }
   saveSwatchedIds(statePath, swatchedIds);
   log(`[icons] paintkit thumbnails: ${kept} kept, ${swatched} swatched, ${missing} without one`);
@@ -99,7 +67,6 @@ export async function extractInventoryIcons({
   publicDataPath, stagingPath, vpkChanged = true, force = false, prevHashes = {}, log = console.log,
 }) {
   const textures = listVPK(TEXTURES_VPK);
-  const misc = listVPK(MISC_VPK);
   const stagingDirectory = path.join(stagingPath, 'extracted');
   fs.mkdirSync(stagingDirectory, { recursive: true });
   const jobs = [];
@@ -137,16 +104,10 @@ export async function extractInventoryIcons({
 
   for (const job of jobs) {
     job.vpkPath = job.candidates.find((candidate) => textures.has(candidate)) || null;
-    job.vpkSource = TEXTURES_VPK;
-    if (!job.vpkPath) {
-      job.vpkPath = job.candidates.find((candidate) => misc.has(candidate)) || null;
-      job.vpkSource = MISC_VPK;
-    }
     job.outExists = fs.existsSync(path.join(publicDataPath, job.outRel));
     job.skipExtraction = job.vpkPath && !force && !vpkChanged && job.outExists;
   }
-  extractBatch(TEXTURES_VPK, jobs.filter((job) => job.vpkPath && !job.skipExtraction && job.vpkSource === TEXTURES_VPK).map((job) => job.vpkPath), stagingDirectory);
-  extractBatch(MISC_VPK, jobs.filter((job) => job.vpkPath && !job.skipExtraction && job.vpkSource === MISC_VPK).map((job) => job.vpkPath), stagingDirectory);
+  extractBatch(TEXTURES_VPK, jobs.filter((job) => job.vpkPath && !job.skipExtraction).map((job) => job.vpkPath), stagingDirectory);
 
   let unchanged = 0;
   let rebuilt = 0;
@@ -174,9 +135,9 @@ export async function extractInventoryIcons({
         continue;
       }
       const decoded = decodeVTF(buffer);
-      const icon = downscaleRGBA(decoded.rgba, decoded.width, decoded.height, INVENTORY_ICON_MAX);
       fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-      await sharp(icon.rgba, { raw: { width: icon.width, height: icon.height, channels: 4 } })
+      await sharp(decoded.rgba, { raw: { width: decoded.width, height: decoded.height, channels: 4 } })
+        .resize(INVENTORY_ICON_MAX, INVENTORY_ICON_MAX, { fit: 'inside', withoutEnlargement: true })
         .webp({ lossless: true, effort: 6, exact: true })
         .toFile(outputPath);
       job.assign(job.outRel);
@@ -193,18 +154,12 @@ export async function extractInventoryIcons({
 
 export function loadSwatchedIds(statePath) {
   if (!fs.existsSync(statePath)) return new Set();
-  try { return new Set(JSON.parse(fs.readFileSync(statePath, 'utf8'))); } catch { return new Set(); }
+  return new Set(JSON.parse(fs.readFileSync(statePath, 'utf8')));
 }
 
 export function saveSwatchedIds(statePath, swatchedIds) {
   fs.mkdirSync(path.dirname(statePath), { recursive: true });
   fs.writeFileSync(statePath, JSON.stringify([...swatchedIds].sort((a, b) => a - b)));
-}
-
-function walkTree(node, visit) {
-  if (!node || typeof node !== 'object') return;
-  visit(node);
-  if (Array.isArray(node.nodes)) node.nodes.forEach((child) => walkTree(child, visit));
 }
 
 function slugify(value) {

@@ -8,16 +8,6 @@ import { decodeVTF, decodeVTFCubemap, parseVTFHeader } from '../lib/vtf.mjs';
 import { extractBatch, listVPK, MISC_VPK, TEXTURES_VPK } from '../lib/vpk.mjs';
 import { sha1 } from './state.mjs';
 
-function rgbChannels(rgba) {
-  const rgb = Buffer.allocUnsafe((rgba.length / 4) * 3);
-  for (let source = 0, target = 0; source < rgba.length; source += 4, target += 3) {
-    rgb[target] = rgba[source];
-    rgb[target + 1] = rgba[source + 1];
-    rgb[target + 2] = rgba[source + 2];
-  }
-  return rgb;
-}
-
 export async function extractAndDecodeTextures({
   allTextureRefs,
   layerPreviewRefs = new Set(),
@@ -34,9 +24,7 @@ export async function extractAndDecodeTextures({
   const miscPaths = listVPK(MISC_VPK);
   const metadataPath = path.join(stagingPath, 'texture_metadata.json');
   let previousMetadata = {};
-  if (fs.existsSync(metadataPath)) {
-    try { previousMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')); } catch { previousMetadata = {}; }
-  }
+  try { previousMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')); } catch { /* first run, or unreadable */ }
 
   const wanted = [];
   for (const publicRef of allTextureRefs) {
@@ -120,7 +108,7 @@ export async function extractAndDecodeTextures({
       }
       if (layerPreviewRefs.has(item.pub)) {
         fs.mkdirSync(path.dirname(thumbnailPath), { recursive: true });
-        await sharp(rgbChannels(decoded.rgba), {
+        await sharp(await image.clone().removeAlpha().raw().toBuffer(), {
           raw: { width: decoded.width, height: decoded.height, channels: 3 },
         })
           .resize(32, 32, { fit: 'fill' })
@@ -150,17 +138,13 @@ export async function extractAndDecodeTextures({
   const outputDirectory = path.join(publicDataPath, 'env', 'editor-cubemap');
   const cubemapExists = faces.every((name) => fs.existsSync(path.join(outputDirectory, `${name}.png`)));
   if (force || vpkChanged || !cubemapExists) {
-    try {
-      extractBatch(TEXTURES_VPK, [cubemapVpk], stagingMaterials);
-      const decodedFaces = decodeVTFCubemap(fs.readFileSync(path.join(stagingMaterials, cubemapVpk)));
-      fs.mkdirSync(outputDirectory, { recursive: true });
-      decodedFaces.forEach((face, index) => {
-        fs.writeFileSync(path.join(outputDirectory, `${faces[index]}.png`), encodePNG(face.rgba, face.width, face.height));
-      });
-      log('[textures] decoded TF2 editor cubemap (6 faces)');
-    } catch (error) {
-      log(`[textures] failed to decode TF2 editor cubemap: ${error.message}`);
-    }
+    extractBatch(TEXTURES_VPK, [cubemapVpk], stagingMaterials);
+    const decodedFaces = decodeVTFCubemap(fs.readFileSync(path.join(stagingMaterials, cubemapVpk)));
+    fs.mkdirSync(outputDirectory, { recursive: true });
+    decodedFaces.forEach((face, index) => {
+      fs.writeFileSync(path.join(outputDirectory, `${faces[index]}.png`), encodePNG(face.rgba, face.width, face.height));
+    });
+    log('[textures] decoded TF2 editor cubemap (6 faces)');
   }
   return { metadata, hashes };
 }

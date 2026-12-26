@@ -14,7 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..', '..');
 const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
 
-export const SOURCE_URL = 'https://pyxell.neocities.org/paintersworkshop/texturedirectory';
+const SOURCE_URL = 'https://pyxell.neocities.org/paintersworkshop/texturedirectory';
 const SECTIONS = ['Base', 'Textures', 'Features', 'Notes'];
 // Far fewer entries than this means the markup changed, not that paints were removed.
 const MIN_ENTRIES = 150;

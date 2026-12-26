@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { readGLB } from './lib/glb.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -24,50 +25,36 @@ function parseGLB(buf) {
   return readGLB(buf);
 }
 
-const COMP_SIZE = { 5126: 4, 5125: 4, 5123: 2 };
-const TYPE_N = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+const TYPE_N = { SCALAR: 1, VEC2: 2, VEC3: 3 };
 
 function readAccessor(json, bin, idx) {
   const acc = json.accessors[idx];
   const bv = json.bufferViews[acc.bufferView];
-  const compSize = COMP_SIZE[acc.componentType];
   const n = TYPE_N[acc.type];
   const start = (bv.byteOffset || 0) + (acc.byteOffset || 0);
   const arr = [];
   for (let i = 0; i < acc.count * n; i++) {
-    const p = start + i * compSize;
-    let v;
-    if (acc.componentType === 5126) v = bin.readFloatLE(p);
-    else if (acc.componentType === 5125) v = bin.readUInt32LE(p);
-    else v = bin.readUInt16LE(p);
-    arr.push(v);
+    const p = start + i * 4;
+    // glTF component type 5126 is float; the index accessor is uint32.
+    arr.push(acc.componentType === 5126 ? bin.readFloatLE(p) : bin.readUInt32LE(p));
   }
-  return { acc, arr, n };
+  return { acc, arr };
 }
 
-async function tryThree(buf) {
-  try {
-    const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
-    const loader = new GLTFLoader();
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    return await new Promise((resolve) => {
-      loader.parse(ab, '', (gltf) => {
-        let meshes = 0, tris = 0;
-        const mats = new Set();
-        gltf.scene.traverse((o) => {
-          if (o.isMesh) {
-            meshes++;
-            const g = o.geometry;
-            if (g.index) tris += g.index.count / 3;
-            if (o.material?.name) mats.add(o.material.name);
-          }
-        });
-        resolve({ ok: true, meshes, tris, mats: [...mats] });
-      }, (err) => resolve({ ok: false, err: String(err?.message || err) }));
-    });
-  } catch (e) {
-    return { ok: false, err: 'three load skipped: ' + e.message };
-  }
+async function loadInThree(buf) {
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  const gltf = await new GLTFLoader().parseAsync(ab, '');
+  let meshes = 0, tris = 0;
+  const mats = new Set();
+  gltf.scene.traverse((o) => {
+    if (o.isMesh) {
+      meshes++;
+      const g = o.geometry;
+      if (g.index) tris += g.index.count / 3;
+      if (o.material?.name) mats.add(o.material.name);
+    }
+  });
+  return { meshes, tris, mats: [...mats] };
 }
 
 async function check(glbPath) {
@@ -142,7 +129,12 @@ async function check(glbPath) {
     problems.push(`elongated model standing upright: long axis is Y, dims [${dims.map((x) => x.toFixed(1))}]`);
   }
 
-  const three = await tryThree(buf);
+  let three;
+  try {
+    three = await loadInThree(buf);
+  } catch (error) {
+    problems.push(`three.js load: ${error.message}`);
+  }
 
   console.log(`\n=== ${stem}.glb ===`);
   console.log(`  materials: ${json.materials.map((m) => m.name).join(', ')}`);
@@ -150,8 +142,7 @@ async function check(glbPath) {
   console.log(`  bbox min [${bbMin.map((x) => x.toFixed(2))}] max [${bbMax.map((x) => x.toFixed(2))}]`);
   console.log(`  dims [${dims.map((x) => x.toFixed(2))}] maxDim ${maxDim.toFixed(2)}`);
   console.log(`  normals unit: ${(100 - normFrac * 100).toFixed(1)}%   UVs in [0,1]: ${(uvFrac * 100).toFixed(1)}%`);
-  if (three.ok) console.log(`  three.js load: OK (${three.meshes} mesh, ${three.tris} tris, mats: ${three.mats.join(', ')})`);
-  else console.log(`  three.js load: ${three.err}`);
+  if (three) console.log(`  three.js load: OK (${three.meshes} mesh, ${three.tris} tris, mats: ${three.mats.join(', ')})`);
   for (const n of notes) console.log(`  note: ${n}`);
   if (problems.length) {
     console.log(`  FAIL:`);

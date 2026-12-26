@@ -15,6 +15,7 @@ import { loadSwatchedIds, saveSwatchedIds } from './icons.mjs';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
 const STAGING = path.join(ROOT, 'staging');
+const MANIFEST_PATH = path.join(PUBLIC_DATA, 'manifest.json');
 const SWATCH_STATE_PATH = path.join(STAGING, 'swatch_icons.json');
 const API = 'https://wiki.teamfortress.com/w/api.php';
 const UA = 'warpaint-viewer-local-tool/1.0';
@@ -57,7 +58,7 @@ async function queryTitles(titles) {
   return out;
 }
 
-async function writeIcon(file, data) {
+async function writeWithRetry(file, data) {
   for (let attempt = 1; attempt <= WRITE_RETRIES; attempt++) {
     try {
       fs.writeFileSync(file, data);
@@ -70,7 +71,7 @@ async function writeIcon(file, data) {
 }
 
 async function main() {
-  const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const kits = manifest.paintkits;
   const weaponName = new Map(manifest.weapons.map((w) => [w.key, w.name]));
   const weaponTitle = (kit) => {
@@ -108,7 +109,13 @@ async function main() {
     try {
       webp = await sharp(buf).webp({ lossless: true, effort: 6, exact: true }).toBuffer();
     } catch (error) { misses.push(`${kit.name} (${error.message})`); continue; }
-    await writeIcon(path.join(PUBLIC_DATA, `icons/paints/${kit.id}.webp`), webp);
+    const iconRef = `icons/paints/${kit.id}.webp`;
+    await writeWithRetry(path.join(PUBLIC_DATA, iconRef), webp);
+    // warpaints.mjs wrote the manifest before this icon existed.
+    if (!kit.icon) {
+      kit.icon = iconRef;
+      await writeWithRetry(MANIFEST_PATH, JSON.stringify(manifest, null, 1));
+    }
     swatchedIds.delete(kit.id); // now a real wiki render, not a placeholder swatch
     ok++;
     if (ok % 50 === 0) console.log(`[wiki-icons] downloaded ${ok}...`);

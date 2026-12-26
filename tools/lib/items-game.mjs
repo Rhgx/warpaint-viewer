@@ -1,25 +1,16 @@
-// Shared items_game.txt access. The parsed tree is cached in staging/, and item lookups resolve the same way everywhere.
+// Shared items_game.txt access, so item lookups resolve the same way everywhere.
 
 import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { parseKV, kvGet } from './kv.mjs';
 import { locLookup } from './localization.mjs';
 import { TF_DIR } from './vpk.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const STAGING = path.join(ROOT, 'staging');
 const ITEMS_GAME = `${TF_DIR}/tf/scripts/items/items_game.txt`;
 
-// Whole parsed tree (root key items_game), from the staging cache when present.
+// Whole parsed tree (root key items_game).
 export function readItemsGameKV() {
-  const cache = path.join(STAGING, 'items_game.json');
-  if (fs.existsSync(cache)) return JSON.parse(fs.readFileSync(cache, 'utf8'));
-  const kv = parseKV(fs.readFileSync(ITEMS_GAME, 'utf8'));
-  fs.mkdirSync(STAGING, { recursive: true });
-  fs.writeFileSync(cache, JSON.stringify(kv));
-  return kv;
+  return parseKV(fs.readFileSync(ITEMS_GAME, 'utf8'));
 }
 
 // Item name -> definition. Collections refer to items by name, so this joins them.
@@ -33,17 +24,10 @@ export function indexItemsByName(items) {
 
 // Paintkit defindex from static_attrs, then attributes. Each may hold the value directly or under "value".
 export function paintkitIndexOf(item) {
-  const sa = kvGet(item, 'static_attrs');
-  if (sa) {
-    const v = kvGet(sa, 'paintkit_proto_def_index');
-    if (v !== undefined && typeof v !== 'object') return Number(v);
-    if (v && typeof v === 'object') { const vv = kvGet(v, 'value'); if (vv !== undefined) return Number(vv); }
-  }
-  const attrs = kvGet(item, 'attributes');
-  if (attrs) {
-    const a = kvGet(attrs, 'paintkit_proto_def_index');
-    if (a !== undefined && typeof a !== 'object') return Number(a);
-    if (a && typeof a === 'object') { const vv = kvGet(a, 'value'); if (vv !== undefined) return Number(vv); }
+  for (const key of ['static_attrs', 'attributes']) {
+    const attr = kvGet(kvGet(item, key), 'paintkit_proto_def_index');
+    const index = typeof attr === 'object' ? kvGet(attr, 'value') : attr;
+    if (index !== undefined) return Number(index);
   }
   return null;
 }
