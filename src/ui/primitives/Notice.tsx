@@ -16,7 +16,7 @@ const BLOCK_TONE = {
 export function InlineNotice({ tone = 'warning', className, children, ...props }: ComponentProps<'span'> & { tone?: NoticeTone }) {
   const Icon = ICON[tone];
   return (
-    <span className={cn('inline-flex min-w-0 items-start gap-1 text-11 leading-[1.4]', TONE_COLOUR[tone], className)} data-slot="inline-notice" data-tone={tone} {...props}>
+    <span className={cn('inline-flex min-w-0 items-start gap-1 text-11 leading-[1.4]', TONE_COLOUR[tone], className)} data-slot="inline-notice" {...props}>
       <Icon className="mt-0.5 flex-none" size={12} aria-hidden="true" />
       <span className="min-w-0">{children}</span>
     </span>
@@ -27,7 +27,7 @@ export function InlineNotice({ tone = 'warning', className, children, ...props }
 export function BlockNotice({ tone = 'warning', className, children, ...props }: ComponentProps<'div'> & { tone?: NoticeTone }) {
   const Icon = ICON[tone];
   return (
-    <div className={cn('flex items-start gap-1.75 rounded-md border px-2.5 py-2 text-11.5 leading-[1.4] text-text', BLOCK_TONE[tone], className)} data-slot="block-notice" data-tone={tone} {...props}>
+    <div className={cn('flex items-start gap-1.75 rounded-md border px-2.5 py-2 text-11.5 leading-[1.4] text-text', BLOCK_TONE[tone], className)} data-slot="block-notice" {...props}>
       <Icon className={cn('mt-px flex-none', TONE_COLOUR[tone])} size={14} aria-hidden="true" />
       <span>{children}</span>
     </div>

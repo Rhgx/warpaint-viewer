@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { collectMaterialOverrides } from '../../export/plan';
 import type { WarpaintExportInputs } from '../../workbench/exportTypes';
 import { downloadBlob } from '../common/download';
 import { formatSize } from '../common/formatSize';
@@ -26,11 +27,6 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
       }
 
       if (inputs.writesDefinitions && definitions) {
-        if (inputs.definitionsMode === 'overwrite' && !inputs.targetDefindex) {
-          throw new Error(
-            'Choose which war paint this should replace, or add it as a new one instead.',
-          );
-        }
         const bundle = await definitions.loadKitBundle();
         if (!bundle)
           throw new Error(
@@ -44,12 +40,9 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
           import('../../export/snapshot'),
         ]);
         const [baseContainer, localization] = await Promise.all([
-          inputs.baseContainer ? Promise.resolve(inputs.baseContainer) : loadSnapshotContainer(),
-          inputs.inGameName.trim()
-            ? loadSnapshotLocalizations()
-            : Promise.resolve(new Map<string, Uint8Array>()),
+          inputs.baseContainer ?? loadSnapshotContainer(),
+          inputs.inGameName.trim() ? loadSnapshotLocalizations() : undefined,
         ]);
-        const { collectMaterialOverrides } = await import('../../export/plan');
         const overrides = collectMaterialOverrides(bundle.definition);
         if (overrides.length) {
           const materials = await definitions.materialFiles(overrides);
@@ -72,12 +65,8 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
         const built = buildDefinitionFiles({
           baseContainer,
           bundle,
-          mode:
-            inputs.definitionsMode === 'append' ? 'append' : 'overwrite',
-          targetDefindex:
-            inputs.definitionsMode === 'overwrite'
-              ? Number(inputs.targetDefindex)
-              : undefined,
+          mode: inputs.definitionsMode,
+          targetDefindex: Number(inputs.targetDefindex),
           name: inputs.inGameName,
           localization,
         });

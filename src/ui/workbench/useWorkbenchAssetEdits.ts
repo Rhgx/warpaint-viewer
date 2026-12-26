@@ -1,12 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 import type { TextureMetadata } from '../../data/types';
-import { texturePublicPath } from '../../protodefs/values';
+import { referenceStem, texturePublicPath } from '../../protodefs/values';
 import { mergeAlpha, loadImage, readTexture } from '../../workbench/textureImport';
 import { revokeReleasedAssetUrls, revokeTextureUrl } from '../../workbench/assetUrls';
 import type { PickedTexture, TextureLink } from '../../workbench/textureLink';
 import type { WarpaintAssetOverrides, WarpaintAssetState } from '../../workbench/types';
-import { referenceStem } from './workbenchLabels';
 import type { WorkbenchEditor } from './workbenchTypes';
 import { useLinkedTextures } from './useLinkedTextures';
 
@@ -22,9 +21,9 @@ export function useWorkbenchAssetEdits({
 }: {
   slots: readonly { ref: string }[];
   textureMetadata: Record<string, TextureMetadata> | undefined;
-  editor: WorkbenchEditor | undefined;
+  editor: WorkbenchEditor;
   onChange: (overrides: WarpaintAssetOverrides) => void;
-  onResetAll?: () => void;
+  onResetAll: () => void;
   overrides: WarpaintAssetOverrides;
   setErrors: Dispatch<SetStateAction<Record<string, string>>>;
   setBusy: Dispatch<SetStateAction<Record<string, boolean>>>;
@@ -127,11 +126,10 @@ export function useWorkbenchAssetEdits({
 
   const updateFile = async (
     ref: string,
-    file: File | undefined,
+    file: File,
     alphaOnly: boolean,
     link?: TextureLink,
   ): Promise<string | null> => {
-    if (!file) return '';
     const { isCurrent, apply, finish } = startImport(ref, alphaOnly);
     setSlotError(ref, '');
     setBusy((current) => ({ ...current, [ref]: true }));
@@ -210,33 +208,32 @@ export function useWorkbenchAssetEdits({
   };
 
   const replaceStickerImage = (picked: PickedTexture) => {
-    const sticker = editor?.sticker;
+    const { sticker } = editor;
     const active = sticker?.targets.find((target) => target.id === sticker.activeTargetId);
-    if (!sticker?.onSetTargetTexture || !active?.baseReference) return;
-    const ref = texturePublicPath(referenceStem(active.baseReference)) ?? '';
-    const split = (active.sharedWith ?? 0) > 0 || !isSplitOffReference(ref);
+    if (!sticker || !active?.baseReference) return;
+    const ref = texturePublicPath(active.baseReference) ?? '';
+    const split = active.sharedWith > 0 || !isSplitOffReference(ref);
     void importEditTexture(active.baseReference, picked, split, `sticker|${active.id}`, sticker.onSetTargetTexture);
   };
   const replaceVariantImage = (index: number, picked: PickedTexture) => {
-    const sticker = editor?.sticker;
-    const variants = sticker?.variants ?? [];
-    const variant = variants.find((row) => row.index === index);
-    if (!sticker?.onSetVariantBase || !variant?.baseReference) return;
+    const { sticker } = editor;
+    const variant = sticker?.variants.find((row) => row.index === index);
+    if (!sticker || !variant?.baseReference) return;
     // Always split: another sticker or variant may draw the same texture.
-    void importEditTexture(variant.baseReference, picked, true, `variant|${sticker.activeTargetId}|${index}`, (reference) => sticker.onSetVariantBase?.(index, reference));
+    void importEditTexture(variant.baseReference, picked, true, `variant|${sticker.activeTargetId}|${index}`, (reference) => sticker.onSetVariantBase(index, reference));
   };
   const replaceTeamTexture = (team: 'red' | 'blu', picked: PickedTexture) => {
-    const colors = editor?.teamColors;
+    const colors = editor.teamColors;
     const side = colors?.[team];
     if (!colors || !side) return;
     const other = colors[team === 'red' ? 'blu' : 'red'];
-    const ref = texturePublicPath(referenceStem(side)) ?? '';
+    const ref = texturePublicPath(side) ?? '';
     const split = !isSplitOffReference(ref) || referenceStem(other ?? '') === referenceStem(side);
     void importEditTexture(
       split ? `${referenceStem(side)}_${team}` : side,
       picked,
       split,
-      `${team}|${editor?.selectionContextId}`,
+      `${team}|${editor.selectionContextId}`,
       (reference) => colors.onSetTexture(team, reference),
     );
   };
@@ -263,7 +260,7 @@ export function useWorkbenchAssetEdits({
     setErrors({});
     importsRef.current.clear();
     commit({});
-    onResetAll?.();
+    onResetAll();
   };
 
   return {

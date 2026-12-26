@@ -36,11 +36,15 @@ export function parseVec2(str: string | undefined, dflt: [number, number]): [num
   return [...dflt];
 }
 
+/** A texture reference without its materials/ root or extension. */
+export function referenceStem(reference: string): string {
+  return reference.trim().replace(/\\/g, '/').replace(/^materials\//i, '').replace(/\.(vtf|tga|psd|png|webp)$/i, '');
+}
+
+/** The viewer's path for a texture reference, or null when it names none. Lowercased, as the extracted files are. */
 export function texturePublicPath(ref: string | undefined | null): string | null {
-  if (!ref) return null;
-  let path = String(ref).trim().replace(/\\/g, '/');
-  path = path.replace(/^materials\//i, '').replace(/\.(vtf|tga|psd|png|webp)$/i, '');
-  return `textures/${path}.webp`.toLowerCase();
+  const stem = referenceStem(String(ref ?? ''));
+  return stem ? `textures/${stem}.webp`.toLowerCase() : null;
 }
 
 export function varFieldValue(field: VarFieldMsg | undefined, dict: Map<string, VarEntry>): string | undefined {

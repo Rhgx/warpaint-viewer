@@ -1,6 +1,8 @@
 // Minimal Valve KeyValues (text) parser: quoted and bare tokens, nested blocks, // comments, #base ignored.
 // Duplicate keys in a block collapse into an array, in order.
 
+const PLATFORM_TAG = /\[\s*(!?)([^\]\r\n]*\$\w[^\]\r\n]*)\]/y;
+
 export function parseKV(text) {
   let i = 0;
   const n = text.length;
@@ -47,6 +49,18 @@ export function parseKV(text) {
     return { str: s };
   }
 
+  // Skips a platform tag such as [!$X360], and says whether the PC game keeps the key it follows.
+  // As in Source, a tag that names $X360 anywhere is decided by that alone, e.g. [$WIN32||$X360].
+  function readPlatformTag() {
+    skipWs();
+    PLATFORM_TAG.lastIndex = i;
+    const tag = PLATFORM_TAG.exec(text);
+    if (!tag) return true;
+    i = PLATFORM_TAG.lastIndex;
+    const forPc = !/\$X360/i.test(tag[2]) && /\$WIN(32|DOWS)/i.test(tag[2]);
+    return forPc !== (tag[1] === '!');
+  }
+
   function addKey(obj, key, value) {
     if (Object.prototype.hasOwnProperty.call(obj, key)) {
       const existing = obj[key];
@@ -67,37 +81,26 @@ export function parseKV(text) {
       // tok is a key
       let key = tok.str;
       // The key's value token; #directives are skipped below.
+      const keepsBlock = readPlatformTag();
       const val = readToken();
       if (val === null) break;
       if (val === '{') {
-        addKey(obj, key, parseBlock());
+        const block = parseBlock();
+        if (keepsBlock) addKey(obj, key, block);
       } else if (val === '}') {
         // key with no value at block end
         addKey(obj, key, '');
         break;
       } else {
+        const keepsValue = readPlatformTag();
         if (key[0] === '#') continue; // ignore #base "file"
-        addKey(obj, key, val.str);
+        if (keepsValue) addKey(obj, key, val.str);
       }
     }
     return obj;
   }
 
-  skipWs();
-  // Top level: usually a single root key then a block.
-  const root = {};
-  while (i < n) {
-    const tok = readToken();
-    if (tok === null) break;
-    if (tok === '}' || tok === '{') continue;
-    const key = tok.str;
-    const val = readToken();
-    if (val === null) { addKey(root, key, ''); break; }
-    if (val === '{') addKey(root, key, parseBlock());
-    else if (key[0] !== '#') addKey(root, key, val.str);
-    skipWs();
-  }
-  return root;
+  return parseBlock();
 }
 
 // Case-insensitive lookup helper (KeyValues keys are case-insensitive in Source).

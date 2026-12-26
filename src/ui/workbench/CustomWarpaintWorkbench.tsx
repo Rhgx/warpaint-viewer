@@ -49,8 +49,7 @@ import type { CustomWarpaintWorkbenchProps } from './workbenchTypes';
 const DROP_OVERLAY = 'pointer-events-none absolute inset-0 z-2 text-center text-12 font-[650] outline-2 -outline-offset-2 outline-dashed';
 const PANEL = 'flex min-h-0 flex-1 flex-col outline-none';
 
-// Secondary panels load lazily so the Files controls show first. Tabs.Panel
-// mounts children only when active, so each keeps its state once visited.
+// Secondary panels load lazily so the Files controls show first.
 const ExportPanel = lazy(() =>
   import('./ExportPanel').then(({ ExportPanel: panel }) => ({ default: panel })),
 );
@@ -165,10 +164,10 @@ export function CustomWarpaintWorkbench({
     return () => window.removeEventListener('keydown', cancel, true);
   }, [confirmRevert, disarmRevert]);
 
-  useEffect(() => disarmRevert(), [editor?.dirty, editor?.activeSelectorId, disarmRevert]);
+  useEffect(() => disarmRevert(), [editor.dirty, editor.activeSelectorId, disarmRevert]);
 
   // The materials source can vanish without a remount, so leave the Materials view then.
-  if (materialsActive && !editor?.materials) setMaterialsActive(false);
+  if (materialsActive && !editor.materials) setMaterialsActive(false);
 
   useEffect(() => {
     if (!dropHint) return;
@@ -350,12 +349,10 @@ export function CustomWarpaintWorkbench({
           onClose={onClose}
         />
 
-        {/* The whole workbench accepts package files, so there is no small well to hunt for. */}
         {(dropping || dropHint) && (
           <div
             className={cn(DROP_OVERLAY, dropping ? 'text-text outline-accent [--drop:var(--accent)]' : 'text-fail-text outline-fail-text [--drop:var(--fail)]')}
             data-slot="workbench-dropzone"
-            data-variant={dropping ? undefined : 'hint'}
             role={dropping ? undefined : 'alert'}
           >
             {/* Over the header only when the slots below have to stay in view. */}
@@ -382,7 +379,7 @@ export function CustomWarpaintWorkbench({
             resolveTexture={resolveTexture}
             resolvePackageTexture={resolvePackageTexture}
             hasPackageTexture={hasPackageTexture}
-            packageGeneration={packageGeneration ?? 0}
+            packageGeneration={packageGeneration}
             sourceMounted={sourcePackage.status === 'mounted'}
             confirmReset={confirmReset}
             onConfirmReset={armReset}
@@ -396,8 +393,6 @@ export function CustomWarpaintWorkbench({
         </Tabs.Panel>
         <Tabs.Panel value="editor" className={cn(PANEL, '@container overflow-hidden')} data-slot="workbench-editor-panel">
           <Suspense fallback={<WorkbenchPanelFallback />}>
-          {editor ? (
-            <>
             <EditorDraftBanner draft={editor.draft} onDownloadRecovery={editor.onDownloadRecovery} />
             <div className="relative grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)] @max-[900px]:grid-cols-none @max-[900px]:grid-rows-[auto_minmax(0,1fr)]" inert={editor.draft.recovery ? true : undefined}>
               {/* A fixed column beside the content. Narrow, it becomes tools on top and the list below at full width, and when too narrow for one line the footer takes its own. */}
@@ -569,11 +564,9 @@ export function CustomWarpaintWorkbench({
                   ? (() => {
                     const sticker = editor.sticker;
                     const active = sticker.targets.find((target) => target.id === sticker.activeTargetId);
-                    const variants = sticker.variants ?? [];
-                    const variantsPanel = variants.length > 0 ? (
+                    const variantsPanel = sticker.variants.length > 0 ? (
                       <StickerVariantList
                         sticker={sticker}
-                        variants={variants}
                         actionsRef={variantActionsRef}
                         pickerOpen={stickerPickerOpen}
                         pickerPurpose={stickerPickerPurpose}
@@ -587,13 +580,13 @@ export function CustomWarpaintWorkbench({
                         label={active?.label ?? sticker.label}
                         focusKey={sticker.activeTargetId}
                         variantsPanel={variantsPanel}
-                        variantCount={variants.length}
+                        variantCount={sticker.variants.length}
                       />
                     );
                   })()
                   : (() => {
                     // One switch instance serves both sub-views, so the control never moves.
-                    const subView = editor.paintSubView ?? 'parts';
+                    const subView = editor.paintSubView;
                     const subViewSwitch = (editor.transform || editor.graph) ? (
                       <ToggleGroup<'parts' | 'transform' | 'graph'>
                         size="tab"
@@ -604,7 +597,7 @@ export function CustomWarpaintWorkbench({
                           ...(editor.transform ? [{ value: 'transform' as const, label: 'Transform' }] : []),
                           ...(editor.graph ? [{ value: 'graph' as const, label: 'Graph' }] : []),
                         ]}
-                        onChange={(value) => editor.onPaintSubViewChange?.(value)}
+                        onChange={editor.onPaintSubViewChange}
                       />
                     ) : undefined;
                     const team = editor.teamColors;
@@ -654,16 +647,6 @@ export function CustomWarpaintWorkbench({
                   })()}
               </div>
             </div>
-            </>
-          ) : (
-            <VisualWarpaintEditorPanel
-              enabled={false}
-              unavailableReason="Choose a war paint to edit."
-              selectedGroupIds={[]}
-              onToggleGroup={() => undefined}
-              onClearSelection={() => undefined}
-            />
-          )}
           </Suspense>
         </Tabs.Panel>
         {/* Not Tabs.Panel: base-ui needs a trigger in Tabs.List, and these open from header chips. */}

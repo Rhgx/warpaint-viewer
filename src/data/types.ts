@@ -151,9 +151,7 @@ interface OperationTemplateFileInfo extends Omit<OperationTemplateInfo, 'items'>
 }
 
 /** public/data/operation-templates.json, written by tools/extract/operation-templates.mjs. */
-export interface OperationTemplateFile {
-  usage: Record<string, number[]>; // operation defindex -> sorted paint kit ids that reach it
-  names: Record<string, string>; // operation defindex -> header name, for every operation in usage
+export interface OperationTemplateFile extends Omit<OperationTemplateData, 'templates'> {
   slots: OperationTemplateSlot[]; // every distinct weapon slot, shared by the templates
   templates: OperationTemplateFileInfo[];
 }

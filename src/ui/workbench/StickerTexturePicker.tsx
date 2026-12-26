@@ -92,7 +92,7 @@ export function StickerTexturePicker({
                     aria-selected="false"
                     title={choice.ref}
                     onClick={() => {
-                      if (purpose === 'variant') sticker.onAddVariant?.(choice.ref);
+                      if (purpose === 'variant') sticker.onAddVariant(choice.ref);
                       else sticker.onAddTarget(choice.ref);
                       onOpenChange(false);
                       onSearchChange('');

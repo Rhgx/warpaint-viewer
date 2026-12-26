@@ -40,19 +40,17 @@ export function StickerEditToolbar({
       <Button variant="danger" size="icon" title="Remove sticker" aria-label="Remove sticker" onClick={sticker.onRemoveTarget}>
         <Trash2 size={13} />
       </Button>
-      {sticker.onSetTargetTexture && (
-        <TexturePickButton
-          size="icon"
-          title={(active?.sharedWith ?? 0) > 0
-            ? `Replace this sticker's image. The other ${active?.sharedWith} sticker${active?.sharedWith === 1 ? '' : 's'} using it keep theirs.`
-            : "Replace this sticker's image"}
-          aria-label="Replace this sticker's image"
-          disabled={!active?.baseReference}
-          onPick={onReplaceImage}
-        >
-          <ImageUp size={13} />
-        </TexturePickButton>
-      )}
+      <TexturePickButton
+        size="icon"
+        title={active && active.sharedWith > 0
+          ? `Replace this sticker's image. The other ${active.sharedWith} sticker${active.sharedWith === 1 ? '' : 's'} using it keep theirs.`
+          : "Replace this sticker's image"}
+        aria-label="Replace this sticker's image"
+        disabled={!active?.baseReference}
+        onPick={onReplaceImage}
+      >
+        <ImageUp size={13} />
+      </TexturePickButton>
       <span className="flex-1" />
       <Button size="icon" title="Move sticker earlier" aria-label="Move sticker earlier" disabled={!active?.canMoveEarlier} onClick={() => sticker.onMoveTarget(-1)}>
         <ArrowUp size={13} />

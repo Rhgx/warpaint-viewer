@@ -15,6 +15,50 @@ const VARY_MARK = 'inline-grid size-4 flex-none place-items-center text-accent';
 const LOCK_MARK = 'inline-grid size-4 flex-none place-items-center text-dim';
 const NOTE = 'm-2.5 text-10.5 text-dim';
 
+function LayerRow({ editor, index, label, thumbnail, active, count, onSelect }: {
+  editor: WorkbenchEditor;
+  /** The base layer is listed after the selectors, so its index follows theirs. */
+  index: number;
+  label: string;
+  thumbnail?: string | null;
+  active: boolean;
+  /** Absent for the base layer. */
+  count?: number;
+  onSelect: () => void;
+}) {
+  const swatchColor = editor.layerSwatchColors?.[index] ?? editor.layerColors?.[index];
+  return (
+    <button
+      type="button"
+      className={ROW}
+      data-slot="editor-layer-row"
+      role="option"
+      aria-selected={active}
+      onClick={onSelect}
+    >
+      <span className={LAYER_THUMB} aria-hidden="true">
+        {thumbnail ? <img className={LAYER_IMAGE} src={thumbnail} alt="" draggable={false} /> : null}
+        <span className={LAYER_SWATCH} style={swatchColor ? { background: swatchColor } : undefined} />
+      </span>
+      <span className={LABEL}>{label}</span>
+      {editor.layerHasTransformEdits[index] && (
+        <span className={VARY_MARK} title="This layer has non-default transform ranges">
+          <RefreshCw size={11} aria-hidden="true" />
+        </span>
+      )}
+      {editor.layerTransformLocked[index] && (
+        <span className={LOCK_MARK} title="This layer's transforms are locked">
+          <Lock size={11} aria-hidden="true" />
+        </span>
+      )}
+      {/* The base layer has no count, but its marks line up with the rows below. Narrow, the rows do not stack. */}
+      {count === undefined
+        ? <span className={cn(COUNT, '@max-[900px]:hidden')} aria-hidden="true" />
+        : <span className={COUNT}>{count}</span>}
+    </button>
+  );
+}
+
 export function EditorLayerList({
   editor,
   materialsActive,
@@ -22,9 +66,6 @@ export function EditorLayerList({
   editor: WorkbenchEditor;
   materialsActive: boolean;
 }) {
-  // The base layer is listed after the selectors, so its swatch sits at that index.
-  const baseLayerSwatch =
-    editor.layerSwatchColors?.[editor.selectors.length] ?? editor.layerColors?.[editor.selectors.length];
   return (
     <div
       // Materials has nothing to list, and when narrow its note only costs a row.
@@ -40,77 +81,27 @@ export function EditorLayerList({
       )}
       {materialsActive ? null : editor.mode === 'paint' ? (<>
         {editor.baseLayer && (
-          <button
-            type="button"
-            className={ROW}
-            data-slot="editor-layer-row"
-            role="option"
-            aria-selected={editor.baseLayer.active}
-            onClick={editor.baseLayer.onSelect}
-          >
-            <span className={LAYER_THUMB} aria-hidden="true">
-              {editor.baseLayer.thumbnail ? <img className={LAYER_IMAGE} src={editor.baseLayer.thumbnail} alt="" draggable={false} /> : null}
-              <span
-                className={LAYER_SWATCH}
-                style={baseLayerSwatch ? { background: baseLayerSwatch } : undefined}
-              />
-            </span>
-            <span className={LABEL}>{editor.baseLayer.label}</span>
-            {(editor.layerHasTransformEdits?.[editor.selectors.length] ?? false) && (
-              <span className={VARY_MARK} title="This layer has non-default transform ranges">
-                <RefreshCw size={11} aria-hidden="true" />
-              </span>
-            )}
-            {(editor.layerTransformLocked?.[editor.selectors.length] ?? false) && (
-              <span className={LOCK_MARK} title="This layer's transforms are locked">
-                <Lock size={11} aria-hidden="true" />
-              </span>
-            )}
-            {/* The base layer has no count, but its marks line up with the rows below. Narrow, the rows do not stack. */}
-            <span className={cn(COUNT, '@max-[900px]:hidden')} aria-hidden="true" />
-          </button>
+          <LayerRow
+            editor={editor}
+            index={editor.selectors.length}
+            label={editor.baseLayer.label}
+            thumbnail={editor.baseLayer.thumbnail}
+            active={editor.baseLayer.active}
+            onSelect={editor.baseLayer.onSelect}
+          />
         )}
-        {editor.selectors.map((selector, index) => {
-        const active = editor.activeSelectorId === selector.id;
-        const swatchColor = editor.layerSwatchColors?.[index] ?? editor.layerColors?.[index];
-        const thumbnail = editor.layerThumbnails?.[index];
-        const count = editor.groupLayerIndex
-          ? Object.values(editor.groupLayerIndex).filter((layerIndex) => layerIndex === index).length
-          : 0;
-        const hasTransformEdits = editor.layerHasTransformEdits?.[index] ?? false;
-        const transformLocked = editor.layerTransformLocked?.[index] ?? false;
-        return (
-          <button
-            type="button"
+        {editor.selectors.map((selector, index) => (
+          <LayerRow
             key={selector.id}
-            className={ROW}
-            data-slot="editor-layer-row"
-            role="option"
-            aria-selected={active}
-            onClick={() => editor.onActiveSelectorChange(selector.id)}
-          >
-            <span className={LAYER_THUMB} aria-hidden="true">
-              {thumbnail ? <img className={LAYER_IMAGE} src={thumbnail} alt="" draggable={false} /> : null}
-              <span
-                className={LAYER_SWATCH}
-                style={swatchColor ? { background: swatchColor } : undefined}
-              />
-            </span>
-            <span className={LABEL}>{selector.label}</span>
-            {hasTransformEdits && (
-              <span className={VARY_MARK} title="This layer has non-default transform ranges">
-                <RefreshCw size={11} aria-hidden="true" />
-              </span>
-            )}
-            {transformLocked && (
-              <span className={LOCK_MARK} title="This layer's transforms are locked">
-                <Lock size={11} aria-hidden="true" />
-              </span>
-            )}
-            <span className={COUNT}>{count}</span>
-          </button>
-        );
-        })}
+            editor={editor}
+            index={index}
+            label={selector.label}
+            thumbnail={editor.layerThumbnails?.[index]}
+            active={editor.activeSelectorId === selector.id}
+            count={Object.values(editor.groupLayerIndex ?? {}).filter((layerIndex) => layerIndex === index).length}
+            onSelect={() => editor.onActiveSelectorChange(selector.id)}
+          />
+        ))}
       </>) : editor.sticker?.targets.map((target, index) => {
         const active = editor.sticker?.activeTargetId === target.id;
         return (
@@ -128,12 +119,12 @@ export function EditorLayerList({
             <span className={LABEL}>
               {target.label || `Sticker ${index + 1}`}
             </span>
-            {(target.variantCount ?? 1) > 1 && (
+            {target.variantCount > 1 && (
               <span className={COUNT} title={`${target.variantCount} random variants`}>
                 {target.variantCount}
               </span>
             )}
-            {(target.sharedWith ?? 0) > 0 && (
+            {target.sharedWith > 0 && (
               <span
                 className={VARY_MARK}
                 title={`Shares its image with ${target.sharedWith} other sticker${target.sharedWith === 1 ? '' : 's'}`}

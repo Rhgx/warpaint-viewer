@@ -64,7 +64,7 @@ export function EditorDraftBanner({
   if (draft.status !== 'error') return null;
 
   return (
-    <div className={cn(BANNER, 'border-fail-edge bg-[color-mix(in_srgb,var(--fail)_10%,var(--panel))]')} data-slot="editor-draft-banner" data-tone="error" role="alert">
+    <div className={cn(BANNER, 'border-fail-edge bg-[color-mix(in_srgb,var(--fail)_10%,var(--panel))]')} data-slot="editor-draft-banner" role="alert">
       <AlertTriangle className="mt-px flex-none text-fail" size={15} aria-hidden="true" />
       <div className={COPY}>
         <strong className={TITLE}>Local autosave failed</strong>

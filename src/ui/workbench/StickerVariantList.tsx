@@ -6,11 +6,10 @@ import type { PickedTexture } from '../../workbench/textureLink';
 import { TexturePickButton } from './TexturePickButton';
 import { referenceLabel } from './workbenchLabels';
 import { StickerVariantWeightInput } from './StickerVariantWeightInput';
-import type { WorkbenchSticker, WorkbenchStickerVariant } from './workbenchTypes';
+import type { WorkbenchSticker } from './workbenchTypes';
 
 export function StickerVariantList({
   sticker,
-  variants,
   actionsRef,
   pickerOpen,
   pickerPurpose,
@@ -18,13 +17,13 @@ export function StickerVariantList({
   onReplaceVariantImage,
 }: {
   sticker: WorkbenchSticker;
-  variants: readonly WorkbenchStickerVariant[];
   actionsRef: { current: HTMLDivElement | null };
   pickerOpen: boolean;
   pickerPurpose: 'sticker' | 'variant';
   onTogglePicker: (purpose: 'sticker' | 'variant') => void;
   onReplaceVariantImage: (index: number, picked: PickedTexture) => void;
 }) {
+  const { variants } = sticker;
   const total = variants.reduce((sum, variant) => sum + variant.weight, 0);
   const weightsEqual = variants.every((variant) => variant.weight === variants[0]?.weight);
   return (
@@ -33,7 +32,7 @@ export function StickerVariantList({
         const label = variant.baseReference ? referenceLabel(variant.baseReference) : 'No texture';
         const percent = total > 0 ? Math.round((variant.weight / total) * 100) : 0;
         const onlyVariant = variants.length <= 1;
-        const togglePreview = () => sticker.onPreviewVariant?.(variant.index);
+        const togglePreview = () => sticker.onPreviewVariant(variant.index);
         return (
           <div
             key={`${variant.index}:${variant.baseReference ?? ''}`}
@@ -81,7 +80,7 @@ export function StickerVariantList({
             <StickerVariantWeightInput
               label={`Relative weight of ${label}`}
               weight={variant.weight}
-              onCommit={(weight) => sticker.onSetVariantWeight?.(variant.index, weight)}
+              onCommit={(weight) => sticker.onSetVariantWeight(variant.index, weight)}
             />
             <Button
               variant="danger"
@@ -90,7 +89,7 @@ export function StickerVariantList({
               title={onlyVariant ? 'A sticker needs at least one variant.' : 'Remove variant'}
               aria-label="Remove variant"
               disabled={onlyVariant}
-              onClick={() => sticker.onRemoveVariant?.(variant.index)}
+              onClick={() => sticker.onRemoveVariant(variant.index)}
             >
               <Trash2 size={12} />
             </Button>
@@ -113,7 +112,7 @@ export function StickerVariantList({
           className={cn(EDITOR_BUTTON, 'w-full px-1.5')}
           title={weightsEqual ? 'Every variant already has the same weight.' : 'Give every variant the same weight'}
           disabled={weightsEqual}
-          onClick={() => sticker.onEqualizeVariantWeights?.()}
+          onClick={sticker.onEqualizeVariantWeights}
         >
           Equal Weights
         </Button>

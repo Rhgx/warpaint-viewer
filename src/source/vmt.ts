@@ -1,128 +1,19 @@
+import { kvGet, parseKV } from '../../tools/lib/kv.mjs';
+import type { KvBlock, KvValue } from '../../tools/lib/kv.d.mts';
 import type { WeaponMaterial } from '../data/types';
+import { texturePublicPath } from '../protodefs/values';
 import type { SourcePackage } from './contracts';
-import { isSupportedTexturePath, normalizeSourcePath, sourcePathExtension, sourceTextureCandidates, sourceTextureIdentity } from './paths';
+import { isSupportedTexturePath, sourcePathExtension, sourceTextureCandidates, sourceTextureIdentity } from './paths';
 
 // Runtime VMT support for imported packages. The stock weapon materials are baked into
 // manifest.json by tools/extract/warpaints.mjs, but community packs ship replacement VMTs
 // (glow passes, alpha-tested bodies), so the browser maps them here the way the pipeline's
 // resolveWeaponMaterials does.
 
-type KvValue = string | KvBlock | (string | KvBlock)[];
-interface KvBlock { [key: string]: KvValue }
-
-/**
- * Minimal Valve KeyValues reader: quoted and bare tokens, nested blocks, `//` comments,
- * `#` directives ignored, duplicate keys collected into an array. Ported from
- * tools/lib/kv.mjs so both read files alike.
- */
-function parseKeyValues(text: string): KvBlock {
-  let index = 0;
-  const length = text.length;
-
-  function skipWhitespace(): void {
-    while (index < length) {
-      const char = text[index];
-      if (char === ' ' || char === '\t' || char === '\r' || char === '\n') { index += 1; continue; }
-      if (char === '/' && text[index + 1] === '/') {
-        while (index < length && text[index] !== '\n') index += 1;
-        continue;
-      }
-      break;
-    }
-  }
-
-  function readToken(): '{' | '}' | { str: string } | null {
-    skipWhitespace();
-    if (index >= length) return null;
-    const char = text[index];
-    if (char === '{' || char === '}') { index += 1; return char; }
-    if (char === '"') {
-      index += 1;
-      let value = '';
-      while (index < length && text[index] !== '"') {
-        if (text[index] === '\\' && index + 1 < length) {
-          const next = text[index + 1];
-          if (next === '"' || next === '\\') { value += next; index += 2; continue; }
-        }
-        value += text[index];
-        index += 1;
-      }
-      index += 1;
-      return { str: value };
-    }
-    let value = '';
-    while (index < length) {
-      const current = text[index];
-      if (current === ' ' || current === '\t' || current === '\r' || current === '\n'
-        || current === '{' || current === '}' || current === '"') break;
-      if (current === '/' && text[index + 1] === '/') break;
-      value += current;
-      index += 1;
-    }
-    return { str: value };
-  }
-
-  function addKey(target: KvBlock, key: string, value: string | KvBlock): void {
-    const existing = target[key];
-    if (existing === undefined) { target[key] = value; return; }
-    if (Array.isArray(existing)) existing.push(value);
-    else target[key] = [existing, value];
-  }
-
-  function parseBlock(): KvBlock {
-    const block: KvBlock = {};
-    for (;;) {
-      const token = readToken();
-      if (token === null || token === '}') break;
-      if (token === '{') continue;
-      const key = token.str;
-      const value = readToken();
-      if (value === null) break;
-      if (value === '{') addKey(block, key, parseBlock());
-      else if (value === '}') { addKey(block, key, ''); break; }
-      else if (key[0] !== '#') addKey(block, key, value.str);
-    }
-    return block;
-  }
-
-  const root: KvBlock = {};
-  skipWhitespace();
-  while (index < length) {
-    const token = readToken();
-    if (token === null) break;
-    if (token === '{' || token === '}') continue;
-    const key = token.str;
-    const value = readToken();
-    if (value === null) { addKey(root, key, ''); break; }
-    if (value === '{') addKey(root, key, parseBlock());
-    else if (value === '}') addKey(root, key, '');
-    else if (key[0] !== '#') addKey(root, key, value.str);
-    skipWhitespace();
-  }
-  return root;
-}
-
-/** KeyValues keys are case-insensitive in Source; VMT authors rely on that. */
-function kvGet(block: KvBlock | undefined, key: string): KvValue | undefined {
-  if (!block) return undefined;
-  const direct = block[key];
-  if (direct !== undefined) return direct;
-  const lower = key.toLowerCase();
-  for (const candidate of Object.keys(block)) {
-    if (candidate.toLowerCase() === lower) return block[candidate];
-  }
-  return undefined;
-}
-
 function kvString(value: KvValue | undefined): string | undefined {
   if (typeof value === 'string') return value;
   // A duplicated key keeps its last value, matching Source's own overwrite.
-  if (Array.isArray(value)) {
-    for (let i = value.length - 1; i >= 0; i -= 1) {
-      if (typeof value[i] === 'string') return value[i] as string;
-    }
-  }
-  return undefined;
+  return Array.isArray(value) ? value.findLast((entry) => typeof entry === 'string') : undefined;
 }
 
 function vmtVector(value: KvValue | undefined): number[] | null {
@@ -132,9 +23,8 @@ function vmtVector(value: KvValue | undefined): number[] | null {
   return numbers.length ? numbers : null;
 }
 
-function vmtBool(body: KvBlock, key: string, fallback = false): boolean {
-  const value = vmtVector(kvGet(body, key));
-  return value ? value[0] !== 0 : fallback;
+function vmtBool(body: KvBlock, key: string): boolean {
+  return (vmtVector(kvGet(body, key))?.[0] ?? 0) !== 0;
 }
 
 function vmtNumber(body: KvBlock, key: string, fallback: number): number {
@@ -152,26 +42,11 @@ function vmtColor(body: KvBlock, key: string, fallback: [number, number, number]
 }
 
 function hasProxy(body: KvBlock, name: string): boolean {
-  const proxies = kvGet(body, 'proxies');
-  if (!proxies || typeof proxies !== 'object' || Array.isArray(proxies)) return false;
-  return kvGet(proxies, name) !== undefined;
-}
-
-/**
- * Turns a material reference into the viewer's public texture path, the shape
- * tools/lib/resolve.mjs produces. Lowercased: Source matches material paths
- * case-insensitively and the pipeline writes lowercase files.
- */
-function texturePublicPath(reference: string | undefined): string | null {
-  if (!reference) return null;
-  const path = reference.trim().replace(/\\/g, '/')
-    .replace(/^materials\//i, '')
-    .replace(/\.(?:vtf|tga|psd|png|webp)$/i, '');
-  return path ? `textures/${path}.webp`.toLowerCase() : null;
+  return kvGet(kvGet(body, 'proxies'), name) !== undefined;
 }
 
 /** Shaders whose parameters this mapping actually describes. */
-const KNOWN_SHADERS = new Set(['vertexlitgeneric', 'unlitgeneric', 'skin', 'weaponinvis', 'patch']);
+const KNOWN_SHADERS = new Set(['vertexlitgeneric', 'unlitgeneric', 'skin', 'weaponinvis']);
 
 /**
  * VMT parameters that visibly change a weapon but that this viewer does not reproduce,
@@ -191,7 +66,6 @@ const UNSUPPORTED_PARAMETERS: { key: string; label: string }[] = [
 const SUPPORTED_DETAIL_MODES = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
 interface ParsedVmt {
-  shader: string;
   material: WeaponMaterial;
   /** Every texture the material names, in `textures/<path>.webp` form. */
   textureRefs: string[];
@@ -199,17 +73,32 @@ interface ParsedVmt {
   unsupported: string[];
 }
 
+interface Vmt {
+  shader: string;
+  body: KvBlock;
+}
+
+function isKvBlock(value: KvValue | undefined): value is KvBlock {
+  return typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseVmt(text: string): Vmt {
+  const root = parseKV(text);
+  const shader = Object.keys(root)[0] ?? '';
+  const body = root[shader];
+  return { shader, body: isKvBlock(body) ? body : {} };
+}
+
+/** Reads one VMT on its own, for tools/verify/source/vmt-parity.test.mjs. */
+export function parseWeaponMaterialVmt(text: string): ParsedVmt {
+  return mapWeaponMaterial(parseVmt(text));
+}
+
 /**
  * Maps one VMT onto the viewer's material parameters. A VMT is self-contained, so unset
- * parameters take shader defaults, not the built-in material's. Also imported directly by
- * tools/verify/source/vmt-parity.test.mjs.
+ * parameters take shader defaults, not the built-in material's.
  */
-export function parseWeaponMaterialVmt(text: string): ParsedVmt {
-  const root = parseKeyValues(text);
-  const shaderKey = Object.keys(root)[0] ?? '';
-  const candidate = root[shaderKey];
-  const body: KvBlock = candidate && typeof candidate === 'object' && !Array.isArray(candidate) ? candidate : {};
-
+function mapWeaponMaterial({ shader: shaderKey, body }: Vmt): ParsedVmt {
   const phongExponent = vmtVector(kvGet(body, '$phongexponent'));
   const phongExponentFactor = vmtVector(kvGet(body, '$phongexponentfactor'));
   const bumpMap = kvString(kvGet(body, '$bumpmap'));
@@ -307,7 +196,7 @@ export function parseWeaponMaterialVmt(text: string): ParsedVmt {
     unsupported.push(`detail blend mode ${detailBlendMode}`);
   }
 
-  return { shader, material, textureRefs, unsupported };
+  return { material, textureRefs, unsupported };
 }
 
 export interface PackageMaterialPathIndex {
@@ -339,10 +228,15 @@ export function packageHasMaterialOverride(
   materialOverrideId: string,
 ): boolean {
   let path: string;
-  try { path = `${sourceTextureIdentity(materialOverrideId.replace(/\.vmt$/i, ''))}.vmt`; }
+  try { path = vmtPathFor(materialOverrideId); }
   catch { return false; }
   if (index.paths.has(path)) return true;
   return index.uniqueFilenames.has(path.slice(path.lastIndexOf('/') + 1));
+}
+
+/** The package path of a material reference. Throws when the reference is not a valid Source path. */
+function vmtPathFor(reference: string): string {
+  return `${sourceTextureIdentity(reference.replace(/\.vmt$/i, ''))}.vmt`;
 }
 
 /**
@@ -350,37 +244,64 @@ export function packageHasMaterialOverride(
  * material override is what the game loads for a painted weapon, so it ranks first; the
  * rest mirror the paths tools/extract/warpaints.mjs resolves.
  */
-function weaponMaterialIdentities(weaponKey: string, materialOverrideId?: string): string[] {
-  const identities = materialOverrideId ? [materialOverrideId] : [];
-  identities.push(
+function weaponMaterialPaths(weaponKey: string, materialOverrideId?: string): string[] {
+  const references = materialOverrideId ? [materialOverrideId] : [];
+  references.push(
     `models/weapons/c_models/${weaponKey}/${weaponKey}`,
     `models/workshop/weapons/c_models/${weaponKey}/${weaponKey}`,
     `models/weapons/c_models/${weaponKey}`,
     `models/weapons/c_items/${weaponKey}`,
   );
-  return identities;
+  return references.flatMap((reference) => {
+    try { return [vmtPathFor(reference)]; }
+    catch { return []; }
+  });
 }
 
 /** VMTs are plain text, but authors' editors leave byte-order marks behind. */
 function decodeVmtText(bytes: Uint8Array): string {
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
-  }
-  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
-    return new TextDecoder('utf-8').decode(bytes.subarray(3));
-  }
-  return new TextDecoder('utf-8').decode(bytes);
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe;
+  return new TextDecoder(utf16 ? 'utf-16le' : 'utf-8').decode(bytes);
 }
 
-function vmtStemIndex(pkg: SourcePackage): Map<string, string[]> {
+/** Merges one block of a patch material. As in Source, `replace` only changes keys the material has. */
+function patchVmtBody(body: KvBlock, changes: KvValue | undefined, existingOnly: boolean): KvBlock {
+  if (!isKvBlock(changes)) return body;
+  const next = { ...body };
+  for (const [key, value] of Object.entries(changes)) {
+    const authoredKey = Object.keys(next).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
+    if (existingOnly && authoredKey === undefined) continue;
+    const current = authoredKey === undefined ? undefined : next[authoredKey];
+    next[authoredKey ?? key] = isKvBlock(value) && isKvBlock(current)
+      ? patchVmtBody(current, value, existingOnly)
+      : value;
+  }
+  return next;
+}
+
+const MAX_PATCH_DEPTH = 10; // as in Source
+
+/** Reads a package VMT, following a patch material to the one it includes. */
+async function readPackageVmt(pkg: SourcePackage, path: string, depth = 0): Promise<Vmt> {
+  const vmt = parseVmt(decodeVmtText(await pkg.read(path)));
+  if (vmt.shader.toLowerCase() !== 'patch') return vmt;
+  const include = kvString(kvGet(vmt.body, 'include')) ?? '';
+  const includePath = vmtPathFor(include);
+  if (!pkg.has(includePath)) throw new Error(`It patches ${includePath}, which the package does not include.`);
+  if (depth === MAX_PATCH_DEPTH) throw new Error('Its patch materials include each other.');
+  const base = await readPackageVmt(pkg, includePath, depth + 1);
+  const inserted = patchVmtBody(base.body, kvGet(vmt.body, 'insert'), false);
+  return { shader: base.shader, body: patchVmtBody(inserted, kvGet(vmt.body, 'replace'), true) };
+}
+
+function vmtFilenameIndex(pkg: SourcePackage): Map<string, string[]> {
   const index = new Map<string, string[]>();
   for (const path of pkg.entries.keys()) {
     if (sourcePathExtension(path) !== 'vmt') continue;
     const filename = path.slice(path.lastIndexOf('/') + 1);
-    const stem = filename.slice(0, -4);
-    const existing = index.get(stem);
+    const existing = index.get(filename);
     if (existing) existing.push(path);
-    else index.set(stem, [path]);
+    else index.set(filename, [path]);
   }
   return index;
 }
@@ -428,32 +349,31 @@ export type PackageMaterialLookup =
 
 /**
  * Finds and parses the material a mounted package supplies for one weapon. Exact Source
- * paths win; failing that, a single `<weaponKey>.vmt` anywhere in the package is accepted,
- * since packs often keep materials in loose folders. Two files with that name are reported
- * rather than guessed between.
+ * paths win; failing that, a single file anywhere in the package with the material override's
+ * name or `<weaponKey>.vmt` is accepted, since packs often keep materials in loose folders.
+ * Two `<weaponKey>.vmt` files are reported rather than guessed between.
  */
 export async function readPackageWeaponMaterial(
   pkg: SourcePackage,
   weaponKey: string,
   materialOverrideId?: string,
 ): Promise<PackageMaterialLookup> {
-  let path: string | undefined;
-  let nameMatched = false;
-  for (const identity of weaponMaterialIdentities(weaponKey, materialOverrideId)) {
-    let candidate: string;
-    try { candidate = normalizeSourcePath(`materials/${identity}.vmt`); }
-    catch { continue; }
-    if (pkg.has(candidate)) { path = candidate; break; }
-  }
+  const candidates = weaponMaterialPaths(weaponKey, materialOverrideId);
+  let path = candidates.find((candidate) => pkg.has(candidate));
+  const nameMatched = !path;
   if (!path) {
-    const matches = vmtStemIndex(pkg).get(weaponKey.toLowerCase()) ?? [];
-    if (matches.length > 1) return { status: 'ambiguous', paths: matches };
-    if (matches.length === 1) { path = matches[0]; nameMatched = true; }
+    const byFilename = vmtFilenameIndex(pkg);
+    const matches = candidates.map((candidate) => byFilename.get(candidate.slice(candidate.lastIndexOf('/') + 1)) ?? []);
+    path = matches.find((paths) => paths.length === 1)?.[0];
+    if (!path) {
+      const paths = matches.at(-1) ?? []; // the ones named after the weapon
+      if (paths.length) return { status: 'ambiguous', paths };
+    }
   }
   if (!path) return { status: 'none' };
 
   try {
-    const parsed = parseWeaponMaterialVmt(decodeVmtText(await pkg.read(path)));
+    const parsed = mapWeaponMaterial(await readPackageVmt(pkg, path));
     const textureStems = pkg.rootIsMaterials ? textureStemIndex(pkg) : null;
     const missingTextures = parsed.textureRefs.filter((ref) => !packageHasTexture(pkg, ref, textureStems));
     return { status: 'found', material: { ...parsed, path, nameMatched, missingTextures } };

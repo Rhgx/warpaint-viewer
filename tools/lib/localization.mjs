@@ -4,22 +4,7 @@
 import fs from 'node:fs';
 
 export function loadLocalization(filePath) {
-  const buf = fs.readFileSync(filePath);
-  let text;
-  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
-    text = buf.subarray(2).toString('utf16le');
-  } else if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
-    // UTF-16 BE: swap bytes
-    const swapped = Buffer.alloc(buf.length - 2);
-    for (let j = 2; j + 1 < buf.length; j += 2) {
-      swapped[j - 2] = buf[j + 1];
-      swapped[j - 1] = buf[j];
-    }
-    text = swapped.toString('utf16le');
-  } else {
-    text = buf.toString('utf8');
-  }
-
+  const text = fs.readFileSync(filePath, 'utf16le');
   const map = new Map();
   // Match "key" "value" pairs. Values may contain escaped quotes; keys are simple tokens.
   const re = /"((?:[^"\\]|\\.)*)"\s*"((?:[^"\\]|\\.)*)"/g;
@@ -27,7 +12,6 @@ export function loadLocalization(filePath) {
   while ((m = re.exec(text)) !== null) {
     const key = m[1];
     const val = m[2];
-    if (key === 'lang' || key === 'Language' || key === 'Tokens') continue;
     // store case-insensitively (localization lookups are case-insensitive)
     map.set(key.toLowerCase(), val);
   }

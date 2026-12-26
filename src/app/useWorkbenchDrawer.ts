@@ -30,9 +30,7 @@ export function useWorkbenchDrawer() {
 
   return {
     workbenchOpen,
-    setWorkbenchOpen,
     workbenchMounted,
-    setWorkbenchMounted,
     workbenchExpanded,
     setWorkbenchExpanded,
     workbenchHeight,

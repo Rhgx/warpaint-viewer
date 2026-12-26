@@ -34,11 +34,11 @@ export function WorkbenchHeader({
 }: {
   tab: WorkbenchTab;
   onTabChange: (tab: WorkbenchTab) => void;
-  /** Zero while no recipe is loaded, as on the archive and definitions views. */
+  /** Zero while no recipe is loaded. */
   slotCount: number;
   replacedSlotCount: number;
   replacedCount: number;
-  editor?: WorkbenchEditor;
+  editor: WorkbenchEditor;
   sourcePackage: SourcePackageState;
   definitions: CustomDefinitionsState;
   onRouteFiles: (files: File[]) => void;
@@ -68,11 +68,11 @@ export function WorkbenchHeader({
           value="editor"
           className={TAB}
           data-slot="workbench-tab"
-          data-dirty={editor?.dirty ? '' : undefined}
+          data-dirty={editor.dirty ? '' : undefined}
         >
           <PencilRuler className={TAB_ICON} size={13} />
           <span>Edit</span>
-          {editor?.dirty && (
+          {editor.dirty && (
             <span
               className="size-1.25 rounded-full bg-warn data-[state=error]:bg-fail data-[state=saved]:bg-pass forced-colors:bg-[Highlight]"
               data-slot="workbench-dirty-dot"

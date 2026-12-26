@@ -1,5 +1,3 @@
-import type { ComponentProps } from 'react';
-
 import type { TextureMetadata } from '../../data/types';
 import type { EditorDownloadFormat } from '../../editor/export/definitionExport';
 import type { EditorDraftState } from '../../editor/useEditorDraft';
@@ -8,15 +6,10 @@ import type { SourcePackageState } from '../../source/contracts';
 import type { WarpaintAssetOverrides, WearRecipe, WorkbenchTab } from '../../workbench/types';
 import type { ExportDefinitionsContext } from '../../workbench/exportTypes';
 import type { OperationGraphEditorProps } from '../editor/OperationGraphEditor';
-import type { VisualWarpaintEditorPanel } from '../editor/VisualWarpaintEditorPanel';
-import type { StickerPlacementEditor } from '../editor/StickerPlacementEditor';
-import type { TextureTransformPanel } from '../editor/TextureTransformPanel';
-import type { MaterialOverridesPanel } from '../editor/MaterialOverridesPanel';
-
-type VisualWarpaintEditorPanelProps = ComponentProps<typeof VisualWarpaintEditorPanel>;
-type StickerPlacementEditorProps = ComponentProps<typeof StickerPlacementEditor>;
-type TextureTransformPanelProps = ComponentProps<typeof TextureTransformPanel>;
-type MaterialOverridesPanelProps = ComponentProps<typeof MaterialOverridesPanel>;
+import type { VisualWarpaintEditorPanelProps } from '../editor/VisualWarpaintEditorPanel';
+import type { StickerPlacementEditorProps } from '../editor/StickerPlacementEditor';
+import type { TextureTransformPanelProps } from '../editor/TextureTransformPanel';
+import type { MaterialOverridesPanelProps } from '../editor/MaterialOverridesPanel';
 
 export type CustomWarpaintWorkbenchProps = {
   recipes: WearRecipe[];
@@ -30,24 +23,24 @@ export type CustomWarpaintWorkbenchProps = {
   /** When that snapshot was taken. */
   snapshotDate?: string | null;
   /** Definition and package sources for the Export tab, supplied by the app. */
-  exportDefinitions?: ExportDefinitionsContext;
-  editor?: WorkbenchEditor;
+  exportDefinitions: ExportDefinitionsContext;
+  editor: WorkbenchEditor;
   /** Expands the Edit tab over the full application viewport. */
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   sourcePackage: SourcePackageState;
   /** Async Source package resolver used only for the non-destructive preview. */
-  resolvePackageTexture?: (ref: string) => Promise<string>;
+  resolvePackageTexture: (ref: string) => Promise<string>;
   /** Synchronous package membership check used for optional companion files. */
-  hasPackageTexture?: (ref: string) => boolean;
-  packageGeneration?: number;
+  hasPackageTexture: (ref: string) => boolean;
+  packageGeneration: number;
   definitions: CustomDefinitionsState;
   loading: boolean;
   open: boolean;
   overrides: WarpaintAssetOverrides;
   onChange: (overrides: WarpaintAssetOverrides) => void;
   /** Reset all returns the entire workbench to built-ins, including its package. */
-  onResetAll?: () => void;
+  onResetAll: () => void;
   /** Opens the clear-workspace confirmation when imported data exists. */
   onClearWorkspace?: () => void;
   /** Kept across the drawer's remounts on paint or weapon change, so an import does not switch tabs. */
@@ -78,14 +71,14 @@ export type WorkbenchEditor = VisualWarpaintEditorPanelProps & {
   transform?: TextureTransformPanelProps;
   /** Optional graph view for the same paint operation. */
   graph?: OperationGraphEditorProps;
-  paintSubView?: 'parts' | 'transform' | 'graph';
-  onPaintSubViewChange?: (view: 'parts' | 'transform' | 'graph') => void;
+  paintSubView: 'parts' | 'transform' | 'graph';
+  onPaintSubViewChange: (view: 'parts' | 'transform' | 'graph') => void;
   /** Weapon and wear whose operation is being edited, for a per-wear paint; absent otherwise. */
   perWearScope?: { weapon: string; wear: string };
   /** Per-layer marker, aligned with `selectors`, for a non-default transform range. */
-  layerHasTransformEdits?: readonly boolean[];
+  layerHasTransformEdits: readonly boolean[];
   /** Per-layer marker, aligned with `selectors`, for transforms that are intentionally unavailable. */
-  layerTransformLocked?: readonly boolean[];
+  layerTransformLocked: readonly boolean[];
   dirty: boolean;
   draft: EditorDraftState;
   /** Serialises the current definition edits as downloadable fragments. */
@@ -114,21 +107,21 @@ export type WorkbenchSticker = StickerPlacementEditorProps & {
     /** Authored artwork reference, as the definition names it. */
     baseReference?: string;
     /** How many other stickers draw this same artwork file. */
-    sharedWith?: number;
+    sharedWith: number;
     /** Weighted artwork choices the seed picks between. */
-    variantCount?: number;
+    variantCount: number;
   }[];
   /** Points the active sticker at different artwork. */
-  onSetTargetTexture?: (baseReference: string) => void;
+  onSetTargetTexture: (baseReference: string) => void;
   /** Weighted artwork choices of the active sticker, in list order. */
-  variants?: readonly WorkbenchStickerVariant[];
+  variants: readonly WorkbenchStickerVariant[];
   /** Pins a variant for preview, or unpins it when it is already pinned. */
-  onPreviewVariant?: (index: number) => void;
-  onSetVariantWeight?: (index: number, weight: number) => void;
-  onSetVariantBase?: (index: number, baseReference: string) => void;
-  onEqualizeVariantWeights?: () => void;
-  onAddVariant?: (baseReference: string) => void;
-  onRemoveVariant?: (index: number) => void;
+  onPreviewVariant: (index: number) => void;
+  onSetVariantWeight: (index: number, weight: number) => void;
+  onSetVariantBase: (index: number, baseReference: string) => void;
+  onEqualizeVariantWeights: () => void;
+  onAddVariant: (baseReference: string) => void;
+  onRemoveVariant: (index: number) => void;
   activeTargetId: string;
   onActiveTargetChange: (id: string) => void;
   textureChoices: readonly { ref: string; label: string; thumbnail?: string | null }[];
@@ -138,7 +131,7 @@ export type WorkbenchSticker = StickerPlacementEditorProps & {
   onMoveTarget: (direction: -1 | 1) => void;
 };
 
-export type WorkbenchStickerVariant = {
+type WorkbenchStickerVariant = {
   index: number;
   /** Authored artwork reference of this variant, when it has one. */
   baseReference?: string;

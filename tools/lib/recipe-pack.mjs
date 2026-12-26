@@ -16,27 +16,14 @@ const DEFAULTS = {
   flipV: [0, 0],
 };
 
-function deepEqual(a, b) {
-  if (a === b) return true;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
-  }
-  if (a && b && typeof a === 'object' && typeof b === 'object') {
-    const ka = Object.keys(a);
-    const kb = Object.keys(b);
-    if (ka.length !== kb.length) return false;
-    return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
-  }
-  return false;
-}
-
 // Deep copy that drops default-valued transform fields (see DEFAULTS) at every depth.
 function compactNode(value) {
   if (Array.isArray(value)) return value.map(compactNode);
   if (value && typeof value === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      if (Object.prototype.hasOwnProperty.call(DEFAULTS, k) && deepEqual(v, DEFAULTS[k])) continue;
+      const range = DEFAULTS[k];
+      if (range && v[0] === range[0] && v[1] === range[1]) continue;
       out[k] = compactNode(v);
     }
     return out;

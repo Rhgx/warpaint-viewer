@@ -1,6 +1,7 @@
 import type { TextureMetadata } from '../data/types';
 import type { ProtoDefKitBundle } from '../protodefs/types';
-import type { ExportCompression, ExportTextureKind } from '../export/plan';
+import type { ExportOptions } from '../export/bundle';
+import type { ExportTextureKind } from '../export/plan';
 
 export interface ExportItem {
   ref: string;
@@ -24,7 +25,7 @@ export interface ExportDefinitionsContext {
   }>;
 }
 
-export interface WarpaintExportInputs {
+export interface WarpaintExportInputs extends Omit<ExportOptions, 'requiresDefinitionBypass'> {
   items: ExportItem[];
   textureMetadata?: Record<string, TextureMetadata>;
   definitions?: ExportDefinitionsContext;
@@ -33,11 +34,4 @@ export interface WarpaintExportInputs {
   definitionsMode: 'overwrite' | 'append';
   targetDefindex: string;
   inGameName: string;
-  packName: string;
-  container: 'zip' | 'vpk';
-  compression: ExportCompression;
-  paintName?: string;
-  weaponName?: string;
-  gameBuild?: string | null;
-  snapshotDate?: string | null;
 }
