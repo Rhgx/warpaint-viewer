@@ -52,22 +52,17 @@ export interface ProtoDefKit {
   teamButtonsHidden: boolean;
   /**
    * True when an item definition carries more than one per-wear entry. A cheap proxy for
-   * the pipeline's rule, which compares resolved trees, so it can over-report; that only
-   * adds rows in the file editor.
+   * the pipeline's rule, which compares resolved trees, so it can over-report.
    */
   perWear: boolean;
   /** True when this defindex is outside the built-in catalog. */
   isNew: boolean;
-  /** items_game indexes skipped because no catalogued weapon wears that model. */
-  unsupportedItemDefs: number[];
   /** Representative pattern texture, for the catalog thumbnail. */
   iconRef?: string;
 }
 
 export interface ProtoDefIndex {
   kits: ProtoDefKit[];
-  /** Definition counts in the container, keyed by ProtoDefTypes value. */
-  countsByType: Record<number, number>;
 }
 
 export interface ProtoDefRecipe {
@@ -102,7 +97,7 @@ export interface ProtoDefValueTrace {
   provenance: ProtoDefValueProvenance;
 }
 
-/** Normal recipe result plus optional, lossless value-source diagnostics. */
+/** Normal recipe result plus lossless value-source diagnostics. */
 export interface ProtoDefRecipeWithProvenance extends ProtoDefRecipe {
   provenance: ProtoDefValueTrace[];
 }
@@ -175,8 +170,8 @@ export interface ProtoDefKitWeaponSlot {
 export interface ProtoDefSource {
   open(bytes: Uint8Array, options: ProtoDefOpenOptions): Promise<ProtoDefIndex>;
   /**
-   * Same result as open(), built from JSON fragments layered over the stock operations,
-   * item definitions and variables in baseBytes.
+   * Same result as open(), built from JSON fragments layered over the stock operations and
+   * item definitions in baseBytes.
    */
   openJsonFragments(
     baseBytes: Uint8Array,
@@ -197,20 +192,14 @@ export interface ProtoDefSource {
     wearIndex: number,
   ): Promise<ProtoDefRecipeWithProvenance | null>;
   /**
-   * The definition and operation for one kit, so it can be written into a
-   * proto_defs container the game will load. Null when nothing is open or the
-   * kit names an operation the container does not hold.
-   */
-  exportKit(defindex: number): Promise<ProtoDefKitMessages | null>;
-  /**
-   * Like exportKit(), but also returns the item definitions and per-wear
-   * operations a per-wear paint needs, so it can be written as JSON fragments.
+   * One kit's whole bundle, so it can be written as JSON fragments or into a proto_defs
+   * container the game will load. Null when nothing is open or a message it names is missing.
    */
   exportKitBundle(defindex: number): Promise<ProtoDefKitBundle | null>;
   /**
    * Every weapon slot on one kit's definition, with the weapon it paints and its authored
    * location, so an editor can change that weapon's material_override directly. Null when
-   * nothing is open or the kit is not found.
+   * nothing is open, empty when the kit is not found.
    */
   exportKitWeaponSlots(defindex: number): Promise<ProtoDefKitWeaponSlot[] | null>;
   dispose(): void;

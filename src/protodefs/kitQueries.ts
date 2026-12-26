@@ -1,4 +1,5 @@
 // Kit queries over a decoded container: bundles, weapon slots, recipes and provenance.
+import type { Team } from '../data/types';
 import { many } from './messages';
 import { resolveOne } from './recipeResolver';
 import { traceResolvedValues } from './provenanceTrace';
@@ -21,15 +22,10 @@ export function extractKitMessages(
 ): { definition: Record<string, unknown>; operation: Record<string, unknown> } | null {
   const kit = decoded.kitsByDefindex.get(defindex);
   if (!kit) return null;
-  const definition = kit.def as unknown as Record<string, unknown>;
-  const reference = definition.operation_template;
-  const operationDefindex = reference !== null && typeof reference === 'object'
-    ? (reference as Record<string, unknown>).defindex
-    : undefined;
-  if (typeof operationDefindex !== 'number') return null;
-  const operation = decoded.ctx.opByIdx.get(operationDefindex);
+  const reference = kit.def.operation_template;
+  const operation = reference && decoded.ctx.opByIdx.get(reference.defindex);
   if (!operation) return null;
-  return { definition, operation: operation as unknown as Record<string, unknown> };
+  return { definition: kit.def as unknown as Record<string, unknown>, operation: operation as unknown as Record<string, unknown> };
 }
 
 /**
@@ -129,4 +125,22 @@ export function resolveKitRecipeWithProvenance(
     textureRefs: [...resolved.textureRefs],
     provenance: traceResolvedValues(kit.def, slot.item, slot.itemDef, wearIndex, team, decoded.ctx),
   };
+}
+
+/** One question about a decoded container, answered in the worker or by the in-process fallback. */
+export type KitQuery =
+  | { kind: 'resolveRecipe' | 'resolveRecipeWithProvenance'; defindex: number; weaponKey: string; team: Team; wearIndex: number }
+  | { kind: 'exportKitBundle' | 'exportKitWeaponSlots'; defindex: number };
+
+export function runKitQuery(decoded: DecodedContainer, query: KitQuery) {
+  switch (query.kind) {
+    case 'resolveRecipe':
+      return resolveKitRecipe(decoded, query.defindex, query.weaponKey, query.team, query.wearIndex);
+    case 'resolveRecipeWithProvenance':
+      return resolveKitRecipeWithProvenance(decoded, query.defindex, query.weaponKey, query.team, query.wearIndex);
+    case 'exportKitBundle':
+      return extractKitBundle(decoded, query.defindex);
+    case 'exportKitWeaponSlots':
+      return getKitWeaponSlots(decoded, query.defindex);
+  }
 }

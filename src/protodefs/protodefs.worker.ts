@@ -1,21 +1,14 @@
 /// <reference lib="webworker" />
 
 // Thin message plumbing over decoder.ts. The decoded container is tens of megabytes of
-// plain objects; holding it here keeps the main thread's heap small, and dispose() frees
-// it by dropping the reference.
+// plain objects; holding it here keeps the main thread's heap small, and terminating the
+// worker frees it.
 
 import { decodeBaseContainer, type RawDecoded } from './decodeContainer';
 import { decodeProtoDefs, overlayJsonFragments } from './decoder';
-import {
-  extractKitBundle,
-  extractKitMessages,
-  getKitWeaponSlots,
-  resolveKitRecipe,
-  resolveKitRecipeWithProvenance,
-} from './kitQueries';
+import { runKitQuery, type KitQuery } from './kitQueries';
 import { AppError } from '../errors';
 import type { DecodedContainer } from './decoderShared';
-import type { Team } from '../data/types';
 import type { ProtoDefJsonFragment, ProtoDefOpenOptions } from './types';
 
 interface OpenRequest {
@@ -34,50 +27,7 @@ interface OpenJsonRequest {
   options: ProtoDefOpenOptions;
 }
 
-interface ResolveRecipeRequest {
-  id: number;
-  kind: 'resolveRecipe';
-  defindex: number;
-  weaponKey: string;
-  team: Team;
-  wearIndex: number;
-}
-
-interface ResolveRecipeWithProvenanceRequest {
-  id: number;
-  kind: 'resolveRecipeWithProvenance';
-  defindex: number;
-  weaponKey: string;
-  team: Team;
-  wearIndex: number;
-}
-
-interface ExportKitRequest {
-  id: number;
-  kind: 'exportKit';
-  defindex: number;
-}
-
-interface ExportKitBundleRequest {
-  id: number;
-  kind: 'exportKitBundle';
-  defindex: number;
-}
-
-interface ExportKitWeaponSlotsRequest {
-  id: number;
-  kind: 'exportKitWeaponSlots';
-  defindex: number;
-}
-
-interface DisposeRequest {
-  id: number;
-  kind: 'dispose';
-}
-
-type Request =
-  | OpenRequest | OpenJsonRequest | ResolveRecipeRequest | ResolveRecipeWithProvenanceRequest
-  | ExportKitRequest | ExportKitBundleRequest | ExportKitWeaponSlotsRequest | DisposeRequest;
+type Request = OpenRequest | OpenJsonRequest | ({ id: number } & KitQuery);
 
 let decoded: DecodedContainer | null = null;
 // Decoding the base is nearly all the work of opening fragments, and editing opens them on every change.
@@ -112,42 +62,8 @@ self.onmessage = (event: MessageEvent<Request>) => {
         reply(request.id, decoded.index);
         break;
       }
-      case 'resolveRecipe': {
-        if (!decoded) { reply(request.id, null); break; }
-        const recipe = resolveKitRecipe(decoded, request.defindex, request.weaponKey, request.team, request.wearIndex);
-        reply(request.id, recipe);
-        break;
-      }
-      case 'resolveRecipeWithProvenance': {
-        if (!decoded) { reply(request.id, null); break; }
-        const recipe = resolveKitRecipeWithProvenance(
-          decoded,
-          request.defindex,
-          request.weaponKey,
-          request.team,
-          request.wearIndex,
-        );
-        reply(request.id, recipe);
-        break;
-      }
-      case 'exportKit': {
-        reply(request.id, decoded ? extractKitMessages(decoded, request.defindex) : null);
-        break;
-      }
-      case 'exportKitBundle': {
-        reply(request.id, decoded ? extractKitBundle(decoded, request.defindex) : null);
-        break;
-      }
-      case 'exportKitWeaponSlots': {
-        reply(request.id, decoded ? getKitWeaponSlots(decoded, request.defindex) : null);
-        break;
-      }
-      case 'dispose': {
-        decoded = null;
-        base = null;
-        reply(request.id, null);
-        break;
-      }
+      default:
+        reply(request.id, decoded && runKitQuery(decoded, request));
     }
   } catch (cause) {
     fail(request.id, cause);

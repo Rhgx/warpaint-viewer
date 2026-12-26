@@ -1,5 +1,5 @@
 // Pure proto_defs decoder and recipe resolver. No DOM or worker globals, so it runs on
-// the main thread, in protodefs.worker.ts, or in a Node-side SSR bundle.
+// the main thread, in protodefs.worker.ts, or in Node under Vitest.
 //
 // A behavioural port of the Node pipeline (tools/lib/proto.mjs, tools/lib/resolve.mjs,
 // tools/extract/warpaints.mjs). Not ported: addImplicitStickerSpecs, which must check the
@@ -30,22 +30,18 @@ function collectRawSlots(def: PaintkitDefinitionMsg): ItemMsg[] {
 }
 
 // Resolves each slot to the weapon it paints, via the caller's items_game index map. Slots
-// with no item definition are dropped; unknown indexes are reported as unsupported.
+// with no item definition or an unknown index are dropped.
 function resolveSlots(
   def: PaintkitDefinitionMsg,
   ctx: ResolveCtx,
   weaponsByItemDef: Record<string, string>,
-  unsupportedItemDefs: number[],
 ): ResolvedSlot[] {
   const resolved: ResolvedSlot[] = [];
   for (const item of collectRawSlots(def)) {
     const itemDef = ctx.itemDefByIdx.get(item.item_definition_template.defindex);
     if (!itemDef) continue;
     const weaponKey = weaponsByItemDef[String(itemDef.item_definition_index)];
-    if (!weaponKey) {
-      unsupportedItemDefs.push(itemDef.item_definition_index);
-      continue;
-    }
+    if (!weaponKey) continue;
     resolved.push({ item, itemDef, weaponKey });
   }
   return resolved;
@@ -55,10 +51,9 @@ const PAINT_ICON_JUNK = /blank_|paint_dirt|paint_blood|paint_scratches|_wearblen
 
 function pickPaintIconRef(tree: RecipeNode): string | undefined {
   const ordered: string[] = [];
-  const walk = (n: RecipeNode | null | undefined): void => {
-    if (!n) return;
+  const walk = (n: RecipeNode): void => {
     if (n.type === 'texture_lookup' && n.texture) ordered.push(n.texture);
-    if ('nodes' in n && Array.isArray(n.nodes)) n.nodes.forEach(walk);
+    if ('nodes' in n) n.nodes.forEach(walk);
   };
   walk(tree);
   const usable = ordered.filter((r) => !PAINT_ICON_JUNK.test(r));
@@ -69,7 +64,7 @@ function pickPaintIconRef(tree: RecipeNode): string | undefined {
     ? patterns
     : usable.filter((r) => !r.startsWith('textures/models/'));
   // Solid color fills are a last resort; a real pattern identifies the paint.
-  return candidates.find((r) => !/\/solid_/.test(r)) ?? candidates[0] ?? undefined;
+  return candidates.find((r) => !/\/solid_/.test(r)) ?? candidates[0];
 }
 
 // The game composites each team's textures whatever has_team_textures says; that flag only
@@ -90,7 +85,7 @@ function slotsDifferByTeam(def: PaintkitDefinitionMsg, slots: ResolvedSlot[], ct
 // Resolves every slot of every definition into a kit, whatever the raw source: a whole .vpd,
 // or the base plus JSON fragments.
 function assembleDecoded(raw: RawDecoded, options: ProtoDefOpenOptions): DecodedContainer {
-  const { operations, itemDefs, defs, countsByType } = raw;
+  const { operations, itemDefs, defs } = raw;
   const ctx = buildResolveCtx(operations, itemDefs);
   const builtInIds = new Set(options.builtInIds);
 
@@ -100,8 +95,7 @@ function assembleDecoded(raw: RawDecoded, options: ProtoDefOpenOptions): Decoded
 
   for (const def of defs) {
     const defindex = def.header.defindex;
-    const unsupportedItemDefs: number[] = [];
-    const slots = resolveSlots(def, ctx, options.weaponsByItemDef, unsupportedItemDefs);
+    const slots = resolveSlots(def, ctx, options.weaponsByItemDef);
     kitsByDefindex.set(defindex, { def, slots });
 
     const weapons = [...new Set(slots.map((s) => s.weaponKey))].sort();
@@ -136,14 +130,13 @@ function assembleDecoded(raw: RawDecoded, options: ProtoDefOpenOptions): Decoded
       teamButtonsHidden: !def.has_team_textures && teamsDiffer,
       perWear,
       isNew,
-      unsupportedItemDefs: [...new Set(unsupportedItemDefs)],
       ...(iconRef ? { iconRef } : {}),
     });
   }
 
   kits.sort((a, b) => a.defindex - b.defindex);
 
-  return { kitsByDefindex, ctx, index: { kits, countsByType } };
+  return { kitsByDefindex, ctx, index: { kits } };
 }
 
 export function decodeProtoDefs(bytes: Uint8Array, options: ProtoDefOpenOptions): DecodedContainer {
@@ -162,7 +155,7 @@ function mergeByDefindex<T extends { header: HeaderMsg }>(base: T[], overlay: T[
 
 /**
  * Assembles a DecodedContainer from community JSON fragments layered over the stock
- * operations, item definitions and variables in baseBytes (public/data/protodefs-base.bin).
+ * operations and item definitions in baseBytes (public/data/protodefs-base.bin).
  * That base never carries defType 9, so every kit here comes from a fragment.
  */
 export function decodeProtoDefsFromJson(
@@ -190,13 +183,12 @@ export function overlayJsonFragments(
     // objects shaped by an external, snake_case schema, never a class instance.
     if (fragment.kind === 'operation') fragmentOperations.push(fragment.value as unknown as OperationMsg);
     else if (fragment.kind === 'itemDefinition') fragmentItemDefs.push(fragment.value as unknown as ItemDefinitionMsg);
-    else fragmentDefs.push(fragment.value as unknown as PaintkitDefinitionMsg);
+    else fragmentDefs.push(fragment.value as PaintkitDefinitionMsg);
   }
 
   return assembleDecoded({
     operations: mergeByDefindex(base.operations, fragmentOperations),
     itemDefs: mergeByDefindex(base.itemDefs, fragmentItemDefs),
     defs: mergeByDefindex(base.defs, fragmentDefs),
-    countsByType: base.countsByType,
   }, options);
 }

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, test, vi } from 'vitest';
+
 import { openKitPreviewSource, releaseKitPreviewSource } from '../../../src/hooks/kitPreview';
+import { useCustomDefinitions } from '../../../src/hooks/useCustomDefinitions';
+import { SourceTextureProvider } from '../../../src/source/provider';
 import { createProtoDefSource } from '../../../src/protodefs/client';
 import { AppError, ERROR_CODES } from '../../../src/errors';
 import { shippedProtoDefs } from '../fixtures';
@@ -40,7 +45,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const EMPTY_INDEX = { kits: [], countsByType: {} };
+const EMPTY_INDEX = { kits: [] };
 const OPTIONS = { weaponsByItemDef: {}, builtInIds: [] };
 
 test('a request the worker rejects fails on its own and later requests still use the worker', async () => {
@@ -107,4 +112,20 @@ test('a worker that dies is replaced by the in-process decoder', async () => {
   assert.ok(index.kits.length > 0, 'the in-process fallback decoded the container');
   assert.equal(FakeWorker.created[0].terminated, true);
   source.dispose();
+});
+
+test('an import that fails stops the worker it started', async () => {
+  FakeWorker.answer = () => ({ ok: false, message: 'unknown fragment' });
+  vi.stubGlobal('fetch', async () => new Response('{}'));
+  const provider = new SourceTextureProvider((ref) => ref, () => undefined, () => true);
+  const capture = vi.fn<(hook: ReturnType<typeof useCustomDefinitions>) => void>();
+  function Probe() {
+    capture(useCustomDefinitions({
+      manifest: null, getAssetUrl: (rel) => rel, provider, packageGeneration: 0, enabled: true,
+    }));
+    return null;
+  }
+  renderToStaticMarkup(createElement(Probe));
+  capture.mock.calls[0][0].state.onImport([new File(['{}'], 'paint.json')]);
+  await vi.waitFor(() => assert.deepEqual(FakeWorker.created.map((worker) => worker.terminated), [true]));
 });

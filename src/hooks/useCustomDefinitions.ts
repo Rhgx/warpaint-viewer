@@ -40,7 +40,6 @@ import { loadBaseProtoDefs, loadItemDefinitionMap, loadOperationTemplates } from
 import { openKitPreviewSource, releaseKitPreviewSource } from './kitPreview';
 import { appErrorDiagnostic, ERROR_CODES } from '../errors';
 import { WORKSHOP_ENABLED } from '../device';
-import { topLevelMessages } from '../editor/kitBundle';
 import { applyImplicitStickerSpecs } from '../protodefs/implicitStickerSpecs';
 import { partitionResolvableKits } from '../protodefs/validation';
 import {
@@ -52,11 +51,11 @@ import {
 // Stock containers are under 10 MB; this only stops a mis-picked file being read whole.
 const MAX_DEFINITION_BYTES = 64 * 1024 * 1024;
 const DEFINITION_TOO_LARGE = 'Definition files must be 64 MB or smaller.';
-// Community packs ship two JSON fragments beside the textures; these bounds stop
-// a scan from reading a whole archive.
+// Bounds on scanning a package for JSON fragments, matching the limits of packageExport.ts.
 const MAX_FRAGMENT_BYTES = 8 * 1024 * 1024;
-const MAX_FRAGMENT_ENTRIES = 24;
+const MAX_FRAGMENT_ENTRIES = 128;
 const NO_FRAGMENTS: ProtoDefJsonFragment[] = [];
+const NO_ICONS: Record<number, string> = {};
 
 interface CustomDefinitions {
   /** Selecting a kit is the app's business, so the view supplies onSelectKit. */
@@ -73,8 +72,6 @@ interface CustomDefinitions {
     team: Team,
     wearIndex: number,
   ) => Promise<ProtoDefRecipeWithProvenance | null>;
-  /** An imported kit's definition and operation, for the export builder. Null for a per-wear paint. */
-  exportKit: (kitId: number) => Promise<ProtoDefKitMessages | null>;
   /** An imported kit's definition, operations, and item definitions, for the editor and JSON export. */
   exportKitBundle: (kitId: number) => Promise<ProtoDefKitBundle | null>;
   /** An imported kit's weapon slots, resolved to weapon key and authored path. */
@@ -110,8 +107,10 @@ interface LoadedFile {
 
 interface FragmentOpenOptions {
   preferredDefindex?: number;
-  /** False leaves the current selection alone (delete), instead of suggesting a kit. */
+  /** False leaves the current selection alone, instead of suggesting a kit. */
   suggest?: boolean;
+  /** Keep the Load and Unload choices for paints that were already in the set. */
+  keepLoaded?: boolean;
 }
 
 function diagnostic(level: SourceDiagnostic['level'], message: string, detail?: string): SourceDiagnostic {
@@ -152,7 +151,7 @@ export function useCustomDefinitions({
   const [diagnostics, setDiagnostics] = useState<SourceDiagnostic[]>([]);
   const [loadedDefindexes, setLoadedDefindexes] = useState<number[]>([]);
   const [quarantinedDefindexes, setQuarantinedDefindexes] = useState<number[]>([]);
-  const [icons, setIcons] = useState<Record<number, string>>({});
+  const [resolvedIcons, setResolvedIcons] = useState<{ packageGeneration: number; icons: Record<number, string> } | null>(null);
   const [suggestedKitId, setSuggestedKitId] = useState<number | undefined>();
   const [generation, setGeneration] = useState(0);
   const [editGeneration, setEditGeneration] = useState(0);
@@ -175,9 +174,6 @@ export function useCustomDefinitions({
   }, []);
 
   useEffect(() => release, [release]);
-
-  // Implicit sticker specs and thumbnails depend on the mounted package; mounts invalidate them.
-  useEffect(() => { recipeCacheRef.current.clear(); }, [packageGeneration]);
 
   const packageHas = useCallback((ref: string): boolean => {
     const pkg = provider.package;
@@ -227,18 +223,23 @@ export function useCustomDefinitions({
       const index = await run(source, {
         weaponsByItemDef,
         builtInIds: manifest?.paintkits.map((kit) => kit.id) ?? [],
-      });
+      }).catch((cause: unknown) => { source.dispose(); throw cause; });
       if (operation !== importOperationRef.current) { source.dispose(); return false; }
 
       const candidates = index.kits.filter((kit) => kit.isNew && kit.weapons.length > 0);
       const { loadable: newKits, quarantined } = await partitionResolvableKits(source, candidates);
       if (operation !== importOperationRef.current) { source.dispose(); return false; }
 
+      const previousKits = extras.keepLoaded ? loadedRef.current?.index.kits ?? [] : [];
+      const known = new Set(previousKits.map((kit) => kit.defindex));
       release();
       loadedRef.current = { name, index, source, fragments: extras.fragments };
       setLoaded(loadedRef.current);
 
-      setLoadedDefindexes(newKits.map((kit) => kit.defindex));
+      setLoadedDefindexes((current) => [
+        ...index.kits.filter((kit) => known.has(kit.defindex) && current.includes(kit.defindex)),
+        ...newKits.filter((kit) => !known.has(kit.defindex)),
+      ].map((kit) => kit.defindex));
       setQuarantinedDefindexes(quarantined.map((kit) => kit.defindex));
       setStatus('loaded');
       setGeneration((current) => current + 1);
@@ -317,7 +318,7 @@ export function useCustomDefinitions({
     fragments: ProtoDefJsonFragment[],
     options: FragmentOpenOptions = {},
   ): Promise<boolean> => {
-    const opened = await openFragments(definitionSetName(fragments.map((fragment) => fragment.name)), fragments, options);
+    const opened = await openFragments(definitionSetName(fragments.map((fragment) => fragment.name)), fragments, { ...options, keepLoaded: true });
     if (!opened) return false;
     try {
       await writeCustomSourceFiles('definitions', fragments.map((fragment) => (
@@ -421,23 +422,19 @@ export function useCustomDefinitions({
       loadWeaponsByItemDef(),
       manifest?.paintkits.map((kit) => kit.id) ?? [],
     );
-    try {
-      if (!index.kits.some((kit) => kit.defindex === defindex)) {
-        throw new Error('The edited fragments no longer contain the selected paint.');
-      }
-      if (operation !== editOperationRef.current) {
-        releaseKitPreviewSource(source);
-        return;
-      }
-      if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
-      // The bundle is the editor's frozen snapshot, so it is kept by reference.
-      editedRef.current = { kitId, source, bundle };
-      recipeCacheRef.current.clear();
-      setEditGeneration((current) => current + 1);
-    } catch (cause) {
+    if (!index.kits.some((kit) => kit.defindex === defindex)) {
       releaseKitPreviewSource(source);
-      throw cause;
+      throw new Error('The edited fragments no longer contain the selected paint.');
     }
+    if (operation !== editOperationRef.current) {
+      releaseKitPreviewSource(source);
+      return;
+    }
+    if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
+    // The bundle is the editor's frozen snapshot, so it is kept by reference.
+    editedRef.current = { kitId, source, bundle };
+    recipeCacheRef.current.clear();
+    setEditGeneration((current) => current + 1);
   }, [loadBaseDefs, loadWeaponsByItemDef, manifest]);
 
   const importFiles = useCallback((files: File[], persist: boolean) => {
@@ -515,7 +512,7 @@ export function useCustomDefinitions({
     setDiagnostics([]);
     setLoadedDefindexes([]);
     setQuarantinedDefindexes([]);
-    setIcons({});
+    setResolvedIcons(null);
     setSuggestedKitId(undefined);
     void deleteCustomSourceFiles('definitions').catch(() => {
       setDiagnostics([
@@ -560,15 +557,15 @@ export function useCustomDefinitions({
       return;
     }
     dropPreviewOf(defindex);
-    void reopenFragments(renamed, { preferredDefindex: defindex });
-  }, [dropPreviewOf, reopenFragments]);
+    // An unloaded paint is not in the catalog, so suggesting it would select it when it is next loaded.
+    void reopenFragments(renamed, { preferredDefindex: defindex, suggest: loadedDefindexes.includes(defindex) });
+  }, [dropPreviewOf, loadedDefindexes, reopenFragments]);
 
   const onToggleKit = useCallback((defindex: number) => {
-    if (quarantinedDefindexes.includes(defindex)) return;
     setLoadedDefindexes((current) => current.includes(defindex)
       ? current.filter((entry) => entry !== defindex)
       : [...current, defindex]);
-  }, [quarantinedDefindexes]);
+  }, []);
 
   // A war paint's definitions ship inside its texture archive, as a whole container or,
   // more often, as JSON fragments. Find whichever is present so the pack imports in one go.
@@ -579,14 +576,14 @@ export function useCustomDefinitions({
   useEffect(() => {
     if (!pkg || pkg.has(PACKAGE_PROTO_DEFS_PATH)) return;
     const entries = [...pkg.entries.values()]
-      .filter((entry) => entry.path.endsWith('.json') && entry.size <= MAX_FRAGMENT_BYTES)
-      .slice(0, MAX_FRAGMENT_ENTRIES);
+      .filter((entry) => entry.path.endsWith('.json') && entry.size <= MAX_FRAGMENT_BYTES);
     if (entries.length === 0) return;
     let cancelled = false;
     void (async () => {
       const found: ProtoDefJsonFragment[] = [];
       for (const entry of entries) {
         if (cancelled) return;
+        if (found.length >= MAX_FRAGMENT_ENTRIES) break;
         try {
           const text = new TextDecoder().decode(await pkg.read(entry.path));
           if (classifyProtoDefFragment(text)) found.push({ name: entry.path, text });
@@ -646,13 +643,13 @@ export function useCustomDefinitions({
   );
 
   const catalogKits = useMemo<PaintkitEntry[]>(
-    () => (loaded?.index.kits ?? [])
-      .filter((kit) => loadedSet.has(kit.defindex) && kit.weapons.length > 0)
-      .map(toCatalogKit),
+    () => (loaded?.index.kits ?? []).filter((kit) => loadedSet.has(kit.defindex)).map(toCatalogKit),
     [loaded, loadedSet],
   );
 
-  // Thumbnails come from the kit's pattern texture, shown only when it resolves.
+  // Thumbnails come from the kit's pattern texture, shown only when it resolves. Mounting or
+  // removing a package revokes the URLs the last one supplied.
+  const icons = resolvedIcons?.packageGeneration === packageGeneration ? resolvedIcons.icons : NO_ICONS;
   useEffect(() => {
     const kits = (loaded?.index.kits ?? []).flatMap((kit) => (kit.iconRef && loadedSet.has(kit.defindex)
       ? [{ defindex: kit.defindex, iconRef: kit.iconRef }]
@@ -669,7 +666,7 @@ export function useCustomDefinitions({
     })).then((entries) => {
       if (cancelled) return;
       const resolved = entries.filter((entry): entry is readonly [number, string] => entry !== null);
-      if (resolved.length) setIcons((current) => ({ ...current, ...Object.fromEntries(resolved) }));
+      setResolvedIcons({ packageGeneration, icons: Object.fromEntries(resolved) });
     });
     return () => { cancelled = true; };
   }, [loaded, loadedSet, hasTexture, provider, packageGeneration]);
@@ -683,7 +680,6 @@ export function useCustomDefinitions({
     const edited = editedRef.current;
     const source = edited?.kitId === kitId ? edited.source : loadedRef.current?.source;
     if (!source) return Promise.resolve(null);
-    const packageGenerationAtStart = packageGeneration;
     // A package mount can add an implicit sticker spec, so the generation keys the cache.
     const key = `${packageGeneration}|${kitId}|${weaponKey}|${team}|${wearIndex}`;
     const cached = recipeCacheRef.current.get(key);
@@ -691,7 +687,7 @@ export function useCustomDefinitions({
     const pending = source
       .resolveRecipe(customKitDefindex(kitId), weaponKey, team, wearIndex)
       .then((resolved) => {
-        if (!resolved || packageGenerationAtStart !== provider.generation) return null;
+        if (!resolved || packageGeneration !== provider.generation) return null;
         applyImplicitStickerSpecs(resolved.tree, hasTexture);
         return resolved.tree;
       })
@@ -709,33 +705,23 @@ export function useCustomDefinitions({
     const edited = editedRef.current;
     const source = edited?.kitId === kitId ? edited.source : loadedRef.current?.source;
     if (!source) return Promise.resolve(null);
-    const packageGenerationAtStart = packageGeneration;
     return source.resolveRecipeWithProvenance(
       customKitDefindex(kitId),
       weaponKey,
       team,
       wearIndex,
     ).then((resolved) => {
-      if (packageGenerationAtStart !== provider.generation) return null;
+      if (packageGeneration !== provider.generation) return null;
       if (resolved) applyImplicitStickerSpecs(resolved.tree, hasTexture);
       return resolved;
     }).catch(() => null);
   }, [hasTexture, packageGeneration, provider]);
 
-  // The export builder reads a kit's messages through here, so the loaded container has one owner.
-  const exportKit = useCallback(
-    (kitId: number): Promise<ProtoDefKitMessages | null> => (
-      editedRef.current?.kitId === kitId
-        ? Promise.resolve(structuredClone(topLevelMessages(editedRef.current.bundle)))
-        : loadedRef.current?.source.exportKit(customKitDefindex(kitId)) ?? Promise.resolve(null)
-    ),
-    [],
-  );
-
+  // The export builder reads a kit's bundle through here, so the loaded container has one owner.
   const exportKitBundle = useCallback(
     (kitId: number): Promise<ProtoDefKitBundle | null> => (
       editedRef.current?.kitId === kitId
-        ? Promise.resolve(structuredClone(editedRef.current.bundle))
+        ? Promise.resolve(editedRef.current.bundle)
         : loadedRef.current?.source.exportKitBundle(customKitDefindex(kitId)) ?? Promise.resolve(null)
     ),
     [],
@@ -789,7 +775,6 @@ export function useCustomDefinitions({
       icons,
       getRecipe,
       getRecipeWithProvenance,
-      exportKit,
       exportKitBundle,
       exportKitWeaponSlots,
       previewKitBundle,
@@ -804,7 +789,6 @@ export function useCustomDefinitions({
       icons,
       getRecipe,
       getRecipeWithProvenance,
-      exportKit,
       exportKitBundle,
       exportKitWeaponSlots,
       previewKitBundle,

@@ -6,12 +6,10 @@
 // Every count and offset is treated as hostile: bad sizes are rejected rather than read
 // out of bounds or allocated.
 
-interface ContainerBlock {
-  buffer: Uint8Array;
-}
-
-export interface ParsedContainer {
-  byType: Record<number, ContainerBlock[]>;
+/** One block of the file. Blocks stay an ordered list, not a map by defType, so a rewrite keeps their order. */
+export interface ProtoDefGroup {
+  defType: number;
+  payloads: Uint8Array[];
 }
 
 // Same per-block guard as the Node pipeline (tools/lib/proto.mjs).
@@ -20,9 +18,9 @@ const MAX_NUM_DEFS_PER_BLOCK = 1_000_000;
 // the per-block check and still add up to an absurd total.
 const MAX_TOTAL_DEFS = 2_000_000;
 
-export function parseContainer(bytes: Uint8Array): ParsedContainer {
+export function parseProtoDefGroups(bytes: Uint8Array): ProtoDefGroup[] {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const byType: Record<number, ContainerBlock[]> = {};
+  const groups: ProtoDefGroup[] = [];
   let off = 0;
   let totalDefs = 0;
 
@@ -37,7 +35,7 @@ export function parseContainer(bytes: Uint8Array): ParsedContainer {
       throw new Error(`Container declares ${totalDefs} definitions total, over the ${MAX_TOTAL_DEFS} cap. Refusing to parse further.`);
     }
 
-    const list = byType[defType] ?? (byType[defType] = []);
+    const payloads: Uint8Array[] = [];
     for (let i = 0; i < numDefs; i++) {
       if (off + 4 > bytes.length) {
         throw new Error(`Truncated container: expected a size field at offset ${off} for defType=${defType} idx=${i}, but the buffer ends at ${bytes.length}.`);
@@ -46,11 +44,11 @@ export function parseContainer(bytes: Uint8Array): ParsedContainer {
       if (size < 0 || off + size > bytes.length) {
         throw new Error(`Bad size=${size} at offset ${off - 4} for defType=${defType} idx=${i}: runs past the end of the buffer (length=${bytes.length}).`);
       }
-      const payload = bytes.subarray(off, off + size);
+      payloads.push(bytes.subarray(off, off + size));
       off += size;
-      list.push({ buffer: payload });
     }
+    groups.push({ defType, payloads });
   }
 
-  return { byType };
+  return groups;
 }

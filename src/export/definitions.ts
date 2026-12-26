@@ -39,11 +39,6 @@ export interface DefinitionsBuildOptions {
 
 export interface DefinitionsBuildResult {
   files: ExportExtraFile[];
-  paintkitDefindex: number;
-  operationDefindex: number;
-  replaced: boolean;
-  /** Languages the name was written into. */
-  languages: string[];
   warnings: string[];
 }
 
@@ -57,7 +52,6 @@ export function buildDefinitionFiles(options: DefinitionsBuildOptions): Definiti
 
   const files: ExportExtraFile[] = [{ path: PACK_PROTO_DEFS_PATH, data: spliced.bytes }];
   const warnings: string[] = [];
-  const languages: string[] = [];
 
   const name = options.name?.trim();
   if (name && options.localization) {
@@ -65,7 +59,6 @@ export function buildDefinitionFiles(options: DefinitionsBuildOptions): Definiti
       try {
         const named = setPaintkitName(decodeLocalization(bytes), spliced.paintkitDefindex, name);
         files.push({ path: localizationPackPath(language), data: encodeLocalization(named) });
-        languages.push(language);
       } catch (cause) {
         warnings.push(
           `The ${language} name could not be written: ${cause instanceof Error ? cause.message : 'unknown error'}.`,
@@ -88,12 +81,5 @@ export function buildDefinitionFiles(options: DefinitionsBuildOptions): Definiti
     );
   }
 
-  return {
-    files,
-    paintkitDefindex: spliced.paintkitDefindex,
-    operationDefindex: spliced.operationDefindex,
-    replaced: spliced.replaced,
-    languages,
-    warnings,
-  };
+  return { files, warnings };
 }

@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import {
-  parseProtoDefGroups,
-  spliceProtoDefBundle,
-  spliceProtoDefs,
-  usedDefindexes,
-} from '../../../src/export/protoWrite';
+import { spliceProtoDefBundle, usedDefindexes } from '../../../src/export/protoWrite';
+import { parseProtoDefGroups } from '../../../src/protodefs/container';
 import { decodeProtoDefs } from '../../../src/protodefs/decoder';
 import { resolveKitRecipe } from '../../../src/protodefs/kitQueries';
 import { shippedProtoDefs } from '../fixtures';
@@ -90,14 +86,17 @@ test('overwriting kit 85 with the Warhawk bundle is refused', () => {
   );
 });
 
-test('a top-level paint through spliceProtoDefBundle matches spliceProtoDefs byte for byte', () => {
-  const bundle = bundleOf(109);
-  const viaBundle = spliceProtoDefBundle({ baseBytes: BASE, bundle, mode: 'append' });
-  const direct = spliceProtoDefs({
-    baseBytes: BASE,
-    operation: bundle.operations[0],
-    definition: bundle.definition,
-    mode: 'append',
-  });
-  assert.equal(Buffer.compare(Buffer.from(viaBundle.bytes), Buffer.from(direct.bytes)), 0);
+test('overwriting a top-level paint adds its operation and leaves every other paint alone', () => {
+  const SOURCE = 109;
+  const TARGET = 300;
+  const overwritten = spliceProtoDefBundle({ baseBytes: BASE, bundle: bundleOf(SOURCE), mode: 'overwrite', targetDefindex: TARGET });
+  assert.ok(overwritten.replaced && overwritten.paintkitDefindex === TARGET, 'overwrite reports the kit it replaced');
+  assert.ok(overwritten.operationDefindexes[0] > STOCK_MAX_OPERATION, 'the operation gets a fresh id');
+
+  const decoded = decodeProtoDefs(overwritten.bytes, OPTIONS);
+  assert.equal(decoded.index.kits.length, full.index.kits.length, 'overwrite does not change the kit count');
+  for (const kit of full.index.kits) {
+    const expected = resolveKitRecipe(full, kit.defindex === TARGET ? SOURCE : kit.defindex, kit.weapons[0], 'red', 0);
+    assert.deepStrictEqual(resolveKitRecipe(decoded, kit.defindex, kit.weapons[0], 'red', 0), expected, `kit ${kit.defindex}`);
+  }
 }, 120000);

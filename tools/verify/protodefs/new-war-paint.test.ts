@@ -4,24 +4,19 @@ import path from 'node:path';
 import { test, vi } from 'vitest';
 
 import { loadOperationTemplates } from '../../../src/data/loader';
-import type { Manifest } from '../../../src/data/types';
 import { discoverGroupSelectTargets } from '../../../src/editor/layers/groupTargets';
 import { discoverStickerPlacementTargets } from '../../../src/editor/sticker/stickerTargets';
 import { decodeProtoDefsFromJson } from '../../../src/protodefs/decoder';
 import { extractKitMessages, resolveKitRecipe, resolveKitRecipeWithProvenance } from '../../../src/protodefs/kitQueries';
-import { partitionResolvableKits } from '../../../src/protodefs/validation';
 import { buildTemplateWarPaint, nextWarPaintIds } from '../../../src/protodefs/templatePaint';
-import { PUBLIC_DATA } from '../fixtures';
+import { PUBLIC_DATA, shippedProtoDefs } from '../fixtures';
 
 async function loadFixtures() {
-  const baseBytes = new Uint8Array(fs.readFileSync(path.join(PUBLIC_DATA, 'protodefs-base.bin')));
-  const weaponsByItemDef: Record<string, string> = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'item-defs.json'), 'utf8'));
-  const manifest: Manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'manifest.json'), 'utf8'));
+  const { baseBytes, weaponsByItemDef, manifest, options: { builtInIds } } = shippedProtoDefs();
   // Served through the loader so the templates are expanded exactly as the app expands them.
   const templateFile = fs.readFileSync(path.join(PUBLIC_DATA, 'operation-templates.json'), 'utf8');
   vi.stubGlobal('fetch', async () => new Response(templateFile));
   const templates = await loadOperationTemplates();
-  const builtInIds = manifest.paintkits.map((kit) => kit.id);
   const operationIds = Object.keys(templates.usage).map(Number);
   const isShipped = (ref: string): boolean => Boolean(manifest.textures?.[ref]);
   return { baseBytes, weaponsByItemDef, builtInIds, operationIds, templates, isShipped };
@@ -50,10 +45,6 @@ test('new war paints built on every stock template resolve as new and only name 
     assert.ok(kit, `${templateName}: the new paint is not in the decoded index`);
     assert.equal(kit.isNew, true, `${templateName}: the new paint should be treated as new`);
 
-    const { loadable } = await partitionResolvableKits({
-      resolveRecipe: async (defindex, weaponKey, team, wearIndex) => resolveKitRecipe(decoded, defindex, weaponKey, team, wearIndex),
-    }, [kit]);
-    assert.equal(loadable.length, 1, `${templateName}: the new paint did not resolve for its first weapon`);
     assert.ok(kit.weapons.length > 0, `${templateName}: the new paint names no supported weapon`);
 
     for (const weaponKey of kit.weapons) {
@@ -96,7 +87,7 @@ test('a new war paint on a sticker template exposes its stages as editor targets
   assert.ok(resolved, 'the new paint does not resolve for its first weapon');
 
   const stickers = discoverStickerPlacementTargets(messages, resolved);
-  assert.ok(stickers.length >= 1, `expected at least 1 sticker target, found ${stickers.length}`);
+  assert.equal(stickers.length, 1);
   const layers = discoverGroupSelectTargets(messages, resolved.provenance).targets;
-  assert.ok(layers.length >= 1, `expected at least 1 texture layer target, found ${layers.length}`);
+  assert.equal(layers.length, 5);
 });

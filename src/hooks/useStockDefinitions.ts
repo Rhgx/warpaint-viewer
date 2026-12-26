@@ -16,30 +16,18 @@ import { openKitPreviewSource, releaseKitPreviewSource } from './kitPreview';
 
 /** Lazily exposes the shipped stock proto_defs container to the editor; normal viewing never decodes it. */
 export function useStockDefinitions(manifest: Manifest | null, getAssetUrl: (rel: string) => string | null) {
-  const sourceRef = useRef<ProtoDefSource | null>(null);
   const sourcePromiseRef = useRef<Promise<ProtoDefSource> | null>(null);
   const editedRef = useRef<EditedKit | null>(null);
   const editOperationRef = useRef(0);
   const [editGeneration, setEditGeneration] = useState(0);
 
-  const loadBaseBytes = useCallback(
-    () => loadBaseProtoDefs(getAssetUrl('protodefs-base.bin')),
-    [getAssetUrl],
-  );
-
-  const loadWeapons = useCallback(
-    () => loadItemDefinitionMap(getAssetUrl('item-defs.json')),
-    [getAssetUrl],
-  );
-
   const openSource = useCallback(async () => {
-    if (sourceRef.current) return sourceRef.current;
     if (sourcePromiseRef.current) return sourcePromiseRef.current;
     const pending = (async () => {
       const [{ createProtoDefSource }, bytes, weaponsByItemDef] = await Promise.all([
         import('../protodefs/client'),
         loadSnapshotContainer(),
-        loadWeapons(),
+        loadItemDefinitionMap(getAssetUrl('item-defs.json')),
       ]);
       const source = createProtoDefSource();
       try {
@@ -47,7 +35,6 @@ export function useStockDefinitions(manifest: Manifest | null, getAssetUrl: (rel
           weaponsByItemDef,
           builtInIds: manifest?.paintkits.map((kit) => kit.id) ?? [],
         });
-        sourceRef.current = source;
         return source;
       } catch (cause) {
         source.dispose();
@@ -57,17 +44,17 @@ export function useStockDefinitions(manifest: Manifest | null, getAssetUrl: (rel
     sourcePromiseRef.current = pending;
     pending.catch(() => { sourcePromiseRef.current = null; });
     return pending;
-  }, [loadWeapons, manifest]);
-
-  const exportKit = useCallback(async (kitId: number): Promise<ProtoDefKitMessages | null> => {
-    if (editedRef.current?.kitId === kitId) return structuredClone(topLevelMessages(editedRef.current.bundle));
-    return (await openSource()).exportKit(kitId);
-  }, [openSource]);
+  }, [getAssetUrl, manifest]);
 
   const exportKitBundle = useCallback(async (kitId: number): Promise<ProtoDefKitBundle | null> => {
-    if (editedRef.current?.kitId === kitId) return structuredClone(editedRef.current.bundle);
+    if (editedRef.current?.kitId === kitId) return editedRef.current.bundle;
     return (await openSource()).exportKitBundle(kitId);
   }, [openSource]);
+
+  const exportKit = useCallback(async (kitId: number): Promise<ProtoDefKitMessages | null> => {
+    const bundle = await exportKitBundle(kitId);
+    return bundle && topLevelMessages(bundle);
+  }, [exportKitBundle]);
 
   const exportKitWeaponSlots = useCallback(async (kitId: number): Promise<ProtoDefKitWeaponSlot[] | null> => {
     const source = editedRef.current?.kitId === kitId ? editedRef.current.source : await openSource();
@@ -106,29 +93,25 @@ export function useStockDefinitions(manifest: Manifest | null, getAssetUrl: (rel
     const operation = ++editOperationRef.current;
     const { source } = await openKitPreviewSource(
       bundle,
-      loadBaseBytes(),
-      loadWeapons(),
+      loadBaseProtoDefs(getAssetUrl('protodefs-base.bin')),
+      loadItemDefinitionMap(getAssetUrl('item-defs.json')),
       manifest?.paintkits.map((kit) => kit.id) ?? [],
     );
-    try {
-      if (operation !== editOperationRef.current) {
-        releaseKitPreviewSource(source);
-        return;
-      }
-      if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
-      // The bundle is the editor's frozen snapshot, so it is kept by reference.
-      editedRef.current = { kitId, source, bundle };
-      setEditGeneration((value) => value + 1);
-    } catch (cause) {
+    if (operation !== editOperationRef.current) {
       releaseKitPreviewSource(source);
-      throw cause;
+      return;
     }
-  }, [loadBaseBytes, loadWeapons, manifest]);
+    if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
+    // The bundle is the editor's frozen snapshot, so it is kept by reference.
+    editedRef.current = { kitId, source, bundle };
+    setEditGeneration((value) => value + 1);
+  }, [getAssetUrl, manifest]);
 
   useEffect(() => () => {
     editOperationRef.current += 1;
     if (editedRef.current) releaseKitPreviewSource(editedRef.current.source);
-    sourceRef.current?.dispose();
+    // openSource reports its own failure to its caller.
+    sourcePromiseRef.current?.then((source) => source.dispose(), () => undefined);
   }, []);
 
   return {

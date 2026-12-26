@@ -41,15 +41,14 @@ export function encodeLocalization(file: LocalizationFile): Uint8Array {
 }
 
 /** The token a paint kit definition's loc_desctoken points at. */
-/** @public Used by tools/verify/protodefs/protodefs-write.test.mjs. */
 export function paintkitNameToken(defindex: number): string {
   return `9_${defindex}_field { field_number: 2 }`;
 }
 
 function escapeValue(value: string): string {
-  // Only the quote needs escaping for a KeyValues string. Newlines would end
-  // the entry, so they are folded to spaces rather than escaped.
-  return value.replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ');
+  // The game reads \" as an escaped quote but has no escape for the backslash itself, so a
+  // trailing one would swallow the closing quote. A newline would end the entry.
+  return value.replace(/\\+$/, '').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ');
 }
 
 /**
@@ -65,7 +64,7 @@ export function setPaintkitName(file: LocalizationFile, defindex: number, name: 
   // An existing entry for this defindex wins: overwriting a kit takes over its name too.
   const existing = new RegExp(`^[ \\t]*"${escapedToken}"[ \\t]*"(?:[^"\\\\]|\\\\.)*"[ \\t]*$`, 'm');
   if (existing.test(file.text)) {
-    return { ...file, text: file.text.replace(existing, entry) };
+    return { ...file, text: file.text.replace(existing, () => entry) };
   }
 
   // Otherwise append inside the Tokens block, which is the second-to-last brace

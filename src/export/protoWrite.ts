@@ -8,67 +8,15 @@
  * of merging with it.
  */
 
-import { Root } from 'protobufjs/light';
-import type { INamespace, Type } from 'protobufjs/light';
-import schemaJson from '../protodefs/schema.generated.json';
-import type { ProtoDefKitBundle } from '../protodefs/types';
+import { parseProtoDefGroups, type ProtoDefGroup } from '../protodefs/container';
+import { DEF_TYPE, MSG_FOR_DEFTYPE, loadRoot } from '../protodefs/decodeContainer';
+import type { ProtoDefKitBundle, ProtoDefKitMessages } from '../protodefs/types';
 import { paintkitNameToken } from './localization';
 
-/** Container defType values, mirroring src/protodefs/decodeContainer.ts DEF_TYPE. */
-/** @public Used by tools/verify/protodefs/protodefs-write.test.mjs. */
-export const DEF_TYPE_PAINTKIT_OPERATION = 7;
-/** @public Used by tools/verify/protodefs/protodefs-write.test.mjs. */
-export const DEF_TYPE_PAINTKIT_DEFINITION = 9;
+export { parseProtoDefGroups };
+export const DEF_TYPE_PAINTKIT_OPERATION = DEF_TYPE.PAINTKIT_OPERATION;
+export const DEF_TYPE_PAINTKIT_DEFINITION = DEF_TYPE.PAINTKIT_DEFINITION;
 
-const MSG_FOR_DEFTYPE: Record<number, string> = {
-  6: 'CMsgPaintKit_Variables',
-  7: 'CMsgPaintKit_Operation',
-  8: 'CMsgPaintKit_ItemDefinition',
-  9: 'CMsgPaintKit_Definition',
-};
-
-/**
- * One block as it appears in the file. An ordered list, not a map by defType, so a
- * rewrite keeps the blocks in their original order.
- */
-export interface ProtoDefGroup {
-  defType: number;
-  payloads: Uint8Array[];
-}
-
-const MAX_NUM_DEFS_PER_BLOCK = 1_000_000;
-
-/** Order-preserving parse, for rewriting rather than reading. */
-export function parseProtoDefGroups(bytes: Uint8Array): ProtoDefGroup[] {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const groups: ProtoDefGroup[] = [];
-  let offset = 0;
-  while (offset + 8 <= bytes.length) {
-    const defType = view.getInt32(offset, true);
-    const numDefs = view.getInt32(offset + 4, true);
-    offset += 8;
-    if (numDefs < 0 || numDefs > MAX_NUM_DEFS_PER_BLOCK) {
-      throw new Error(`Suspicious numDefs=${numDefs} at offset ${offset - 4} (defType=${defType}).`);
-    }
-    const payloads: Uint8Array[] = [];
-    for (let index = 0; index < numDefs; index += 1) {
-      if (offset + 4 > bytes.length) {
-        throw new Error(`Truncated container: expected a size field at offset ${offset}.`);
-      }
-      const size = view.getInt32(offset, true);
-      offset += 4;
-      if (size < 0 || offset + size > bytes.length) {
-        throw new Error(`Bad size=${size} at offset ${offset - 4}: runs past the end of the buffer.`);
-      }
-      payloads.push(bytes.subarray(offset, offset + size));
-      offset += size;
-    }
-    groups.push({ defType, payloads });
-  }
-  return groups;
-}
-
-/** @public Used by tools/verify/protodefs/protodefs-write.test.mjs. */
 export function writeProtoDefGroups(groups: readonly ProtoDefGroup[]): Uint8Array {
   let total = 0;
   for (const group of groups) {
@@ -92,18 +40,9 @@ export function writeProtoDefGroups(groups: readonly ProtoDefGroup[]): Uint8Arra
   return out;
 }
 
-let cachedRoot: Root | null = null;
-
-function loadRoot(): Root {
-  if (!cachedRoot) cachedRoot = Root.fromJSON(schemaJson as unknown as INamespace);
-  return cachedRoot;
-}
-
 /** Serializes one decoded message back to the bytes a container block holds. */
 function encodeProtoDefMessage(defType: number, value: Record<string, unknown>): Uint8Array {
-  const typeName = MSG_FOR_DEFTYPE[defType];
-  if (!typeName) throw new Error(`No message mapping for defType ${defType}.`);
-  const message: Type = loadRoot().lookupType(typeName);
+  const message = loadRoot().lookupType(MSG_FOR_DEFTYPE[defType]);
   // fromObject before verify: decoded messages hold plain numbers and strings where
   // the schema wants enums and longs.
   const prepared = message.fromObject(value);
@@ -120,22 +59,8 @@ function headerDefindex(value: Record<string, unknown>): number | undefined {
 }
 
 /** Reads every defindex a container already uses for one defType. */
-/** @public Used by tools/verify/protodefs/protodefs-write.test.mjs and tools/verify/protodefs/bundle-splice.test.ts. */
 export function usedDefindexes(groups: readonly ProtoDefGroup[], defType: number): Set<number> {
-  const typeName = MSG_FOR_DEFTYPE[defType];
-  if (!typeName) throw new Error(`No message mapping for defType ${defType}.`);
-  const message: Type = loadRoot().lookupType(typeName);
-  const used = new Set<number>();
-  for (const group of groups) {
-    if (group.defType !== defType) continue;
-    for (const payload of group.payloads) {
-      // Protobuf cannot stop early, so decode the whole message and read one field.
-      const decoded = message.toObject(message.decode(payload), { longs: Number, enums: Number, defaults: false });
-      const defindex = headerDefindex(decoded);
-      if (defindex !== undefined) used.add(defindex);
-    }
-  }
-  return used;
+  return new Set(decodeGroup(groups, defType).keys());
 }
 
 function nextFreeDefindex(used: ReadonlySet<number>): number {
@@ -154,30 +79,6 @@ function setHeaderDefindex(value: Record<string, unknown>, defindex: number): vo
 }
 
 /**
- * Re-points each `operation_template` reference that still names `from` at `to`.
- * Only that field is touched: other defindex fields hold different id spaces, and a
- * common number such as 0 would corrupt them.
- */
-function retargetOperation(value: unknown, from: number, to: number): void {
-  if (Array.isArray(value)) {
-    for (const entry of value) retargetOperation(entry, from, to);
-    return;
-  }
-  if (value === null || typeof value !== 'object') return;
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    const current = record[key];
-    if (current === null || typeof current !== 'object') continue;
-    if (key === 'operation_template') {
-      const reference = current as Record<string, unknown>;
-      if (reference.defindex === from) reference.defindex = to;
-      continue;
-    }
-    retargetOperation(current, from, to);
-  }
-}
-
-/**
  * Points the name token at the final defindex, since the token embeds it
  * ("9_431_field { field_number: 2 }") and the game looks the name up by it.
  * Community JSON often keeps an authored placeholder ("9_###_field ...") after the
@@ -188,94 +89,6 @@ function retargetLocToken(definition: Record<string, unknown>, to: number): void
 }
 
 export type SpliceMode = 'append' | 'overwrite';
-
-export interface SpliceProtoDefsOptions {
-  /** A complete container: the shipped snapshot, or the player's own file. */
-  baseBytes: Uint8Array;
-  /** Decoded CMsgPaintKit_Operation for the paint being added. */
-  operation: Record<string, unknown>;
-  /** Decoded CMsgPaintKit_Definition for the paint being added. */
-  definition: Record<string, unknown>;
-  /**
-   * 'append' adds the paint under a fresh defindex, which needs a plugin to equip in
-   * game. 'overwrite' replaces an existing paint kit, so an item the player owns
-   * renders as this paint.
-   */
-  mode: SpliceMode;
-  /** Paint kit defindex to replace. Required when mode is 'overwrite'. */
-  targetDefindex?: number;
-}
-
-export interface SpliceProtoDefsResult {
-  bytes: Uint8Array;
-  /** Defindex the paint kit ended up at, i.e. what names it in game. */
-  paintkitDefindex: number;
-  operationDefindex: number;
-  /** True when an existing kit was replaced rather than a new one added. */
-  replaced: boolean;
-}
-
-export function spliceProtoDefs(options: SpliceProtoDefsOptions): SpliceProtoDefsResult {
-  const groups = parseProtoDefGroups(options.baseBytes);
-  // Deep copy: the caller's decoded messages belong to the loaded container and
-  // must not acquire the ids this splice picks.
-  const operation = structuredClone(options.operation);
-  const definition = structuredClone(options.definition);
-
-  const oldOperationDefindex = headerDefindex(operation);
-  const oldPaintkitDefindex = headerDefindex(definition);
-  if (oldOperationDefindex === undefined) throw new Error("This war paint's operation has no defindex to rewrite.");
-  if (oldPaintkitDefindex === undefined) throw new Error("This war paint's definition has no defindex to rewrite.");
-
-  const operationDefindex = nextFreeDefindex(usedDefindexes(groups, DEF_TYPE_PAINTKIT_OPERATION));
-  let paintkitDefindex: number;
-  let replaced = false;
-  if (options.mode === 'overwrite') {
-    if (options.targetDefindex === undefined) {
-      throw new Error('Choose which war paint to overwrite.');
-    }
-    paintkitDefindex = options.targetDefindex;
-    replaced = true;
-  } else {
-    paintkitDefindex = nextFreeDefindex(usedDefindexes(groups, DEF_TYPE_PAINTKIT_DEFINITION));
-  }
-
-  // Each step rewrites exactly one id or name token; nothing else in either message changes.
-  setHeaderDefindex(operation, operationDefindex);
-  retargetOperation(definition, oldOperationDefindex, operationDefindex);
-  setHeaderDefindex(definition, paintkitDefindex);
-  retargetLocToken(definition, paintkitDefindex);
-
-  const operationPayload = encodeProtoDefMessage(DEF_TYPE_PAINTKIT_OPERATION, operation);
-  const definitionPayload = encodeProtoDefMessage(DEF_TYPE_PAINTKIT_DEFINITION, definition);
-
-  const spliced = groups.map((group) => {
-    if (group.defType === DEF_TYPE_PAINTKIT_OPERATION) {
-      return { defType: group.defType, payloads: [...group.payloads, operationPayload] };
-    }
-    if (group.defType === DEF_TYPE_PAINTKIT_DEFINITION) {
-      if (!replaced) return { defType: group.defType, payloads: [...group.payloads, definitionPayload] };
-      const message: Type = loadRoot().lookupType(MSG_FOR_DEFTYPE[DEF_TYPE_PAINTKIT_DEFINITION]);
-      let found = false;
-      const payloads = group.payloads.map((payload) => {
-        const decoded = message.toObject(message.decode(payload), { longs: Number, enums: Number, defaults: false });
-        if (headerDefindex(decoded) !== paintkitDefindex) return payload;
-        found = true;
-        return definitionPayload;
-      });
-      if (!found) {
-        throw new Error(`No war paint with defindex ${paintkitDefindex} exists in these definitions to overwrite.`);
-      }
-      return { defType: group.defType, payloads };
-    }
-    return group;
-  });
-
-  return { bytes: writeProtoDefGroups(spliced), paintkitDefindex, operationDefindex, replaced };
-}
-
-/** Item definitions are defType 8, mirroring src/protodefs/decodeContainer.ts DEF_TYPE. */
-const DEF_TYPE_PAINTKIT_ITEM_DEFINITION = 8;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
@@ -321,7 +134,7 @@ function mappedDefindex(map: ReadonlyMap<number, number>, from: number): number 
 
 /** Decodes one block payload to plain objects, the same shape decodeType() produces. */
 function decodeMessage(defType: number, payload: Uint8Array): Record<string, unknown> {
-  const message: Type = loadRoot().lookupType(MSG_FOR_DEFTYPE[defType]);
+  const message = loadRoot().lookupType(MSG_FOR_DEFTYPE[defType]);
   return message.toObject(message.decode(payload), { longs: Number, enums: Number, defaults: false });
 }
 
@@ -359,13 +172,22 @@ export interface SpliceProtoDefBundleOptions {
   baseBytes: Uint8Array;
   /** The paint to add or replace, as produced by extractKitBundle(). */
   bundle: ProtoDefKitBundle;
-  /** Same meaning as SpliceProtoDefsOptions.mode. */
+  /**
+   * 'append' adds the paint under fresh defindexes, which needs a plugin to equip in
+   * game. 'overwrite' replaces an existing paint kit, so an item the player owns
+   * renders as this paint.
+   */
   mode: SpliceMode;
   /** Paint kit defindex to replace. Required when mode is 'overwrite'. */
   targetDefindex?: number;
 }
 
-export interface SpliceProtoDefBundleResult extends SpliceProtoDefsResult {
+export interface SpliceProtoDefBundleResult {
+  bytes: Uint8Array;
+  /** Defindex the paint kit ended up at, i.e. what names it in game. */
+  paintkitDefindex: number;
+  /** True when an existing kit was replaced rather than a new one added. */
+  replaced: boolean;
   /** Defindex each bundle operation was written at, in bundle.operations order. */
   operationDefindexes: number[];
   /** Defindex each bundle item definition was written at, in bundle.itemDefinitions order. */
@@ -384,25 +206,25 @@ interface SpliceIds {
 function allocateIds(bundle: ProtoDefKitBundle, groups: readonly ProtoDefGroup[]): SpliceIds {
   const operationMap = new Map<number, number>();
   const itemDefinitionMap = new Map<number, number>();
-  let nextOperation = nextFreeDefindex(usedDefindexes(groups, DEF_TYPE_PAINTKIT_OPERATION));
+  let nextOperation = nextFreeDefindex(usedDefindexes(groups, DEF_TYPE.PAINTKIT_OPERATION));
   for (const operation of bundle.operations) {
     operationMap.set(messageDefindex(operation), nextOperation);
     nextOperation += 1;
   }
-  let nextItem = nextFreeDefindex(usedDefindexes(groups, DEF_TYPE_PAINTKIT_ITEM_DEFINITION));
+  let nextItem = nextFreeDefindex(usedDefindexes(groups, DEF_TYPE.PAINTKIT_ITEM_DEFINITION));
   for (const item of bundle.itemDefinitions) {
     itemDefinitionMap.set(messageDefindex(item), nextItem);
     nextItem += 1;
   }
   return {
-    paintkitDefindex: nextFreeDefindex(usedDefindexes(groups, DEF_TYPE_PAINTKIT_DEFINITION)),
+    paintkitDefindex: nextFreeDefindex(usedDefindexes(groups, DEF_TYPE.PAINTKIT_DEFINITION)),
     operationMap,
     itemDefinitionMap,
   };
 }
 
 /**
- * Ids for an overwrite: the target's own item definitions and operations. Weapon
+ * Ids for a per-wear overwrite: the target's own item definitions and operations. Weapon
  * slots pair by items_game item_definition_index, and each wear pairs by position.
  */
 function pairWithTarget(
@@ -412,7 +234,7 @@ function pairWithTarget(
 ): SpliceIds {
   const bundleItems = new Map<number, Record<string, unknown>>();
   for (const item of bundle.itemDefinitions) bundleItems.set(messageDefindex(item), item);
-  const targetItems = decodeGroup(groups, DEF_TYPE_PAINTKIT_ITEM_DEFINITION);
+  const targetItems = decodeGroup(groups, DEF_TYPE.PAINTKIT_ITEM_DEFINITION);
   const bundleSlots = slotTemplates(bundle.definition).map((template) => itemDefinitionFor(bundleItems, template));
   const targetSlots = slotTemplates(target.definition).map((template) => itemDefinitionFor(targetItems, template));
   const operationMap = new Map<number, number>();
@@ -435,10 +257,11 @@ function pairWithTarget(
 }
 
 /**
- * spliceProtoDefs for a paint that may be per-wear: its weapon slots point at item
- * definitions, and each item definition points at one operation per wear. A
- * top-level paint (one operation, no item definitions) goes to spliceProtoDefs
- * unchanged. Append allocates fresh ids; overwrite reuses the target's own.
+ * Splices a paint into a container. A top-level paint has one operation, which its
+ * definition names; a per-wear paint's weapon slots point at item definitions, and each
+ * of those points at one operation per wear. Append allocates fresh ids. Overwrite reuses
+ * the target's own, except that a top-level paint adds its operation under a fresh id,
+ * since other paints may share the target's.
  */
 export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): SpliceProtoDefBundleResult {
   const { bundle } = options;
@@ -452,20 +275,10 @@ export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): Spli
   if (target && Boolean(target.definition.operation_template) !== topLevel) {
     throw new Error('This war paint is top-level or per-wear, and the one it would overwrite is not.');
   }
-  if (topLevel) {
-    const result = spliceProtoDefs({
-      baseBytes: options.baseBytes,
-      operation: bundle.operations[0],
-      definition: bundle.definition,
-      mode: options.mode,
-      targetDefindex: options.targetDefindex,
-    });
-    return { ...result, operationDefindexes: [result.operationDefindex], itemDefinitionDefindexes: [] };
-  }
-
-  const { paintkitDefindex, operationMap, itemDefinitionMap } = target
+  const { operationMap, itemDefinitionMap, ...ids } = target && !topLevel
     ? pairWithTarget(bundle, target, groups)
     : allocateIds(bundle, groups);
+  const paintkitDefindex = target?.defindex ?? ids.paintkitDefindex;
 
   // Every payload is built from a copy, so the caller's bundle keeps its ids.
   const operationPayloads = new Map<number, Uint8Array>();
@@ -473,7 +286,7 @@ export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): Spli
     const copy = structuredClone(operation);
     const defindex = mappedDefindex(operationMap, messageDefindex(operation));
     setHeaderDefindex(copy, defindex);
-    operationPayloads.set(defindex, encodeProtoDefMessage(DEF_TYPE_PAINTKIT_OPERATION, copy));
+    operationPayloads.set(defindex, encodeProtoDefMessage(DEF_TYPE.PAINTKIT_OPERATION, copy));
   }
 
   const itemPayloads = new Map<number, Uint8Array>();
@@ -484,30 +297,35 @@ export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): Spli
     for (const wear of referencesIn(copy.definition, 'operation_template')) {
       wear.defindex = mappedDefindex(operationMap, refDefindex(wear));
     }
-    itemPayloads.set(defindex, encodeProtoDefMessage(DEF_TYPE_PAINTKIT_ITEM_DEFINITION, copy));
+    itemPayloads.set(defindex, encodeProtoDefMessage(DEF_TYPE.PAINTKIT_ITEM_DEFINITION, copy));
   }
 
   const definition = structuredClone(bundle.definition);
   setHeaderDefindex(definition, paintkitDefindex);
   retargetLocToken(definition, paintkitDefindex);
-  for (const template of slotTemplates(definition)) {
-    template.defindex = mappedDefindex(itemDefinitionMap, refDefindex(template));
+  const operationReference = definition.operation_template;
+  if (isRecord(operationReference)) {
+    operationReference.defindex = mappedDefindex(operationMap, refDefindex(operationReference));
+  } else {
+    for (const template of slotTemplates(definition)) {
+      template.defindex = mappedDefindex(itemDefinitionMap, refDefindex(template));
+    }
   }
   const definitionPayloads = new Map<number, Uint8Array>([
-    [paintkitDefindex, encodeProtoDefMessage(DEF_TYPE_PAINTKIT_DEFINITION, definition)],
+    [paintkitDefindex, encodeProtoDefMessage(DEF_TYPE.PAINTKIT_DEFINITION, definition)],
   ]);
 
   const placed = new Map<number, Map<number, Uint8Array>>([
-    [DEF_TYPE_PAINTKIT_OPERATION, operationPayloads],
-    [DEF_TYPE_PAINTKIT_ITEM_DEFINITION, itemPayloads],
-    [DEF_TYPE_PAINTKIT_DEFINITION, definitionPayloads],
+    [DEF_TYPE.PAINTKIT_OPERATION, operationPayloads],
+    [DEF_TYPE.PAINTKIT_ITEM_DEFINITION, itemPayloads],
+    [DEF_TYPE.PAINTKIT_DEFINITION, definitionPayloads],
   ]);
   const total = [...placed.values()].reduce((sum, payloads) => sum + payloads.size, 0);
   let written = 0;
   const spliced = groups.map((group) => {
     const payloadsByDefindex = placed.get(group.defType);
     if (!payloadsByDefindex) return group;
-    if (options.mode === 'append') {
+    if (!target || (topLevel && group.defType === DEF_TYPE.PAINTKIT_OPERATION)) {
       written += payloadsByDefindex.size;
       return { defType: group.defType, payloads: [...group.payloads, ...payloadsByDefindex.values()] };
     }
@@ -521,25 +339,33 @@ export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): Spli
     return { defType: group.defType, payloads };
   });
   // Overwrite can only replace ids that exist, so a shortfall means the base is not the
-  // target's container. Refuse rather than leave new entries unreferenced.
-  if (written !== total) {
+  // target's container. Refuse rather than leave new entries unreferenced. A top-level paint
+  // is not held to this, so a base that repeats a block or a defindex still works for it.
+  if (!topLevel && written !== total) {
     throw new Error('The base definitions are missing a block or entry this war paint is written to.');
   }
 
-  const operationDefindexes = bundle.operations.map((operation) => mappedDefindex(operationMap, messageDefindex(operation)));
   return {
     bytes: writeProtoDefGroups(spliced),
     paintkitDefindex,
-    operationDefindex: operationDefindexes[0],
-    replaced: options.mode === 'overwrite',
-    operationDefindexes,
+    replaced: target !== undefined,
+    operationDefindexes: bundle.operations.map((operation) => mappedDefindex(operationMap, messageDefindex(operation))),
     itemDefinitionDefindexes: bundle.itemDefinitions.map((item) => mappedDefindex(itemDefinitionMap, messageDefindex(item))),
   };
 }
 
+/** A top-level paint from its two messages, for protodefs-write.test.mjs. */
+export function spliceProtoDefs({ operation, definition, ...options }: Omit<SpliceProtoDefBundleOptions, 'bundle'> & ProtoDefKitMessages) {
+  const result = spliceProtoDefBundle({
+    ...options,
+    bundle: { definition, operations: [operation], itemDefinitions: [], scopes: [] },
+  });
+  return { ...result, operationDefindex: result.operationDefindexes[0] };
+}
+
 function findOverwriteTarget(groups: readonly ProtoDefGroup[], targetDefindex: number | undefined): { defindex: number; definition: Record<string, unknown> } {
   if (targetDefindex === undefined) throw new Error('Choose which war paint to overwrite.');
-  const definition = decodeGroup(groups, DEF_TYPE_PAINTKIT_DEFINITION).get(targetDefindex);
+  const definition = decodeGroup(groups, DEF_TYPE.PAINTKIT_DEFINITION).get(targetDefindex);
   if (!definition) {
     throw new Error(`No war paint with defindex ${targetDefindex} exists in these definitions to overwrite.`);
   }

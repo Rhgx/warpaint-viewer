@@ -8,7 +8,7 @@ import { resolveKitRecipe } from '../../../src/protodefs/kitQueries';
 import type { DecodedContainer } from '../../../src/protodefs/decoderShared';
 import { shippedProtoDefs } from '../fixtures';
 
-const { weaponsByItemDef, options, baseBytes, bundleOf } = shippedProtoDefs();
+const { options, baseBytes, bundleOf } = shippedProtoDefs();
 
 const WEARS = 5;
 
@@ -37,13 +37,3 @@ for (const defindex of [80, 109]) {
     assert.deepStrictEqual(recipesOf(preview, defindex), expected);
   });
 }
-
-test('skipping the team check leaves the preview recipes unchanged for a 45-slot paint', () => {
-  // Kit 105 has 45 slots and no has_team_textures flag, so the team check runs for it.
-  const fragments = serializeProtoDefKitBundlePreview(bundleOf(105)).fragments;
-  // With no built-in ids every kit is new, which is when the team check runs.
-  const withCheck = decodeProtoDefsFromJson(baseBytes, fragments, { weaponsByItemDef, builtInIds: [] });
-  const withoutCheck = decodeProtoDefsFromJson(baseBytes, fragments, { weaponsByItemDef, builtInIds: [], computeTeamFlags: false });
-  assert.deepStrictEqual(recipesOf(withoutCheck, 105), recipesOf(withCheck, 105));
-  assert.ok(withoutCheck.index.kits.some((kit) => kit.defindex === 105), 'kit 105 should still be indexed');
-});

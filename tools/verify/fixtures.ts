@@ -90,6 +90,6 @@ export function syntheticContainer(messages: ProtoDefKitMessages, itemDefinition
   return {
     ctx: buildResolveCtx([operation], [itemDefinition]),
     kitsByDefindex: new Map([[definition.header.defindex, { def: definition, slots }]]),
-    index: { kits: [], countsByType: {} },
+    index: { kits: [] },
   };
 }

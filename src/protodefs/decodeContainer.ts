@@ -1,21 +1,19 @@
 // Container decoding: defType message mapping, the cached schema root and raw block decode.
 import { Root } from 'protobufjs/light';
-import type { INamespace, Type } from 'protobufjs/light';
 
-import { parseContainer } from './container';
+import { parseProtoDefGroups, type ProtoDefGroup } from './container';
 import type { ItemDefinitionMsg, OperationMsg, PaintkitDefinitionMsg } from './messages';
 import schemaJson from './schema.generated.json';
 
 // Container defType values (tools/lib/proto.mjs DEF_TYPE / MSG_FOR_DEFTYPE).
 
-const DEF_TYPE = {
+export const DEF_TYPE = {
   PAINTKIT_OPERATION: 7,
   PAINTKIT_ITEM_DEFINITION: 8,
   PAINTKIT_DEFINITION: 9,
 } as const;
 
-const MSG_FOR_DEFTYPE: Record<number, string> = {
-  6: 'CMsgPaintKit_Variables',
+export const MSG_FOR_DEFTYPE: Record<number, string> = {
   7: 'CMsgPaintKit_Operation',
   8: 'CMsgPaintKit_ItemDefinition',
   9: 'CMsgPaintKit_Definition',
@@ -29,21 +27,18 @@ const TO_OBJECT_OPTIONS = {
 
 let cachedRoot: Root | null = null;
 
-function loadRoot(): Root {
+export function loadRoot(): Root {
   if (cachedRoot) return cachedRoot;
-  cachedRoot = Root.fromJSON(schemaJson as unknown as INamespace);
+  cachedRoot = Root.fromJSON(schemaJson);
   return cachedRoot;
 }
 
-function decodeType<T>(root: Root, byType: Record<number, { buffer: Uint8Array }[]>, defType: number): T[] {
-  const typeName = MSG_FOR_DEFTYPE[defType];
-  if (!typeName) throw new Error(`No message mapping for defType ${defType}`);
-  const Msg: Type = root.lookupType(typeName);
-  const list = byType[defType] ?? [];
+function decodeType<T>(groups: readonly ProtoDefGroup[], defType: number): T[] {
+  const Msg = loadRoot().lookupType(MSG_FOR_DEFTYPE[defType]);
   const out: T[] = [];
-  for (const { buffer } of list) {
-    const decoded = Msg.decode(buffer);
-    out.push(Msg.toObject(decoded, TO_OBJECT_OPTIONS) as T);
+  for (const group of groups) {
+    if (group.defType !== defType) continue;
+    for (const payload of group.payloads) out.push(Msg.toObject(Msg.decode(payload), TO_OBJECT_OPTIONS) as T);
   }
   return out;
 }
@@ -54,20 +49,13 @@ export interface RawDecoded {
   operations: OperationMsg[];
   itemDefs: ItemDefinitionMsg[];
   defs: PaintkitDefinitionMsg[];
-  countsByType: Record<number, number>;
 }
 
 export function decodeBaseContainer(bytes: Uint8Array): RawDecoded {
-  const root = loadRoot();
-  const { byType } = parseContainer(bytes);
-
-  const countsByType: Record<number, number> = {};
-  for (const [defType, list] of Object.entries(byType)) countsByType[Number(defType)] = list.length;
-
+  const groups = parseProtoDefGroups(bytes);
   return {
-    operations: decodeType<OperationMsg>(root, byType, DEF_TYPE.PAINTKIT_OPERATION),
-    itemDefs: decodeType<ItemDefinitionMsg>(root, byType, DEF_TYPE.PAINTKIT_ITEM_DEFINITION),
-    defs: decodeType<PaintkitDefinitionMsg>(root, byType, DEF_TYPE.PAINTKIT_DEFINITION),
-    countsByType,
+    operations: decodeType<OperationMsg>(groups, DEF_TYPE.PAINTKIT_OPERATION),
+    itemDefs: decodeType<ItemDefinitionMsg>(groups, DEF_TYPE.PAINTKIT_ITEM_DEFINITION),
+    defs: decodeType<PaintkitDefinitionMsg>(groups, DEF_TYPE.PAINTKIT_DEFINITION),
   };
 }
