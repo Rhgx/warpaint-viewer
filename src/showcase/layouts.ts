@@ -1,5 +1,5 @@
 // Starting layouts for the showcase board, modelled on Valve's Gun Mettle case boards.
-// Weapons lie in side profile, muzzles left, at their true relative sizes.
+// Weapons lie in side profile at their true relative sizes.
 // A layout only lists weapons and their order; the board fits them to its own size.
 
 import type { PaintkitEntry } from '../data/types';
@@ -10,7 +10,7 @@ interface LayoutSlot {
   paint: ShowcasePaint;
 }
 
-/** Rows from top to bottom; each row is spread evenly across the board. */
+/** Rows from top to bottom; without `pack`, each is spread evenly across the board. */
 export type LayoutRows = LayoutSlot[][];
 export type LayoutPacking = 'size' | 'order' | 'composed';
 
@@ -56,7 +56,7 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 }
 
 /** Layouts that suit this paint: RED and BLU only when the teams differ, the wears only when they do. */
-export function boardLayouts(kit: PaintkitEntry, paint: ShowcasePaint, wearCount: number, focus: string | null, pairs: readonly string[] = []): BoardLayout[] {
+export function boardLayouts(kit: PaintkitEntry, paint: ShowcasePaint, wearCount: number, focus: string | null, pairs: readonly string[]): BoardLayout[] {
   const available = kit.weapons.filter((key) => !EXCLUDED.has(key));
   const ordered = [...STOCK.filter((key) => available.includes(key)), ...available.filter((key) => !STOCK.includes(key))];
   if (!ordered.length) return [];
@@ -84,7 +84,7 @@ export function boardLayouts(kit: PaintkitEntry, paint: ShowcasePaint, wearCount
   const stock = ordered.filter((key) => STOCK.includes(key));
   const framed = (stock.length ? stock : ordered).slice(0, BOARD_LIMIT);
   if (framed.length > 1) {
-    layouts.push({ id: 'logo', label: 'With Logo', rows: chunk(framed.map((key) => slot(key)), Math.ceil(Math.sqrt(framed.length * 1.5))), pack: 'composed', inward: true, logoSpace: true });
+    layouts.push({ id: 'logo', label: 'With Logo', rows: [framed.map((key) => slot(key))], pack: 'composed', inward: true, logoSpace: true });
   }
 
   const wears = COMPARED_WEARS.filter((wearIndex) => wearIndex < wearCount);

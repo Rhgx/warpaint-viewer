@@ -1,3 +1,4 @@
+import { isRecord } from '../../showcase/boardStorage';
 import type { BoardBackground, FitProblem, GridSize } from '../../showcase/showcaseTypes';
 
 // Board settings and their saved form: defaults, allowed values, and the keys each panel section resets.
@@ -66,17 +67,18 @@ const ALLOWED_VALUES: Partial<Record<keyof ShowcaseSettings, readonly unknown[]>
   grid: ['fine', 'normal', 'coarse'],
   background: ['framed', 'pegboard', 'transparent'],
   rotationSnap: ROTATION_SNAPS,
+  // The fit checks take time with its square, so a shared file must not set it any higher.
+  spacing: [0, 1, 2, 3, 4],
   outputWidth: OUTPUT_WIDTHS,
   weaponSize: Array.from({ length: (WEAPON_SIZE.max - WEAPON_SIZE.min) / WEAPON_SIZE.step + 1 }, (_, index) => WEAPON_SIZE.min + index * WEAPON_SIZE.step),
 };
 
 /** Saved settings, keeping only values that still match the current options. */
 export function parseSettings(saved: unknown): ShowcaseSettings {
-  if (!saved || typeof saved !== 'object') return DEFAULT_SETTINGS;
+  if (!isRecord(saved)) return DEFAULT_SETTINGS;
   const settings: ShowcaseSettings = { ...DEFAULT_SETTINGS };
-  const record = saved as Record<string, unknown>;
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof ShowcaseSettings)[]) {
-    const value = record[key];
+    const value = saved[key];
     const allowed = ALLOWED_VALUES[key];
     if (typeof value !== typeof DEFAULT_SETTINGS[key] || (allowed && !allowed.includes(value))) continue;
     if (typeof value === 'number' && !Number.isFinite(value)) continue;

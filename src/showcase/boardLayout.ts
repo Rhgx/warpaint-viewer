@@ -26,23 +26,42 @@ export interface BoardLayoutHost {
   rememberValid(runtime: ItemRuntime): void;
 }
 
-export function arrange(host: BoardLayoutHost, rows: ItemRuntime[][], pack: LayoutPacking | undefined, inward: boolean, upright: boolean): void {
-  const cell = GRID_CELL[host.grid()];
-  // Space around and between weapons: the spacing rule plus a cell, so
-  // rounding positions to the grid never brings two too close.
-  const gap = (host.keepApart() ? host.spacing() + 1 : 1) * cell;
-  const hangs = (runtime: ItemRuntime) => runtime.item.weaponKey in HANGING_PARTS && !runtime.item.part;
-  /** Groups run across the board (rows) or down it (columns, `vertical`). */
-  type Grouping = { groups: ItemRuntime[][]; vertical: boolean };
-  type Box = { minX: number; maxX: number; minY: number; maxY: number };
+/** Whether part of the weapon, like the Medi Gun's hose, may run off the bottom of the board. */
+export const hangs = ({ item }: ItemRuntime) => item.weaponKey in HANGING_PARTS && !item.part;
 
-  // Measured unflipped at 100%; flips mirror these outlines, so they serve every candidate.
-  for (const runtime of rows.flat()) {
+/** Lays each weapon at rest at 100%, with any hanging piece posed to run off the board. */
+export function measureUnflipped(host: BoardLayoutHost, weapons: readonly ItemRuntime[]): void {
+  for (const runtime of weapons) {
     Object.assign(runtime.item, { roll: restingRoll(runtime.item.weaponKey, runtime.item.part), tilt: 0, turn: 0, scale: 1, flipped: false });
     const hanging = HANGING_PARTS[runtime.item.weaponKey];
     if (hanging && !runtime.item.part) runtime.item.pose = { ...runtime.item.pose, ...hanging.pose };
     host.reshape(runtime);
   }
+}
+
+export function placeItem(host: BoardLayoutHost, runtime: ItemRuntime, x: number, y: number): void {
+  // Rounding to the grid can still bring two weapons a cell too close.
+  const spot = host.problemAt(runtime.item.id, x, y) ? host.nearestFreeSpot(runtime.item.id, x, y, 4) ?? { x, y } : { x, y };
+  runtime.item.x = spot.x;
+  runtime.item.y = spot.y;
+  runtime.root.visible = true;
+  if (!runtime.root.parent) host.scene.add(runtime.root);
+  host.applyTransform(runtime);
+  host.rememberValid(runtime);
+  host.appendItem(runtime.item);
+}
+
+export function arrange(host: BoardLayoutHost, rows: ItemRuntime[][], pack: LayoutPacking | undefined, inward: boolean, upright: boolean): void {
+  const cell = GRID_CELL[host.grid()];
+  // Space around and between weapons: the spacing rule plus a cell, so
+  // rounding positions to the grid never brings two too close.
+  const gap = (host.keepApart() ? host.spacing() + 1 : 1) * cell;
+  /** Groups run across the board (rows) or down it (columns, `vertical`). */
+  type Grouping = { groups: ItemRuntime[][]; vertical: boolean };
+  type Box = { minX: number; maxX: number; minY: number; maxY: number };
+
+  // Measured unflipped at 100%; flips mirror these outlines, so they serve every candidate.
+  measureUnflipped(host, rows.flat());
   const mirror = (box: Box, flip: boolean): Box => (flip ? { ...box, minX: -box.maxX, maxX: -box.minX } : box);
   // Outlines for a facing, mirrored when it differs from the one measured.
   const full = (runtime: ItemRuntime, flip: boolean): Box => {
@@ -185,15 +204,7 @@ export function arrange(host: BoardLayoutHost, rows: ItemRuntime[][], pack: Layo
       const y = hangs(runtime) && !vertical && groupIndex === groups.length - 1
         ? Math.round((-BOARD_HEIGHT / 2 + gap - box.minY) / cell) * cell
         : Math.round((centerY - (box.minY + box.maxY) / 2) / cell) * cell;
-      // Rounding to the grid can still bring two weapons a cell too close.
-      const spot = host.problemAt(runtime.item.id, x, y) ? host.nearestFreeSpot(runtime.item.id, x, y, 4) ?? { x, y } : { x, y };
-      runtime.item.x = spot.x;
-      runtime.item.y = spot.y;
-      runtime.root.visible = true;
-      if (!runtime.root.parent) host.scene.add(runtime.root);
-      host.applyTransform(runtime);
-      host.rememberValid(runtime);
-      host.appendItem(runtime.item);
+      placeItem(host, runtime, x, y);
     });
   });
 }

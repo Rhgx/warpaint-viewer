@@ -2,20 +2,6 @@
 
 import { MAX_KILLS } from './data/statClock';
 
-export interface ParsedUrlState {
-  kitId: number | null;
-  weaponKey: string | null;
-  seed: string | null;
-  wearIndex: number | null;
-  team: 'red' | 'blu' | null;
-  sheen: string | null;
-  unusual: string | null;
-  preset: string | null;
-  projection: 'perspective' | 'orthographic' | null;
-  fov: number | null;
-  statClock: number | null;
-}
-
 export interface SerializableUrlState {
   kitId: number | null;
   weaponKey: string;
@@ -30,13 +16,9 @@ export interface SerializableUrlState {
   statClock: number | null;
 }
 
-export interface SerializedUrlState {
-  search: string;
-  hash: string;
-}
+export type ParsedUrlState = { [K in keyof SerializableUrlState]: SerializableUrlState[K] | null };
 
-// `view` predates the individual legacy fields. Still owned, so a current link drops the obsolete payload.
-const LEGACY_PARAMS = ['view', 'kit', 'weapon', 'seed', 'wear', 'team', 'sheen', 'effect', 'light', 'proj', 'fov'] as const;
+const LEGACY_PARAMS = ['kit', 'weapon', 'seed', 'wear', 'team', 'sheen', 'effect', 'light', 'proj', 'fov'] as const;
 
 const URL_STATE_DEFAULTS = {
   wearIndex: 0,
@@ -252,32 +234,29 @@ function nonBlank(raw: string | null): string | null {
   return raw && raw.trim() ? raw : null;
 }
 
-export function parseUrlState(search: string, hash = ''): ParsedUrlState {
-  const fragment = new URLSearchParams(hash.replace(/^#/, ''));
-  const shared = fragment.get('v');
-  if (shared) {
-    const decoded = decodeShareState(shared);
-    if (decoded) return decoded;
-  }
+export function decodeShareHash(hash: string): ParsedUrlState | null {
+  const shared = new URLSearchParams(hash.replace(/^#/, '')).get('v');
+  return shared ? decodeShareState(shared) : null;
+}
 
-  // Temporary migration fallback for the original readable query format.
+export function parseUrlState(search: string, hash: string): ParsedUrlState {
+  const decoded = decodeShareHash(hash);
+  if (decoded) return decoded;
+
+  // The readable query format, which the README demo link and the verify tools still use.
   const params = new URLSearchParams(search);
   const kitRaw = params.get('kit');
   const kitId = kitRaw !== null && /^\d+$/.test(kitRaw) ? Number(kitRaw) : null;
-  const weaponRaw = params.get('weapon');
-  const weaponKey = nonBlank(weaponRaw);
+  const weaponKey = nonBlank(params.get('weapon'));
   const seedRaw = params.get('seed');
   const seed = seedRaw && /^\d+$/.test(seedRaw) ? BigInt.asUintN(64, BigInt(seedRaw.slice(0, 20))).toString() : null;
   const wearRaw = params.get('wear');
   const wearIndex = wearRaw !== null && /^\d+$/.test(wearRaw) ? clamp(Number(wearRaw), 0, 4) : null;
   const teamRaw = params.get('team');
   const team = teamRaw === 'red' || teamRaw === 'blu' ? teamRaw : null;
-  const sheenRaw = params.get('sheen');
-  const sheen = nonBlank(sheenRaw);
-  const unusualRaw = params.get('effect');
-  const unusual = nonBlank(unusualRaw);
-  const presetRaw = params.get('light');
-  const preset = nonBlank(presetRaw);
+  const sheen = nonBlank(params.get('sheen'));
+  const unusual = nonBlank(params.get('effect'));
+  const preset = nonBlank(params.get('light'));
   const projRaw = params.get('proj');
   const projection = projRaw === 'ortho' ? 'orthographic' : projRaw === 'perspective' ? 'perspective' : null;
   const fovRaw = params.get('fov');
@@ -285,7 +264,7 @@ export function parseUrlState(search: string, hash = ''): ParsedUrlState {
   return { kitId, weaponKey, seed, wearIndex, team, sheen, unusual, preset, projection, fov, statClock: null };
 }
 
-export function serializeUrlState(currentSearch: string, state: SerializableUrlState): SerializedUrlState {
+export function serializeUrlState(currentSearch: string, state: SerializableUrlState) {
   const params = new URLSearchParams(currentSearch);
   for (const key of LEGACY_PARAMS) params.delete(key);
   const qs = params.toString();

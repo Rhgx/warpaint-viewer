@@ -1,5 +1,6 @@
 import { DEFAULT_KILLS, isValidKills } from '../../data/statClock';
 import { LAYOUT_FILE_EXTENSION } from '../../showcase/boardFileName';
+import { concat, zlibCompress } from '../../source/png';
 import { parseLayoutSlot, type SavedBoard } from './layoutSlots';
 import type { ShowcaseSettings } from './showcaseSettings';
 import type { AppliedLayout, ShowcaseItem, ShowcasePaint } from '../../showcase/showcaseTypes';
@@ -10,8 +11,6 @@ import type { LayoutPacking } from '../../showcase/layouts';
 // Pictures stay as they are, being compressed already.
 // Append only: new fields go after everything older files hold, and are read only if the body goes on.
 // Files come from other people, so reading caps every size first and ends in the local save's checks.
-
-export { LAYOUT_FILE_EXTENSION };
 
 const MAGIC = [0x57, 0x50, 0x4c, 0x59];
 const FORMAT_VERSION = 1;
@@ -159,11 +158,6 @@ class Reader {
   }
 }
 
-async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([bytes.slice()]).stream().pipeThrough(new CompressionStream('deflate'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
 /** Stops as soon as the output passes the limit, instead of inflating all of a hostile file first. */
 async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
   const reader = new Blob([bytes.slice()]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
@@ -183,13 +177,7 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
   } finally {
     void reader.cancel().catch(() => undefined);
   }
-  const joined = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, at);
-    at += chunk.length;
-  }
-  return joined;
+  return concat(chunks);
 }
 
 function encodeBody(layout: SharedLayout, pictures: ReadonlyMap<string, number>): Uint8Array {
@@ -307,7 +295,7 @@ export async function writeLayoutFile(layout: SharedLayout, readPicture: (assetI
     kept.push(blob);
   });
   const items = layout.items.filter((item) => !item.image || pictures.has(item.image.assetId));
-  const compressed = await deflate(encodeBody({ ...layout, items }, pictures));
+  const compressed = await zlibCompress(encodeBody({ ...layout, items }, pictures));
   const head = new Writer();
   for (const byte of MAGIC) head.byte(byte);
   head.byte(FORMAT_VERSION);

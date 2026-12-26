@@ -15,6 +15,10 @@ function openDatabase(): Promise<IDBDatabase> {
     request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('could not open the board image store'));
+  }).catch((error: unknown) => {
+    // The next call can try again.
+    database = null;
+    throw error;
   });
   return database;
 }
@@ -64,7 +68,9 @@ export async function prepareBoardImage(file: Blob): Promise<{ blob: Blob; aspec
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
-    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('could not shrink the image');
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('could not shrink the image');
     return { blob, aspect };

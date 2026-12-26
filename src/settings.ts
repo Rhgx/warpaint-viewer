@@ -29,9 +29,7 @@ let faviconSvg: Promise<string> | null = null;
 export async function syncFavicon(): Promise<void> {
   const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (!link) return;
-  const source = link.dataset.source ?? link.href;
-  link.dataset.source = source;
-  faviconSvg ??= fetch(source).then((response) => response.text());
+  faviconSvg ??= fetch(link.href).then((response) => response.text());
   const svg = await faviconSvg.catch(() => null);
   if (!svg) return;
   // Read after the wait, so that the last theme picked wins.

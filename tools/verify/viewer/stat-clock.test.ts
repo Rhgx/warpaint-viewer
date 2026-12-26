@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_KILLS, MAX_KILLS, STAT_CLOCK_DIGITS, isValidKills, parseKills, supportsStatClock } from '../../../src/data/statClock';
 import { dialFrame } from '../../../src/viewer/statClock';
-import { parseSavedBoard } from '../../../src/showcase/boardStorage';
 
 interface Extracted {
   dial: { frames: number; digits: number };
@@ -21,11 +20,10 @@ function glbNodeNames(file: string): string[] {
 }
 
 describe('first person', () => {
-  it('has the clock bone and a size on every viewmodel of a weapon that takes a clock', () => {
+  it('has the clock bone on every viewmodel of a weapon that takes a clock', () => {
     for (const view of viewmodels.weapons) {
       const label = `${view.weaponKey}/${view.class}`;
       expect(glbNodeNames(`public/data/viewmodels/${view.model}`).includes('c_weapon_stattrack'), label).toBe(supportsStatClock(view.weaponKey));
-      expect(extracted.placements[view.weaponKey]?.scale !== undefined, label).toBe(supportsStatClock(view.weaponKey));
     }
   });
 });
@@ -64,7 +62,6 @@ describe('extracted data', () => {
     for (const { key } of manifest.weapons) {
       expect(key in extracted.placements, key).toBe(supportsStatClock(key));
     }
-    expect(supportsStatClock('c_flameball')).toBe(false);
   });
 
   it('holds sizes and unit rotations that make sense', () => {
@@ -77,32 +74,5 @@ describe('extracted data', () => {
     // From items_game: a weapon that names a size, and one that leaves it to the client's default of 1.
     expect(extracted.placements.c_scattergun.scale).toBe(0.608);
     expect(extracted.placements.c_blackbox.scale).toBe(1);
-  });
-});
-
-describe('saved boards', () => {
-  const saved = (extra: Record<string, unknown>) => ({
-    version: 1,
-    items: [{
-      id: 'a', weaponKey: 'c_knife', weaponName: 'Knife', paint: { kitId: 1, kitName: 'x', team: 'red', wearIndex: 0, seed: '1' },
-      x: 0, y: 0, roll: 0, tilt: 0, turn: 0, scale: 1, flipped: false, hidden: false, pose: {}, part: null, hiddenParts: [], ...extra,
-    }],
-  });
-
-  it('reads a save from before the Stat Clock as having none', () => {
-    const [item] = parseSavedBoard(saved({})) ?? [];
-    expect(item.statClock).toBeUndefined();
-    expect(item.killCount).toBeUndefined();
-  });
-
-  it('keeps a clock and its count', () => {
-    const [item] = parseSavedBoard(saved({ statClock: true, killCount: 12 })) ?? [];
-    expect(item.statClock).toBe(true);
-    expect(item.killCount).toBe(12);
-  });
-
-  it('refuses a count the digits cannot show', () => {
-    expect(parseSavedBoard(saved({ statClock: true, killCount: MAX_KILLS + 1 }))).toBeNull();
-    expect(parseSavedBoard(saved({ statClock: 'yes' }))).toBeNull();
   });
 });

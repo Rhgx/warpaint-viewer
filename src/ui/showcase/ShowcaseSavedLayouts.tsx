@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, Bookmark, Ellipsis, FolderOpen, History, Paintbrush, Pencil, Plus, RefreshCw, Save, Share2, Trash2, X } from 'lucide-react';
 
 import { BOARD_HEIGHT, BOARD_WIDTH, LOGO_SPACE } from '../../showcase/boardMetrics';
+import { LAYOUT_FILE_EXTENSION } from '../../showcase/boardFileName';
 import type { ShowcaseItem } from '../../showcase/showcaseTypes';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../primitives/Menu';
 import { Tooltip, TooltipPopup, TooltipTrigger } from '../primitives/Tooltip';
 import { Section } from './ShowcaseControls';
-import { LAYOUT_FILE_EXTENSION } from './layoutFile';
 import { SLOT_NAME_LIMIT, type LayoutSlot } from './layoutSlots';
 import type { SavedLayouts } from './useSavedLayouts';
 
@@ -60,7 +60,7 @@ export function SavedLayoutsSection({ saved, hasItems, open, onOpenChange }: {
             <li key={index} className="relative flex min-h-13 min-w-0 items-stretch gap-1" data-active={activeSlot === index && slot ? '' : undefined}>
               {slot ? (
                 <FilledSlot slot={slot} disabled={busy} active={activeSlot === index} modified={activeSlot === index && modified} unchanged={activeSlot === index && unchanged} canSave={hasItems} renaming={renaming === index}
-                  paint={saved.selectedPaint} hasBackup={!!backups[index]} onRestore={() => saved.restore(index)} onLoadInPaint={() => void saved.loadInPaint(index)}
+                  paint={saved.selectedPaint} hasBackup={!!backups[index]} onRestore={() => saved.restore(index)} onLoadInPaint={() => void saved.load(index, saved.selectedPaint)}
                   onLoad={() => void saved.load(index)} onSave={() => saved.saveTo(index)} onDelete={() => saved.remove(index)} onExport={() => void saved.exportLayout(slot)}
                   onStartRename={() => setRenaming(index)}
                   onRename={(name, returnFocus) => {
@@ -215,7 +215,6 @@ function FilledSlot({ slot, disabled, active, modified, unchanged, canSave, rena
             event.currentTarget.scrollLeft = 0;
           }}
           onBlur={(event) => {
-            focusTaken.current = false;
             onRename(event.currentTarget.value, enterPressed.current);
             enterPressed.current = false;
           }}
@@ -224,10 +223,7 @@ function FilledSlot({ slot, disabled, active, modified, unchanged, canSave, rena
               enterPressed.current = true;
               event.currentTarget.blur();
             }
-            if (event.key === 'Escape') {
-              focusTaken.current = false;
-              onCancelRename();
-            }
+            if (event.key === 'Escape') onCancelRename();
           }} />
       )}
       <div className="flex flex-none flex-col gap-0.5">

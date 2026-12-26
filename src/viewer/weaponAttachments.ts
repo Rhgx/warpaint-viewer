@@ -74,7 +74,7 @@ export class WeaponAttachments {
       Object.assign(shader.uniforms, uniforms);
       installTf2VertexLit(shader);
     };
-    // Kept apart from this.material's program, which adds isolation uniforms.
+    // Kept apart from the Viewer's paint program, which adds isolation uniforms.
     material.customProgramCacheKey = () => `${TF2_VERTEXLIT_CACHE_KEY}-attachment`;
     return { meshes: parts.value.map(({ geometry }) => new THREE.Mesh(geometry, material)), material, uniforms };
   }

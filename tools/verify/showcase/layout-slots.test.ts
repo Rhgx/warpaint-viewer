@@ -4,24 +4,8 @@ import { afterEach, test, vi } from 'vitest';
 import type { ShowcaseItem } from '../../../src/showcase/showcaseTypes';
 import { inPaint, matchesBoard, parseLayoutSlot, readLayoutSlots, readSlotBackups, slotImages, writeLayoutSlot, writeSlotBackup, type LayoutSlot } from '../../../src/ui/showcase/layoutSlots';
 import { parseSettings } from '../../../src/ui/showcase/showcaseSettings';
+import { item } from './fixtures';
 
-const item: ShowcaseItem = {
-  id: 'item-7',
-  weaponKey: 'c_scattergun',
-  weaponName: 'Scattergun',
-  paint: { kitId: 85, kitName: 'Killer Bee', team: 'blu', wearIndex: 2, seed: '1234' },
-  x: 1.5,
-  y: -2,
-  roll: -90,
-  tilt: 10,
-  turn: 0,
-  flipped: true,
-  scale: 0.8,
-  hidden: false,
-  pose: { pump: 12 },
-  part: null,
-  hiddenParts: ['shell'],
-};
 const picture: ShowcaseItem = { ...item, id: 'item-8', weaponKey: '', image: { assetId: 'logo', aspect: 1.5 } };
 const settings = { ...parseSettings(null), grid: 'coarse', keepApart: false, lightAzimuth: 40, shadow: 15, background: 'transparent', outputWidth: 3840, poseHandles: false, weaponSize: 70 } as const;
 const slot: LayoutSlot = {
@@ -34,6 +18,7 @@ const slot: LayoutSlot = {
   featured: 'c_scattergun',
   pairs: ['c_scattergun', 'c_minigun'],
 };
+const savedSlot = JSON.parse(JSON.stringify({ version: 1, ...slot }));
 
 function fakeStorage() {
   const stored = new Map<string, string>();
@@ -81,16 +66,10 @@ test('emptying a slot leaves the others alone', () => {
 });
 
 test('a refused write is reported, and keeps what the slot held', () => {
-  const stored = fakeStorage();
+  fakeStorage();
   writeLayoutSlot(0, slot);
-  const before = stored.get('warpaint-viewer:showcase-slot-1');
-  vi.stubGlobal('localStorage', {
-    getItem: (key: string) => stored.get(key) ?? null,
-    setItem: () => { throw new DOMException('full', 'QuotaExceededError'); },
-    removeItem: () => undefined,
-  });
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
   assert.equal(writeLayoutSlot(0, { ...slot, savedAt: 1 }), false);
-  assert.equal(stored.get('warpaint-viewer:showcase-slot-1'), before);
   assert.deepStrictEqual(readLayoutSlots()[0], slot);
 });
 
@@ -102,35 +81,32 @@ test('damaged JSON costs only its own slot', () => {
 });
 
 test('a damaged weapon or a missing board drops the slot', () => {
-  const saved = JSON.parse(JSON.stringify({ version: 1, ...slot }));
-  assert.equal(parseLayoutSlot({ ...saved, items: [{ ...item, scale: 0 }] }), null);
-  assert.equal(parseLayoutSlot({ ...saved, items: [] }), null, 'nothing to load');
-  assert.equal(parseLayoutSlot({ ...saved, version: 2 }), null);
-  assert.equal(parseLayoutSlot({ ...saved, savedAt: 'today' }), null);
+  assert.equal(parseLayoutSlot({ ...savedSlot, items: [{ ...item, scale: 0 }] }), null);
+  assert.equal(parseLayoutSlot({ ...savedSlot, items: [] }), null, 'nothing to load');
+  assert.equal(parseLayoutSlot({ ...savedSlot, version: 2 }), null);
+  assert.equal(parseLayoutSlot({ ...savedSlot, savedAt: 'today' }), null);
 });
 
 test('damage around the weapons keeps them, with the rest at its safe value', () => {
-  const saved = JSON.parse(JSON.stringify({ version: 1, ...slot }));
-  const damaged = parseLayoutSlot({ ...saved, layout: { ...saved.layout, pack: 'spiral' }, settings: { ...saved.settings, grid: 'huge' }, featured: 3, pairs: [1, 'c_minigun'] });
+  const damaged = parseLayoutSlot({ ...savedSlot, layout: { ...savedSlot.layout, pack: 'spiral' }, settings: { ...savedSlot.settings, grid: 'huge', spacing: 1_000_000 }, featured: 3, pairs: [1, 'c_minigun'] });
   assert.deepStrictEqual(damaged?.items, slot.items);
   assert.equal(damaged?.layout, null);
   assert.equal(damaged?.settings.grid, 'normal', 'an unknown value falls back to the default');
+  assert.equal(damaged?.settings.spacing, 1, 'a huge spacing would hang the fit checks');
   assert.equal(damaged?.settings.shadow, 15, 'the other settings stay');
   assert.equal(damaged?.featured, null);
   assert.deepEqual(damaged?.pairs, ['c_minigun']);
 });
 
 test('a thumbnail that is not an image of ours is dropped, keeping the slot', () => {
-  const saved = JSON.parse(JSON.stringify({ version: 1, ...slot }));
   for (const thumbnail of ['javascript:alert(1)', 'https://example.com/a.png', 'data:text/html;base64,AAAA', 5]) {
-    assert.equal(parseLayoutSlot({ ...saved, thumbnail })?.thumbnail, null, String(thumbnail));
+    assert.equal(parseLayoutSlot({ ...savedSlot, thumbnail })?.thumbnail, null, String(thumbnail));
   }
 });
 
 test('a long or padded name is tidied', () => {
-  const saved = JSON.parse(JSON.stringify({ version: 1, ...slot }));
-  assert.equal(parseLayoutSlot({ ...saved, name: `  ${'x'.repeat(100)}` })?.name.length, 32);
-  assert.equal(parseLayoutSlot({ ...saved, name: 7 })?.name, '');
+  assert.equal(parseLayoutSlot({ ...savedSlot, name: `  ${'x'.repeat(100)}` })?.name.length, 32);
+  assert.equal(parseLayoutSlot({ ...savedSlot, name: 7 })?.name, '');
 });
 
 test('a slot matches the board until something that shows changes, whatever the ids', () => {

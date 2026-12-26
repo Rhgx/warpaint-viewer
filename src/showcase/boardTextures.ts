@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 import { TF2_VERTEXLIT_CACHE_KEY, installTf2VertexLit } from '../viewer/shaders/vertexlit';
 import type { Tf2Uniforms } from '../viewer/materialConfig';
+import { FRAME_SIDE } from './boardMetrics';
 
 // Procedural canvas textures for the board and the TF2 material weapons wear on it.
 /** The viewer's TF2 VertexLitGeneric shading on a board weapon; the shader decodes the sRGB composite itself. */
@@ -69,7 +70,8 @@ export function vignetteTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-export const FRAME_SIDE = 7;
+export { FRAME_SIDE };
+
 export function frameTexture(width: number, height: number): THREE.CanvasTexture {
   const scale = 8;
   const canvas = document.createElement('canvas');

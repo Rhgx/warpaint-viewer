@@ -29,9 +29,8 @@ const sequences: Record<string, { label: string; start: string; end: string }> =
 };
 
 /** Keep activity identities across weapons, while exposing every alternate clip. */
-export function firstPersonAnimationGroups(clips: Record<string, string | string[]>, weaponKey?: string) {
+export function firstPersonAnimationGroups(clips: Record<string, string[]>, weaponKey?: string) {
   const chargeable = weaponKey === 'c_demo_cannon' || weaponKey === 'c_stickybomb_launcher';
-  const firstClip = (key: string) => [clips[key]].flat()[0];
   const sequenceOf = (key: string) => {
     const sequence = sequences[key];
     return sequence && clips[key] && clips[sequence.start] && clips[sequence.end] ? sequence : undefined;
@@ -42,17 +41,16 @@ export function firstPersonAnimationGroups(clips: Record<string, string | string
   }));
   const keys = [
     ...Object.keys(activities).filter(key => key !== 'ACT_VM_PULLBACK' || chargeable),
-    ...Object.keys(clips).filter(key => key !== 'ACT_VM_PULLBACK' || chargeable).filter(key => !activities[key]),
+    ...Object.keys(clips).filter(key => !activities[key]),
   ].filter(key => !merged.has(key));
   const options = keys.flatMap(key => {
-    const value = clips[key];
-    if (!value) return [];
-    const variants = Array.isArray(value) ? value : [value];
+    const variants = clips[key];
+    if (!variants) return [];
     const [group, label] = activities[key] ?? ['Other', key.replace(/^ACT_/, '').split('_')
       .map(word => word[0] + word.slice(1).toLowerCase()).join(' ')];
     const sequence = sequenceOf(key);
     // Shares its id with a plain Reload, so that a chosen Reload carries over between weapons with and without one.
-    if (sequence) return [{ id: `${key}:0`, clips: [firstClip(sequence.start), firstClip(key), firstClip(sequence.end)], group, label: sequence.label }];
+    if (sequence) return [{ id: `${key}:0`, clips: [clips[sequence.start][0], variants[0], clips[sequence.end][0]], group, label: sequence.label }];
     return variants.map((clip, index) => ({
       id: `${key}:${index}`, clips: [clip], group,
       label: variants.length > 1 ? `${label} ${index + 1}` : label,

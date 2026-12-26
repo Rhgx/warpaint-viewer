@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -9,6 +8,7 @@ import {
   Copy,
   Download,
   Focus,
+  HelpCircle,
   LayoutDashboard,
   Search,
   Trash2,
@@ -17,31 +17,16 @@ import {
 import { TOUCH_ONLY_DEVICE } from '../../device';
 import { ControlLabel } from '../common/controls';
 import { cn } from '../primitives/cn';
-import { DIALOG_SURFACE, DIALOG_TITLE, DIALOG_VIEWPORT, DialogBody, DialogCloseButton, DialogHeader, DialogSection } from '../primitives/Dialog';
+import { Dialog, DialogBody, DialogPopup, DialogSection, DialogTrigger } from '../primitives/Dialog';
 import { Kbd } from '../primitives/Kbd';
+import { ToolbarButton } from '../primitives/Toolbar';
 
 export type ControlsEditingMode = 'paint' | 'sticker' | 'lighting' | 'graph' | 'showcase' | 'first-person' | null;
-
-type ControlsHelpModalProps = {
-  open: boolean;
-  editingMode?: ControlsEditingMode;
-  onClose: () => void;
-  returnFocusRef: React.RefObject<HTMLButtonElement | null>;
-};
 
 const GRAPH_CHIP = 'inline-flex min-h-6.5 items-center rounded-sm border border-border bg-panel text-10 whitespace-nowrap text-dim';
 const TRACE_MODE = 'inline-flex min-h-6.5 items-center gap-0.75 border-border px-1.5 not-first:border-l';
 // Each column runs on by itself, so that a short section does not leave a hole beside a long one.
 const COLUMN = 'flex min-w-0 flex-col gap-4';
-
-const focusableSelector = [
-  'button:not([disabled])',
-  '[href]',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
 
 function Key({ children, label }: { children: React.ReactNode; label?: string }) {
   return <Kbd className="min-h-5 min-w-5" aria-label={label}>{children}</Kbd>;
@@ -74,78 +59,17 @@ function ControlGroup({ title, children }: { title: string; children: React.Reac
   );
 }
 
-export function ControlsHelpModal({ open, editingMode = null, onClose, returnFocusRef }: ControlsHelpModalProps) {
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const dialog = dialogRef.current;
-    const returnFocusTarget = returnFocusRef.current;
-    if (!dialog) return;
-
-    const focusInitial = window.requestAnimationFrame(() => {
-      dialog.querySelector<HTMLElement>(focusableSelector)?.focus();
-    });
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-
-      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector));
-      if (!focusable.length) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.cancelAnimationFrame(focusInitial);
-      window.removeEventListener('keydown', handleKeyDown);
-      returnFocusTarget?.focus();
-    };
-  }, [open, onClose, returnFocusRef]);
-
-  if (!open) return null;
-
+// Toolbar button plus the dialog it opens.
+export function ControlsHelpModal({ editingMode }: { editingMode: ControlsEditingMode }) {
   const wide = editingMode === 'sticker' || editingMode === 'graph';
 
   return (
-    <div
-      className={DIALOG_VIEWPORT}
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        className={cn(DIALOG_SURFACE, wide && 'w-[min(620px,100%)]')}
-        data-slot="controls-help"
-        role="dialog"
-        aria-modal="true"
-        data-camera-input-suspended=""
-        aria-labelledby="controls-help-title"
-        tabIndex={-1}
-      >
-        <DialogHeader>
-          <h2 id="controls-help-title" className={DIALOG_TITLE}>Controls</h2>
-          <DialogCloseButton aria-label="Close controls" onClick={onClose} />
-        </DialogHeader>
-
+    <Dialog>
+      <DialogTrigger title="Controls" aria-label="Open controls reference" render={<ToolbarButton />}>
+        <HelpCircle size={15} />
+      </DialogTrigger>
+      {/* aria-modal is what the editors' and the board's shortcuts look for; Base UI leaves it out. */}
+      <DialogPopup title="Controls" closeLabel="Close controls" surfaceClassName={wide ? 'w-[min(620px,100%)]' : undefined} aria-modal="true" data-camera-input-suspended="">
         <DialogBody
           className={cn('group', wide ? 'grid grid-cols-2 gap-x-7 gap-y-4 max-[620px]:grid-cols-1' : 'flex flex-col gap-4.5')}
           data-mode={editingMode ?? 'camera'}
@@ -371,7 +295,7 @@ export function ControlsHelpModal({ open, editingMode = null, onClose, returnFoc
         </DialogBody>
 
         {!editingMode && !TOUCH_ONLY_DEVICE && <p className="m-0 hidden border-t border-border px-4 py-2.5 text-11 leading-[1.4] text-dim mobile:block">Advanced camera requires a keyboard and mouse.</p>}
-      </div>
-    </div>
+      </DialogPopup>
+    </Dialog>
   );
 }

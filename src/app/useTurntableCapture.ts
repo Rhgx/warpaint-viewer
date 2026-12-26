@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StatClockSetting } from '../data/statClock';
-import type { ControlsState } from '../viewer/controls';
-import type { TurntableFormat } from '../export/turntable.worker';
+import type { ControlsState, TurntableFormat } from '../viewer/controls';
 import { formatSize } from '../ui/common/formatSize';
 import { TURNTABLE_FORMATS } from '../export/turntableFormats';
 import { supportedTurntableFormats } from '../hooks/useScreenshotActions';
@@ -54,7 +53,7 @@ function turntableToast(status: TurntableStatus | null, since: { at: number; don
 interface UseTurntableCaptureOptions {
   turntableFormat: TurntableFormat;
   patch: (p: Partial<ControlsState>) => void;
-  onSaveTurntable: (onStatus: (status: TurntableStatus) => void, signal?: AbortSignal) => Promise<void>;
+  onSaveTurntable: (onStatus: (status: TurntableStatus) => void, signal?: AbortSignal) => Promise<boolean>;
   /** The first weapon has painted (or boot finished without one). */
   bootReady: boolean;
   // The rest only feed the abort-on-change effect below.
@@ -123,24 +122,28 @@ export function useTurntableCapture({
   // Set at the first frame, so setup time does not skew the remaining-time estimate.
   const turntableProgressStartRef = useRef<{ at: number; done: number } | null>(null);
 
+  /** Resolves to whether a file was saved; the toast says why not. */
   const startTurntableCapture = useCallback(async () => {
+    // A retry from the toast leaves Save enabled, and a second capture would take over the first one's controller.
+    if (turntableCaptureControllerRef.current) return false;
     const controller = new AbortController();
     turntableCaptureControllerRef.current = controller;
     try {
-      await onSaveTurntable((status) => {
+      return await onSaveTurntable((status) => {
         if (status.phase !== 'rendering' || status.done === 0) turntableProgressStartRef.current = null;
         else turntableProgressStartRef.current ??= { at: performance.now(), done: status.done };
         setTurntableStatus(status);
       }, controller.signal);
     } finally {
-      if (turntableCaptureControllerRef.current === controller) turntableCaptureControllerRef.current = null;
+      turntableCaptureControllerRef.current = null;
     }
   }, [onSaveTurntable]);
 
   // Rebuilt only when the button behaviour changes, not on every progress update.
   const turntableStopReason = turntableStatus?.phase === 'stopped' ? turntableStatus.reason : null;
   const turntableCaptureActions = useMemo(() => {
-    if (turntableStatus?.phase === 'rendering' || turntableStatus?.phase === 'finishing') {
+    // No Cancel while finishing: every frame is rendered and the file is about to download.
+    if (turntableStatus?.phase === 'rendering') {
       return [{ label: 'Cancel', onClick: (): void => turntableCaptureControllerRef.current?.abort(TURNTABLE_CANCELLED) }];
     }
     // Cancelled captures get no retry; interrupted or failed ones do.

@@ -36,7 +36,7 @@ export const LayoutsSection = memo(function LayoutsSection({ board, layouts, fea
     setSeenReset(pickerReset);
     setAppliedId(null);
   }
-  const applied = appliedId && FEATURE_LAYOUTS.has(appliedId) ? layouts.find((layout) => layout.id === appliedId) : undefined;
+  const applied = layouts.find((layout) => layout.id === appliedId);
   const featured = applied?.rows[0]?.[0]?.weaponKey;
   const reapply = (pick: FeaturePick) => {
     const layout = applied && onFeature(pick, applied.id);
@@ -85,8 +85,6 @@ export const LayoutsSection = memo(function LayoutsSection({ board, layouts, fea
     </Section>
   );
 });
-
-const FEATURE_LAYOUTS = new Set(['wears', 'teams']);
 
 /** A new weapon for the wears, or the weapons RED and BLU pair up. */
 export type FeaturePick = { weapon?: string; pairs?: readonly string[] };
@@ -158,10 +156,9 @@ function LayoutSketch({ rows }: { rows: LayoutRows }) {
           const length = Math.min(pitch * 0.7, SKETCH.width * 0.6);
           const thickness = Math.min(4, (SKETCH.height / (rows.length + 1)) * 0.55);
           const x = pitch * (index + 0.5);
-          const team = mixedTeams ? slot.paint.team : null;
           return (
             <rect className="fill-dim data-[team=blu]:fill-blu data-[team=red]:fill-red" key={`${rowIndex}-${index}`} x={x - length / 2} y={y - thickness / 2} width={length} height={thickness} rx={1}
-              data-team={team ?? undefined} />
+              data-team={mixedTeams ? slot.paint.team : undefined} />
           );
         });
       })}

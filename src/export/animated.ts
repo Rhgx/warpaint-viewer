@@ -10,22 +10,21 @@ import {
   VideoSample,
   VideoSampleSource,
 } from 'mediabunny';
-import { pngChunk, zlibCompress } from '../source/png';
+import { concat, pngChunk, zlibCompress } from '../source/png';
 import type { TurntableQuality } from '../viewer/controls';
 import { TOUCH_ONLY_DEVICE } from '../device';
 
 /** Frame encoder contract shared with GifEncoder. */
 export interface AnimationEncoder {
   addFrame(rgba: Uint8Array): void | Promise<void>;
-  finish(): Uint8Array | Promise<Uint8Array>;
+  finish(): Uint8Array<ArrayBuffer> | Promise<Uint8Array<ArrayBuffer>>;
 }
 
 const ascii = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0));
 
 /**
  * Frames a platform encoder may work on at once; results stay in frame order. Phones hold
- * two snapshots instead of four. In the encoder worker TOUCH_ONLY_DEVICE reads false, so
- * there the page's own in-flight limit bounds the frames.
+ * two only for WebP, which encodes on the page: TOUCH_ONLY_DEVICE reads false in the encoder worker.
  */
 const FRAMES_IN_FLIGHT = TOUCH_ONLY_DEVICE ? 2 : 4;
 
@@ -48,16 +47,6 @@ class FramePipeline<T> {
   all(): Promise<T[]> {
     return Promise.all(this.results);
   }
-}
-
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
 }
 
 /** Paeth-filtered scanlines, which deflate far better than raw rows. */
@@ -99,7 +88,7 @@ export class ApngEncoder implements AnimationEncoder {
     return this.frames.add(zlibCompress(paethScanlines(rgba, this.width, this.height)));
   }
 
-  async finish(): Promise<Uint8Array> {
+  async finish() {
     const { width, height, fps } = this;
     const frames = await this.frames.all();
     const header = new Uint8Array(13);
@@ -211,7 +200,7 @@ export class WebpEncoder implements AnimationEncoder {
     return riffChunk('ANMF', concat([header, ...image]));
   }
 
-  async finish(): Promise<Uint8Array> {
+  async finish() {
     const frames = await this.frames.all();
     // VP8X: animation (and alpha) flags plus canvas size; ANIM: transparent
     // background, loop forever.
@@ -287,7 +276,6 @@ export function rgbaToI420(rgba: Uint8Array, width: number, height: number): Uin
   return out;
 }
 
-/** Can this context encode H.264? */
 export async function canEncodeMp4(): Promise<boolean> {
   return canEncodeVideo('avc', { width: 640, height: 480, quality: MP4_QUALITY.high, ...MP4_ENCODING });
 }
@@ -341,7 +329,7 @@ export class Mp4Encoder implements AnimationEncoder {
     }
   }
 
-  async finish(): Promise<Uint8Array> {
+  async finish() {
     await this.output.finalize();
     const buffer = this.output.target.buffer;
     if (!buffer) throw new Error('The MP4 writer produced no file');

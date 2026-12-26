@@ -65,7 +65,7 @@ async function loadMap(ref: string, wrap: THREE.Wrapping): Promise<THREE.Texture
   return texture;
 }
 
-// Shared by every renderer and never freed: the whole set is smaller than one weapon's maps.
+// Loaded once and kept for every renderer: the whole set is smaller than one weapon's maps.
 let sharedAssets: Promise<SharedAssets> | null = null;
 const teamMaps = new Map<StatClockTeam, Promise<TeamMaps>>();
 
@@ -135,6 +135,8 @@ export class StatClock {
   #onBone = false;
   #onViewmodel = false;
   #built: BuiltClock | null = null;
+  /** The shared geometry and maps this clock has drawn with. */
+  readonly #drawnAssets = new Set<THREE.BufferGeometry | THREE.Texture>();
   #request = 0;
   #disposed = false;
   ready: Promise<void> = Promise.resolve();
@@ -189,6 +191,8 @@ export class StatClock {
     built.group.removeFromParent();
     for (const material of built.materials) material.dispose();
     for (const digit of built.digits) digit.dispose();
+    // Each renderer that drew them listens for this, and stays in memory until it comes. Any still in use uploads them again.
+    for (const asset of this.#drawnAssets) asset.dispose();
     this.#built = null;
   }
 
@@ -228,6 +232,7 @@ export class StatClock {
     const { group } = built;
     built.body.map = maps.body;
     built.face.map = maps.face;
+    this.#drawnAssets.add(maps.body).add(maps.face);
     built.digits.forEach((digit, index) => {
       digit.offset.y = dialFrame(wanted.kills, index) / assets.data.dial.frames;
     });
@@ -274,6 +279,7 @@ export class StatClock {
       view.needsUpdate = true;
       return view;
     });
+    this.#drawnAssets.add(lightwarp).add(lines);
     const group = new THREE.Group();
     group.name = 'stat-clock';
     group.visible = false;
@@ -287,6 +293,7 @@ export class StatClock {
       } else if (materialName.endsWith('_happy')) {
         material = face.material;
       }
+      this.#drawnAssets.add(geometry);
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = !!this.#host.castShadow;
       mesh.receiveShadow = !!this.#host.castShadow;

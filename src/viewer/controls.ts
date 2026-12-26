@@ -9,7 +9,6 @@ import type { CustomLightingRig } from './lighting/customLightingModel';
 const LIGHTING_STORAGE_KEY = 'warpaint-viewer.custom-lighting';
 
 export function loadCustomLighting(): CustomLightingRig {
-  if (typeof window === 'undefined') return createDefaultCustomLightingRig();
   try {
     const raw = window.localStorage.getItem(LIGHTING_STORAGE_KEY);
     return raw ? validateCustomLightingRig(JSON.parse(raw)) : createDefaultCustomLightingRig();
@@ -19,9 +18,8 @@ export function loadCustomLighting(): CustomLightingRig {
 }
 
 export function saveCustomLighting(rig: CustomLightingRig): void {
-  if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LIGHTING_STORAGE_KEY, JSON.stringify(validateCustomLightingRig(rig)));
+    window.localStorage.setItem(LIGHTING_STORAGE_KEY, JSON.stringify(rig));
   } catch {
     // Storage can be unavailable in private browsing or embedded contexts.
   }

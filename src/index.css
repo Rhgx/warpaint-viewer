@@ -43,7 +43,7 @@
   --color-graph-texture: var(--graph-type-texture);
   --color-graph-mask: var(--graph-type-mask);
 
-  /* The sizes old CSS really uses, named by their pixels. Register a new one in cn.ts too. */
+  /* Text sizes, named by their pixels. Register a new one in cn.ts too. */
   --text-*: initial;
   --text-8_5: 8.5px;
   --text-8: 8px;
@@ -122,7 +122,7 @@
   }
 }
 
-/* The same test as device.ts and the old touch rules. */
+/* The same test as device.ts. */
 @custom-variant touch (@media (hover: none) and (pointer: coarse));
 
 /* The page layout's breakpoints. Docked overlaps mobile and comes first, so mobile wins. Desktop is exactly not mobile. */
@@ -328,12 +328,7 @@
   z-index: 2;
   width: 32px;
   height: 32px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
   transform: scale(var(--sticker-control-scale, 1));
-  transform-origin: center;
   touch-action: none;
   &::before {
     content: '';
@@ -398,7 +393,6 @@ html,
 body,
 #root {
   height: 100%;
-  margin: 0;
 }
 
 body {

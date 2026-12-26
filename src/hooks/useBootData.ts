@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { loadDataSource } from '../data/loader';
 import { supportsStatClock } from '../data/statClock';
 import type { DataSource } from '../data/loader';
 import type { ControlsState } from '../viewer/controls';
-import { decodeShareState, parseUrlState, serializeUrlState, type ParsedUrlState } from '../urlState';
+import { decodeShareHash, parseUrlState, serializeUrlState, type ParsedUrlState } from '../urlState';
 import { isCustomKitId } from '../protodefs/types';
 
 export interface BootState {
@@ -15,13 +15,8 @@ const DEFAULT_WEAPON_KEY = 'c_rocketlauncher';
 const URL_SYNC_DEBOUNCE_MS = 300;
 
 export function randomSeed(): string {
-  if (globalThis.crypto?.getRandomValues) {
-    const words = globalThis.crypto.getRandomValues(new Uint32Array(2));
-    return ((BigInt(words[0]) << 32n) | BigInt(words[1])).toString();
-  }
-  const hi = BigInt(Math.floor(Math.random() * 0x100000000));
-  const lo = BigInt(Math.floor(Math.random() * 0x100000000));
-  return ((hi << 32n) | lo).toString();
+  const words = crypto.getRandomValues(new Uint32Array(2));
+  return ((BigInt(words[0]) << 32n) | BigInt(words[1])).toString();
 }
 
 interface UseBootDataOptions {
@@ -33,10 +28,6 @@ interface UseBootDataOptions {
 }
 
 export function useBootData({ state, setState, selectedKitId, setSelectedKitId, setError }: UseBootDataOptions) {
-  // The URL-sync effect must wait for the boot effect to apply the URL selection,
-  // or it would overwrite the incoming URL with placeholder defaults.
-  const bootSelectionAppliedRef = useRef(false);
-
   const [data, setData] = useState<DataSource | null>(null);
   const [boot, setBoot] = useState<BootState>({ progress: 4, label: 'Loading catalog…' });
 
@@ -84,7 +75,6 @@ export function useBootData({ state, setState, selectedKitId, setSelectedKitId, 
         // The URL applies only on top of catalog defaults; each param is optional and falls back if invalid.
         const url = parseUrlState(window.location.search, window.location.hash);
         applyUrlSelection(ds, url, false);
-        bootSelectionAppliedRef.current = true;
       })
       .catch((e) => setError(String(e)));
     return () => {
@@ -96,12 +86,8 @@ export function useBootData({ state, setState, selectedKitId, setSelectedKitId, 
   useEffect(() => {
     if (!data) return;
     const onHashChange = () => {
-      const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-      const shared = fragment.get('v');
-      if (!shared) return;
-      const decoded = decodeShareState(shared);
-      if (!decoded) return;
-      applyUrlSelection(data, decoded, true);
+      const decoded = decodeShareHash(window.location.hash);
+      if (decoded) applyUrlSelection(data, decoded, true);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -111,7 +97,7 @@ export function useBootData({ state, setState, selectedKitId, setSelectedKitId, 
   // Mirror shareable state into the URL (debounced, no navigation) so views can be copied.
   // Waits for boot, or it would overwrite incoming params with defaults.
   useEffect(() => {
-    if (!bootSelectionAppliedRef.current) return;
+    if (!data) return;
     const handle = window.setTimeout(() => {
       const urlState = serializeUrlState(window.location.search, {
         // Imported definitions live only in memory, so their ids would not resolve in a shared link.
@@ -133,7 +119,7 @@ export function useBootData({ state, setState, selectedKitId, setSelectedKitId, 
     }, URL_SYNC_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
   }, [
-    selectedKitId, state.weaponKey, state.seed, state.wearIndex, state.team,
+    data, selectedKitId, state.weaponKey, state.seed, state.wearIndex, state.team,
     state.sheen, state.unusual, state.preset, state.projection, state.fov, statClock,
   ]);
 

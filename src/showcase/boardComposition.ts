@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 
-import { LAYOUT_SCALE, type BoardLayoutHost } from './boardLayout';
+import { LAYOUT_SCALE, hangs, measureUnflipped, placeItem, type BoardLayoutHost } from './boardLayout';
 import { BOARD_HEIGHT, BOARD_WIDTH, GRID_CELL, LOGO_SPACE } from './boardMetrics';
-import { HANGING_PARTS } from './poseRigs';
 import type { ItemRuntime } from './showcaseTypes';
 import { FACES_RIGHT, restingRoll, shownSideFlip } from './weaponGeometry';
 
@@ -71,15 +70,9 @@ function flippedToFace(runtime: ItemRuntime, towards: 'left' | 'right'): boolean
 export function compose(host: BoardLayoutHost, weapons: ItemRuntime[], logoSpace: boolean): void {
   const cell = GRID_CELL[host.grid()];
   const gap = (host.keepApart() ? host.spacing() + 1 : 1) * cell;
-  const hangs = (runtime: ItemRuntime) => runtime.item.weaponKey in HANGING_PARTS && !runtime.item.part;
 
   // Measured unflipped at 100%. Height leaves out a hanging piece, which runs off the bottom.
-  for (const runtime of weapons) {
-    Object.assign(runtime.item, { roll: restingRoll(runtime.item.weaponKey, runtime.item.part), tilt: 0, turn: 0, scale: 1, flipped: false });
-    const hanging = HANGING_PARTS[runtime.item.weaponKey];
-    if (hanging && !runtime.item.part) runtime.item.pose = { ...runtime.item.pose, ...hanging.pose };
-    host.reshape(runtime);
-  }
+  measureUnflipped(host, weapons);
   const outline = (runtime: ItemRuntime) => {
     const footprint = runtime.footprint;
     if (!footprint) return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
@@ -196,15 +189,7 @@ export function compose(host: BoardLayoutHost, weapons: ItemRuntime[], logoSpace
         const y = hangs(runtime)
           ? Math.round((-BOARD_HEIGHT / 2 + gap - box.minY) / cell) * cell
           : Math.round((centerY - (box.minY + box.maxY) / 2) / cell) * cell;
-        // Rounding to the grid can still bring two weapons a cell too close.
-        const spot = host.problemAt(runtime.item.id, x, y) ? host.nearestFreeSpot(runtime.item.id, x, y, 4) ?? { x, y } : { x, y };
-        runtime.item.x = spot.x;
-        runtime.item.y = spot.y;
-        runtime.root.visible = true;
-        if (!runtime.root.parent) host.scene.add(runtime.root);
-        host.applyTransform(runtime);
-        host.rememberValid(runtime);
-        host.appendItem(runtime.item);
+        placeItem(host, runtime, x, y);
       });
     });
   }

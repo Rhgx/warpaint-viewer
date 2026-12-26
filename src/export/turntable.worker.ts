@@ -4,8 +4,6 @@ import { ApngEncoder, Mp4Encoder, type AnimationEncoder } from './animated';
 import { buildPalette, GifEncoder } from './gif';
 import type { TurntableFormat, TurntableQuality } from '../viewer/controls';
 
-export type { TurntableFormat };
-
 // Streaming protocol: `start` picks the encoder (GIF fits its palette to the
 // sample frames), each `frame` is encoded on arrival and acknowledged (the
 // sender throttles on acks), `finish` returns the file.
@@ -55,7 +53,7 @@ async function handle(request: TurntableWorkerRequest) {
     reply({ type: 'ack' });
     return;
   }
-  const bytes = await (await encoder).finish() as Uint8Array<ArrayBuffer>;
+  const bytes = await (await encoder).finish();
   encoder = null;
   reply({ type: 'done', bytes }, [bytes.buffer]);
 }

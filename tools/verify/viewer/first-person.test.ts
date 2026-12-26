@@ -11,6 +11,8 @@ import { FishBonePhysics } from '../../../src/viewer/firstPerson/fishPhysics';
 import { advanceTimeline, createTimeline, locateOnTimeline, timelineBoundaries } from '../../../src/viewer/firstPerson/animationTimeline';
 import { firstPersonAnimationGroups, formatPlaybackTime } from '../../../src/ui/stage/firstPersonAnimations';
 
+const manifest: ViewmodelManifest = JSON.parse(fs.readFileSync('public/data/viewmodels/manifest.json', 'utf8'));
+
 interface GlbDocument {
   materials: { name: string }[];
   animations?: { name: string }[];
@@ -47,7 +49,6 @@ function uvSet(file: string, paintMaterials: string[]): Set<string> {
 test('first-person assets cover every paintable weapon, retain UVs, and contain every selectable animation', () => {
   const data = path.resolve('public/data');
   const catalog: { weapons: { key: string; model: string }[] } = JSON.parse(fs.readFileSync(path.join(data, 'manifest.json'), 'utf8'));
-  const manifest: ViewmodelManifest = JSON.parse(fs.readFileSync(path.join(data, 'viewmodels/manifest.json'), 'utf8'));
   const armsByKey = new Map<string, GlbDocument>();
   for (const weapon of catalog.weapons.filter(entry => entry.key !== 'paintkit_tool')) {
     const views = manifest.weapons.filter(entry => entry.weaponKey === weapon.key);
@@ -69,7 +70,7 @@ test('first-person assets cover every paintable weapon, retain UVs, and contain 
       const options = firstPersonAnimationGroups(view.clips, view.weaponKey).flatMap(group => group.options);
       const expectedClips = Object.entries(view.clips)
         .filter(([key]) => key !== 'ACT_VM_PULLBACK' || view.weaponKey === 'c_demo_cannon' || view.weaponKey === 'c_stickybomb_launcher')
-        .flatMap(([, value]) => Array.isArray(value) ? value : [value]);
+        .flatMap(([, value]) => value);
       assert.deepEqual(options.flatMap(option => option.clips).sort(), expectedClips.sort(), 'every variant is selectable');
       assert.equal(new Set(options.map(option => option.id)).size, options.length, 'selection identities are unique');
       for (const clip of options.flatMap(option => option.clips)) assert.ok(names.has(clip), `${view.weaponKey}/${view.class}: ${clip} exists`);
@@ -80,47 +81,46 @@ test('first-person assets cover every paintable weapon, retain UVs, and contain 
 test('animation groups label alternate takes and retain unfamiliar activities', () => {
   const groups = firstPersonAnimationGroups({
     ACT_VM_HITCENTER: ['swing_a', 'swing_b', 'swing_c'],
-    ACT_VM_IDLE: 'idle',
+    ACT_VM_IDLE: ['idle'],
     ACT_NEW_ACTION: ['new_action'],
   });
   assert.deepEqual(groups.map(group => group.label), ['Basic', 'Attack', 'Other']);
   assert.deepEqual(groups[1].options.map(option => option.label), ['Swing 1', 'Swing 2', 'Swing 3']);
   assert.equal(groups[2].options[0].label, 'New Action');
   assert.deepEqual(firstPersonAnimationGroups({}), []);
-  assert.deepEqual(firstPersonAnimationGroups({ ACT_VM_PULLBACK: 'charge' }, 'c_grenadelauncher'), []);
-  assert.equal(firstPersonAnimationGroups({ ACT_VM_PULLBACK: 'charge' }, 'c_demo_cannon')[0]?.options[0]?.label, 'Charge');
-  assert.equal(firstPersonAnimationGroups({ ACT_VM_PULLBACK: 'charge' }, 'c_stickybomb_launcher')[0]?.options[0]?.label, 'Charge');
+  assert.deepEqual(firstPersonAnimationGroups({ ACT_VM_PULLBACK: ['charge'] }, 'c_grenadelauncher'), []);
+  assert.equal(firstPersonAnimationGroups({ ACT_VM_PULLBACK: ['charge'] }, 'c_demo_cannon')[0]?.options[0]?.label, 'Charge');
+  assert.equal(firstPersonAnimationGroups({ ACT_VM_PULLBACK: ['charge'] }, 'c_stickybomb_launcher')[0]?.options[0]?.label, 'Charge');
 });
 
 test('start, loop and end clips merge into one entry, and nothing else does', () => {
-  const options = (clips: Record<string, string | string[]>) => firstPersonAnimationGroups(clips).flatMap(group => group.options);
-  const inspect = { ACT_VM_INSPECT_START: 'start', ACT_VM_INSPECT_IDLE: ['loop'], ACT_VM_INSPECT_END: 'end' };
+  const options = (clips: Record<string, string[]>) => firstPersonAnimationGroups(clips).flatMap(group => group.options);
+  const inspect = { ACT_VM_INSPECT_START: ['start'], ACT_VM_INSPECT_IDLE: ['loop'], ACT_VM_INSPECT_END: ['end'] };
   assert.deepEqual(options(inspect), [{ id: 'ACT_VM_INSPECT_IDLE:0', clips: ['start', 'loop', 'end'], group: 'Basic', label: 'Inspect' }]);
   assert.deepEqual(
-    options({ ACT_RELOAD_START: 'a', ACT_VM_RELOAD: 'b', ACT_RELOAD_FINISH: 'c' }),
+    options({ ACT_RELOAD_START: ['a'], ACT_VM_RELOAD: ['b'], ACT_RELOAD_FINISH: ['c'] }),
     [{ id: 'ACT_VM_RELOAD:0', clips: ['a', 'b', 'c'], group: 'Basic', label: 'Reload' }],
   );
   assert.deepEqual(
-    options({ ACT_BACKSTAB_VM_UP: 'a', ACT_BACKSTAB_VM_IDLE: 'b', ACT_BACKSTAB_VM_DOWN: 'c' }),
+    options({ ACT_BACKSTAB_VM_UP: ['a'], ACT_BACKSTAB_VM_IDLE: ['b'], ACT_BACKSTAB_VM_DOWN: ['c'] }),
     [{ id: 'ACT_BACKSTAB_VM_IDLE:0', clips: ['a', 'b', 'c'], group: 'Special', label: 'Backstab' }],
   );
-  assert.deepEqual(options({ ACT_VM_RELOAD: 'mag' }), [{ id: 'ACT_VM_RELOAD:0', clips: ['mag'], group: 'Basic', label: 'Reload' }], 'a Reload with no start or end loops on its own');
-  assert.deepEqual(options({ ACT_VM_RELOAD: 'b', ACT_RELOAD_START: 'a' }).map(option => option.label), ['Reload Start', 'Reload'], 'a partial sequence stays apart');
+  assert.deepEqual(options({ ACT_VM_RELOAD: ['mag'] }), [{ id: 'ACT_VM_RELOAD:0', clips: ['mag'], group: 'Basic', label: 'Reload' }], 'a Reload with no start or end loops on its own');
+  assert.deepEqual(options({ ACT_VM_RELOAD: ['b'], ACT_RELOAD_START: ['a'] }).map(option => option.label), ['Reload Start', 'Reload'], 'a partial sequence stays apart');
   assert.deepEqual(
-    options({ ACT_MP_ATTACK_STAND_PREFIRE: 'up', ACT_VM_SECONDARYATTACK: 'spin', ACT_MP_ATTACK_STAND_POSTFIRE: 'down' }).map(option => option.label),
+    options({ ACT_MP_ATTACK_STAND_PREFIRE: ['up'], ACT_VM_SECONDARYATTACK: ['spin'], ACT_MP_ATTACK_STAND_POSTFIRE: ['down'] }).map(option => option.label),
     ['Secondary Attack', 'Spin Up', 'Spin Down'],
     'the minigun moves between its loops, so its clips stay apart',
   );
 
-  const manifest: ViewmodelManifest = JSON.parse(fs.readFileSync('public/data/viewmodels/manifest.json', 'utf8'));
-  const counts = { Inspect: 0, Reload: 0, Backstab: 0, 'plain Reload': 0 };
+  const counts: Record<string, number> = { Inspect: 0, Reload: 0, Backstab: 0, 'plain Reload': 0 };
   for (const weapon of manifest.weapons) {
     const groups = firstPersonAnimationGroups(weapon.clips, weapon.weaponKey);
     for (const group of groups) {
       assert.ok(group.options.length > 1 || group.options[0].label !== group.label, `${weapon.weaponKey}: no heading only repeats its one entry`);
     }
     for (const option of groups.flatMap(group => group.options)) {
-      if (option.clips.length === 3) counts[option.label as 'Inspect' | 'Reload' | 'Backstab'] += 1;
+      if (option.clips.length === 3) counts[option.label] += 1;
       if (option.clips.length === 1 && option.label === 'Reload') counts['plain Reload'] += 1;
     }
   }
@@ -245,7 +245,6 @@ test('bonemerge follows named arms bones and preserves unmatched child offsets',
 });
 
 test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s paused pose changes, and overlays remain correct', async weaponKey => {
-  const manifest: ViewmodelManifest = JSON.parse(fs.readFileSync('public/data/viewmodels/manifest.json', 'utf8'));
   const weapon = manifest.weapons.find(entry => entry.weaponKey === weaponKey);
   assert.ok(weapon);
   const preview = new FirstPersonPreview();
@@ -283,8 +282,7 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
       return hanging.matrixWorld.clone();
     };
     const clockAtStart = followsBone();
-    const animated = weapon.clips.ACT_VM_INSPECT_START;
-    preview.setAnimation(Array.isArray(animated) ? animated[0] : animated);
+    preview.setAnimation(weapon.clips.ACT_VM_INSPECT_START[0]);
     preview.update(0.5);
     assert.equal(preview.animationDelta, 0.5, 'the clock face runs on the time the animation moved');
     assert.ok(!followsBone().equals(clockAtStart), 'and moves with the animation');
@@ -308,8 +306,7 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
       const transform = new THREE.Matrix4();
       assert.equal(preview.resolveUnusualAnchor(0, attachment, transform), true);
       const before = attachment.pos.clone().applyMatrix4(transform);
-      const inspect = weapon.clips.ACT_VM_INSPECT_IDLE;
-      preview.setAnimation(Array.isArray(inspect) ? inspect[0] : inspect);
+      preview.setAnimation(weapon.clips.ACT_VM_INSPECT_IDLE[0]);
       preview.update(0.5);
       preview.resolveUnusualAnchor(0, attachment, transform);
       assert.ok(before.distanceTo(attachment.pos.clone().applyMatrix4(transform)) > 1, 'attachment follows the animated knife bone');
@@ -410,7 +407,7 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
     preview.update(0.05);
     assert.ok(preview.playbackPosition < 0.05, 'with looping on it wraps');
     assert.equal(preview.animationPlaying, true);
-    const [start, loop, end] = ['ACT_VM_INSPECT_START', 'ACT_VM_INSPECT_IDLE', 'ACT_VM_INSPECT_END'].map(key => [weapon.clips[key]].flat()[0]);
+    const [start, loop, end] = ['ACT_VM_INSPECT_START', 'ACT_VM_INSPECT_IDLE', 'ACT_VM_INSPECT_END'].map(key => weapon.clips[key][0]);
     preview.setAnimation(start, loop, end);
     assert.equal(preview.playbackPosition, 0, 'a new animation starts at the beginning');
     assert.ok(preview.playbackDuration > single, 'the timeline spans the whole sequence');
@@ -418,7 +415,6 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
     const range = preview.playbackLoopRange;
     assert.ok(range, 'a sequence marks the part that repeats');
     assert.deepEqual([range.start, range.end], [...preview.playbackMarkers], 'and its ticks sit at each end of it');
-    preview.setPlayback(false, false);
     preview.seek(range.end - 0.01);
     preview.update(0.05);
     assert.ok(preview.playbackPosition >= range.start && preview.playbackPosition < range.start + 0.1, 'looping returns to the start of the loop, not the intro');
@@ -434,18 +430,16 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
     preview.update(0);
     preview.setPlayback(true, false);
     const atStart = matrices();
-    const inspectClips = preview as unknown as { timeline: { durations: number[] } };
-    const [startLength, loopLength] = inspectClips.timeline.durations;
-    preview.seek(startLength + loopLength / 2);
+    preview.seek((range.start + range.end) / 2);
     preview.update(0);
     const midLoop = matrices();
     assert.notDeepEqual(midLoop, atStart, 'a scrub reaches into the loop');
     preview.setAnimation(start);
-    preview.seek(startLength);
+    preview.seek(range.start);
     preview.update(0);
     const startOnlyEnd = matrices();
     preview.setAnimation(start, loop, end);
-    preview.seek(startLength);
+    preview.seek(range.start);
     preview.update(0);
     assert.deepEqual(matrices(), startOnlyEnd, 'a boundary shows the end pose of the clip before it');
     preview.setPlayback(false, false);
@@ -471,7 +465,6 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
     assert.equal(arms.visible, true, 'hands can be restored');
     assert.equal(preview.hasSpinningBarrel, weaponKey === 'c_minigun');
     if (preview.hasSpinningBarrel) {
-      preview.setAnimation(weapon.activity);
       const barrel = overlay.skeleton.bones.find(bone => bone.name === 'barrel');
       assert.ok(barrel);
       const relativeBarrel = () => preview.weaponAnchor.clone().invert().multiply(barrel.matrixWorld);
@@ -495,8 +488,8 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
       assert.ok(chamber);
       const relativeChamber = () => preview.weaponAnchor.clone().invert().multiply(chamber.matrixWorld);
       const proceduralChamber = preview as unknown as { chamberAngle: number; chamberTarget: number };
-      const idle = Array.isArray(weapon.clips.ACT_VM_IDLE) ? weapon.clips.ACT_VM_IDLE[0] : weapon.clips.ACT_VM_IDLE;
-      const fire = Array.isArray(weapon.clips.ACT_VM_PRIMARYATTACK) ? weapon.clips.ACT_VM_PRIMARYATTACK[0] : weapon.clips.ACT_VM_PRIMARYATTACK;
+      const idle = weapon.clips.ACT_VM_IDLE[0];
+      const fire = weapon.clips.ACT_VM_PRIMARYATTACK[0];
       const reloadActivities = ['ACT_VM_RELOAD', 'ACT_RELOAD_START', 'ACT_RELOAD_FINISH'] as const;
       assert.ok(idle && fire);
       preview.setAnimation(idle); preview.update(0.5);
@@ -513,8 +506,7 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
       assert.ok(proceduralChamber.chamberAngle > firstFire, 'repeating fire advances the grenade launcher chamber again');
       const completedTarget = proceduralChamber.chamberTarget;
       for (const activity of reloadActivities) {
-        const reload = weapon.clips[activity];
-        const clip = Array.isArray(reload) ? reload[0] : reload;
+        const clip = weapon.clips[activity][0];
         assert.ok(clip, `${activity} exists`);
         preview.setAnimation(clip);
         assert.equal(proceduralChamber.chamberTarget, completedTarget, `${activity} preserves the chamber target`);
@@ -531,7 +523,6 @@ test.each(['c_minigun', 'c_holymackerel', 'c_knife', 'c_grenadelauncher'])('%s p
 });
 
 test('fish physics bends within authored limits, freezes, and resets', () => {
-  const manifest: ViewmodelManifest = JSON.parse(fs.readFileSync('public/data/viewmodels/manifest.json', 'utf8'));
   const fish = manifest.weapons.find(entry => entry.weaponKey === 'c_holymackerel');
   assert.equal(fish?.jiggleBones?.length, 4);
   const settings = fish?.jiggleBones?.[0];

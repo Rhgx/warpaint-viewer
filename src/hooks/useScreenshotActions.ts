@@ -67,7 +67,7 @@ function createWebpSession(
   };
   return {
     sink,
-    finish: async () => new Blob([await encoder!.finish() as Uint8Array<ArrayBuffer>], { type: TURNTABLE_FORMATS.webp.mime }),
+    finish: async () => new Blob([await encoder!.finish()], { type: TURNTABLE_FORMATS.webp.mime }),
     dispose: () => {},
   };
 }
@@ -108,7 +108,6 @@ function createTurntableSession(
     start: ({ width, height, fps }, samples) =>
       send({ type: 'start', format, width, height, fps, quality, samples }, samples.map((sample) => sample.buffer)),
     frame: async (rgba) => {
-      if (failure) throw failure;
       send({ type: 'frame', rgba }, [rgba.buffer]);
       sent++;
       await waitFor(() => sent - encoded < MAX_FRAMES_IN_FLIGHT);
@@ -140,13 +139,8 @@ export function useScreenshotActions({
   maxEdge: number;
   turntable: TurntableSettings;
 }) {
-  const slug = paintName
-    ? paintName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-    : '';
-  const baseName = `${slug || 'warpaint'}_${weaponKey}_seed${seed}`;
+  const slug = paintName?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'warpaint';
+  const baseName = `${slug}_${weaponKey}_seed${seed}`;
 
   const saveImage = useCallback(async () => {
     const viewer = viewerRef.current;
@@ -156,7 +150,8 @@ export function useScreenshotActions({
 
   const { turntableFormat, turntableProfiles, turntableTransparent, turntableColor } = turntable;
   const profile = turntableProfiles[turntableFormat];
-  // Reports through onStatus instead of throwing; aborting signal stops the capture with its reason.
+  // Reports through onStatus instead of throwing, and resolves to whether a file was saved.
+  // Aborting signal stops the capture with its reason.
   const saveTurntable = useCallback(async (onStatus: (status: TurntableStatus) => void, signal?: AbortSignal) => {
     const format = TURNTABLE_FORMATS[turntableFormat];
     const fps = turntablePlaybackFps(turntableFormat, profile.fps);
@@ -201,9 +196,11 @@ export function useScreenshotActions({
       // MP4 frames are padded to even dimensions for H.264.
       const pad = (value: number) => turntableFormat === 'mp4' ? value + (value & 1) : value;
       onStatus({ phase: 'saved', format: turntableFormat, bytes: file.size, width: pad(size.width), height: pad(size.height) });
+      return true;
     } catch (cause) {
       if (cause instanceof TurntableStoppedError) onStatus({ phase: 'stopped', reason: cause.message });
       else onStatus({ phase: 'failed', message: cause instanceof Error ? cause.message : String(cause) });
+      return false;
     } finally {
       session?.dispose();
     }

@@ -1,11 +1,10 @@
 import { Download, Move, Palette } from 'lucide-react';
 import { memo } from 'react';
 
-import { SelectField } from '../common/controls';
+import { exportHeight } from '../../showcase/boardMetrics';
+import { Row, SelectField } from '../common/controls';
 import { Slider } from '../primitives/Slider';
 import { Switch } from '../primitives/Switch';
-import type { ShowcaseBoard } from '../../showcase/ShowcaseBoard';
-import { Row } from '../common/controls';
 import { LightPad, Section, Segmented, SliderRow } from './ShowcaseControls';
 import {
   EXPORT_KEYS, LOOK_KEYS, OUTPUT_WIDTHS, PLACEMENT_KEYS, ROTATION_SNAPS, defaultsFor, settingsChanged, type ShowcaseSettings,
@@ -76,17 +75,12 @@ export const LookSection = memo(function LookSection({ settings, onChange: set }
   );
 });
 
-export const ExportSection = memo(function ExportSection({ board, settings, onChange: set }: SettingsSectionProps & {
-  board: ShowcaseBoard | null;
-}) {
+export const ExportSection = memo(function ExportSection({ settings, onChange: set }: SettingsSectionProps) {
   return (
     <Section title="Export" icon={Download} canReset={settingsChanged(settings, EXPORT_KEYS)} onReset={() => set(defaultsFor(EXPORT_KEYS))}>
       <Row label="Resolution">
         <SelectField value={String(settings.outputWidth)} onChange={(value) => set({ outputWidth: Number(value) })}
-          options={OUTPUT_WIDTHS.map((width) => {
-            const size = board?.outputSize(width) ?? { width, height: Math.round(width * 9 / 16) };
-            return { value: String(width), label: `${size.width} × ${size.height}` };
-          })} />
+          options={OUTPUT_WIDTHS.map((width) => ({ value: String(width), label: `${width} × ${exportHeight(width, settings.background)}` }))} />
       </Row>
     </Section>
   );

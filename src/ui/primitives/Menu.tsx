@@ -6,12 +6,10 @@ import { cn } from './cn';
 export const Menu = MenuPrimitive.Root;
 export const MenuTrigger = MenuPrimitive.Trigger;
 
-type PositionerProps = Pick<MenuPrimitive.Positioner.Props, 'side' | 'align' | 'sideOffset' | 'collisionPadding'>;
-
-export function MenuPopup({ className, side = 'bottom', align = 'center', sideOffset = 4, collisionPadding = 10, ...props }: MenuPrimitive.Popup.Props & PositionerProps) {
+export function MenuPopup({ className, align, ...props }: MenuPrimitive.Popup.Props & Pick<MenuPrimitive.Positioner.Props, 'align'>) {
   return (
     <MenuPrimitive.Portal>
-      <MenuPrimitive.Positioner className="z-1100" data-slot="menu-positioner" side={side} align={align} sideOffset={sideOffset} collisionPadding={collisionPadding}>
+      <MenuPrimitive.Positioner className="z-1100" data-slot="menu-positioner" align={align} sideOffset={4} collisionPadding={10}>
         <MenuPrimitive.Popup
           className={cn('min-w-42.5 rounded-md border border-strong bg-panel p-1 text-12 shadow-pop outline-none', className)}
           data-slot="menu-popup"
@@ -40,6 +38,6 @@ export function MenuItem({ className, variant, ...props }: MenuPrimitive.Item.Pr
   return <MenuPrimitive.Item className={cn(menuItemVariants({ variant }), className)} data-slot="menu-item" {...props} />;
 }
 
-export function MenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
-  return <MenuPrimitive.Separator className={cn('my-1 h-px bg-border', className)} data-slot="menu-separator" {...props} />;
+export function MenuSeparator() {
+  return <MenuPrimitive.Separator className="my-1 h-px bg-border" data-slot="menu-separator" />;
 }

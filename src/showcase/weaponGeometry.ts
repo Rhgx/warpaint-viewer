@@ -60,7 +60,7 @@ export function baseOrientation(weapon: WeaponEntry, size: THREE.Vector3): THREE
 }
 
 /** Skinned vertex positions in the space `toLocal` maps to, with one combined matrix per bone for speed. */
-export function posedPositions(mesh: THREE.Mesh, toLocal: THREE.Matrix4, used: Uint32Array | null = null): Float32Array {
+export function posedPositions(mesh: THREE.Mesh, toLocal: THREE.Matrix4, used: Uint32Array | null): Float32Array {
   const position = mesh.geometry.getAttribute('position');
   const count = used ? used.length : position.count;
   const out = new Float32Array(count * 3);

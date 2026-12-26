@@ -3,6 +3,7 @@
 // refined with k-means). A frame it fits badly gets a local palette that refits only the
 // entries it never uses, so stable colours stay exact. Each frame after the first covers only
 // its changed rectangle. Index 255 is transparent both for "unchanged" and for empty pixels.
+import { concat } from '../source/png';
 
 const TRANSPARENT = 255;
 const MAX_COLORS = 255; // index 255 is reserved for "unchanged since last frame"
@@ -408,15 +409,9 @@ class ByteWriter {
     this.bytes = [];
   }
 
-  concat(): Uint8Array {
+  concat() {
     this.flush();
-    const out = new Uint8Array(this.chunks.reduce((total, chunk) => total + chunk.length, 0));
-    let offset = 0;
-    for (const chunk of this.chunks) {
-      out.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return out;
+    return concat(this.chunks);
   }
 }
 
@@ -567,7 +562,7 @@ export class GifEncoder {
     this.push(frame, local);
   }
 
-  finish(): Uint8Array {
+  finish() {
     if (!this.pending) throw new Error('[warpaint-viewer] GIF needs at least one frame');
     // An empty frame flushes the last real one, which therefore leaves an empty
     // canvas for the loop restart.

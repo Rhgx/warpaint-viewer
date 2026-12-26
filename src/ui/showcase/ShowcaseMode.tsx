@@ -60,10 +60,6 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
     }
   }, [settings]);
   const rotationStep = settings.rotationSnap || 30;
-  const rotationStepRef = useRef(rotationStep);
-  useEffect(() => {
-    rotationStepRef.current = rotationStep;
-  }, [rotationStep]);
   // The board reads the latest paint inputs lazily, so it never needs rebuilding for them.
   const latest = useRef(props);
   useEffect(() => {
@@ -168,12 +164,11 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
       if (event.key === 'Escape' && !held) board.select(null);
       const { selectedIds } = board.getSnapshot();
       if (!held && selectedIds.length > 1) {
-        const step = rotationStepRef.current;
         const handled = (() => {
           switch (event.key.toLowerCase()) {
-            case 'e': board.rotateMany(selectedIds, -step); return true;
-            case 'q': board.rotateMany(selectedIds, step); return true;
-            case 'r': board.rotateMany(selectedIds, event.shiftKey ? step : -step); return true;
+            case 'e': board.rotateMany(selectedIds, -rotationStep); return true;
+            case 'q': board.rotateMany(selectedIds, rotationStep); return true;
+            case 'r': board.rotateMany(selectedIds, event.shiftKey ? rotationStep : -rotationStep); return true;
             case 'f': board.flipMany(selectedIds); return true;
             default: break;
           }
@@ -190,11 +185,10 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
         return;
       }
       if (!id) return;
-      const step = rotationStepRef.current;
       const key = event.key.toLowerCase();
       // E or R turns clockwise, Q or Shift+R counterclockwise, also while carrying.
       if (key === 'e' || key === 'q' || key === 'r') {
-        board.rotateBy(id, key === 'q' || (key === 'r' && event.shiftKey) ? step : -step);
+        board.rotateBy(id, key === 'q' || (key === 'r' && event.shiftKey) ? rotationStep : -rotationStep);
         event.preventDefault();
         return;
       }
@@ -236,7 +230,7 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keydown', onHistoryKey, { capture: true });
     };
-  }, [board]);
+  }, [board, rotationStep]);
 
   // Stable props keep the tray and settings sections from re-rendering on every drag frame.
   const trayWeapons = useMemo(() => (selectedKit
@@ -260,8 +254,14 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
     return () => window.clearTimeout(timer);
   }, [imageError]);
   const warning = snapshot.pending?.problem ? describeProblem(snapshot.pending.problem) : imageError;
+  // A slot can take seconds to load its models, and nothing may land on the board until it has.
+  // `inert` does not stop a drop on the window or a file picker already open, so addImage checks this itself.
+  const [restoring, setRestoring] = useState(false);
   const addImage = useCallback(async (file: File) => {
-    if (!board) return;
+    if (!board || restoring) {
+      setImageError(`Could not add ${file.name} while a board is loading. Try again once it has loaded.`);
+      return;
+    }
     setImageError(null);
     try {
       await board.addImage(file, file.name.replace(/\.[^.]+$/, ''));
@@ -269,20 +269,30 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
       console.error('[showcase] could not add the image', cause);
       setImageError(`Could not open ${file.name}`);
     }
-  }, [board]);
-  const { outputWidth } = settings;
-  const exportPng = useCallback(async () => {
-    if (board) downloadBlob(await board.exportPng(outputWidth), 'showcase.png');
-  }, [board, outputWidth]);
-  const copyPng = useCallback(async () => {
+  }, [board, restoring]);
+  const exportPng = async () => {
     if (!board) return;
-    const blob = await board.exportPng(outputWidth);
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-  }, [board, outputWidth]);
+    setImageError(null);
+    try {
+      downloadBlob(await board.exportPng(settings.outputWidth), 'showcase.png');
+    } catch (cause) {
+      console.error('[showcase] could not save the image', cause);
+      setImageError('Could not save the image');
+    }
+  };
+  const copyPng = async () => {
+    if (!board) return;
+    setImageError(null);
+    try {
+      const blob = await board.exportPng(settings.outputWidth);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    } catch (cause) {
+      console.error('[showcase] could not copy the image', cause);
+      setImageError('Could not copy the image');
+    }
+  };
   const changeSettings = useCallback((patch: Partial<ShowcaseSettings>) => setSettings((current) => ({ ...current, ...patch })), []);
-  // A slot can take seconds to load its models, and nothing may land on the board until it has.
-  const [restoring, setRestoring] = useState(false);
-  const restoreBoard = useCallback(async (items: readonly ShowcaseItem[], layout: AppliedLayout | null, sideEffect: BoardEditSideEffect) => {
+  const restoreBoard = async (items: readonly ShowcaseItem[], layout: AppliedLayout | null, sideEffect: BoardEditSideEffect) => {
     if (!board) return false;
     setRestoring(true);
     try {
@@ -294,13 +304,9 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
     } finally {
       setRestoring(false);
     }
-  }, [board]);
-  const replaceSettings = useCallback((next: ShowcaseSettings) => setSettings(next), []);
+  };
   // Set by the panel, which owns importing, for files dropped on the board.
   const importDropped = useRef<((file: File) => Promise<string | null>) | null>(null);
-  const registerImport = useCallback((importFile: (file: File) => Promise<string | null>) => {
-    importDropped.current = importFile;
-  }, []);
   const [dropping, setDropping] = useState<'image' | 'board' | null>(null);
   // On the whole window: a file dropped beside the board would otherwise make the browser navigate to it, losing the session.
   useEffect(() => {
@@ -329,7 +335,7 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
       }
       // Clearing the selection brings the panel's saved boards back, where the result is reported.
       board?.select(null);
-      void importDropped.current?.(file).then((problem) => setImageError(problem));
+      void importDropped.current?.(file).then(setImageError);
     };
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('dragleave', onDragLeave);
@@ -344,7 +350,7 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
   useEffect(() => {
     if (!droppedBoardFile || !board || !importDropped.current) return;
     onDroppedBoardFileTaken();
-    void importDropped.current(droppedBoardFile).then((problem) => setImageError(problem));
+    void importDropped.current(droppedBoardFile).then(setImageError);
   }, [board, droppedBoardFile, inspectorEl, onDroppedBoardFileTaken]);
 
   return (
@@ -370,7 +376,8 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
       <ShowcaseTray board={board} paint={trayPaint} weapons={trayWeapons} placedCounts={placedCounts} />
       {inspectorEl && createPortal(
         <ShowcasePanel board={board} manifest={manifest} paintkits={props.paintkits} snapshot={snapshot} selected={selected}
-          kit={selectedKit} paint={trayPaint} hasReplacedTextures={props.hasReplacedTextures} restoring={restoring} onRestore={restoreBoard} onReplaceSettings={replaceSettings} onRegisterImport={registerImport}
+          kit={selectedKit} paint={trayPaint} hasReplacedTextures={props.hasReplacedTextures} restoring={restoring} onRestore={restoreBoard} onReplaceSettings={setSettings}
+          onRegisterImport={(importFile) => { importDropped.current = importFile; }}
           settings={settings} onSettingsChange={changeSettings} rotationStep={rotationStep} />,
         inspectorEl,
       )}
@@ -427,9 +434,8 @@ function ShowcasePanel({ board, manifest, paintkits, kit, paint, hasReplacedText
   }, [kit, paint, wearCount, focus, pairs]);
   // Bumped to drop the Layouts section's picker, which belongs to the layout a saved board just replaced.
   const [pickerReset, setPickerReset] = useState(0);
-  const isKnownPaint = useCallback((kitId: number) => grades.has(kitId), [grades]);
   const saved = useSavedLayouts({
-    board, items: snapshot.items, settings, featured, pairs, isKnownPaint, wearCount, selectedPaint: kit, hasReplacedTextures,
+    board, items: snapshot.items, settings, featured, pairs, isKnownPaint: (kitId) => grades.has(kitId), wearCount, selectedPaint: kit, hasReplacedTextures,
     onSettingsChange: onReplaceSettings,
     onFeaturedChange: (weapon, nextPairs) => {
       setFeatured(weapon);
@@ -461,10 +467,10 @@ function ShowcasePanel({ board, manifest, paintkits, kit, paint, hasReplacedText
       <LayersSection board={board} manifest={manifest} items={snapshot.items} selectedIds={snapshot.selectedIds}
         problems={snapshot.problems} reorderable={!settings.keepApart} grades={grades} open={layersOpen} onOpenChange={setLayersOpen} />
       {selected?.image && board && (
-        <ImageSection board={board} item={selected} problem={problem ?? null} rotationSnap={settings.rotationSnap} rotationStep={rotationStep} />
+        <ImageSection board={board} item={selected} problem={problem} rotationSnap={settings.rotationSnap} rotationStep={rotationStep} />
       )}
       {selected && !selected.image && board && (
-        <WeaponSection board={board} item={selected} problem={problem ?? null} rotationSnap={settings.rotationSnap} rotationStep={rotationStep}
+        <WeaponSection board={board} item={selected} problem={problem} rotationSnap={settings.rotationSnap} rotationStep={rotationStep}
           kit={paintkits.find((kit) => kit.id === selected.paint.kitId) ?? null} wearNames={manifest.wearNames}
           poseHandles={settings.poseHandles} onPoseHandlesChange={setPoseHandles} />
       )}
@@ -479,7 +485,7 @@ function ShowcasePanel({ board, manifest, paintkits, kit, paint, hasReplacedText
           {board && <SavedLayoutsSection saved={saved} hasItems={snapshot.items.length > 0} open={savedOpen} onOpenChange={setSavedOpen} />}
           <PlacementSection settings={settings} onChange={onSettingsChange} />
           <LookSection settings={settings} onChange={onSettingsChange} />
-          <ExportSection board={board} settings={settings} onChange={onSettingsChange} />
+          <ExportSection settings={settings} onChange={onSettingsChange} />
         </>
       )}
     </div>

@@ -12,9 +12,13 @@ interface MobileTabStripProps {
 
 const TAB = 'flex flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 border-0 bg-transparent px-0 py-1.5 text-10 tracking-[0.2px] text-dim transition-fast aria-pressed:text-accent mobile-landscape:flex-row mobile-landscape:gap-1.5 mobile-landscape:py-0 mobile-landscape:text-11';
 
-export function MobileTabStrip({ mobilePanel, setMobilePanel }: MobileTabStripProps) {
-  const toggleMobilePanel = (panel: MobilePanel) => setMobilePanel((current) => (current === panel ? 'none' : panel));
+const TABS = [
+  { panel: 'catalog', icon: Palette, label: 'Warpaints' },
+  { panel: 'none', icon: Eye, label: 'Viewer' },
+  { panel: 'controls', icon: SlidersHorizontal, label: 'Controls' },
+] as const;
 
+export function MobileTabStrip({ mobilePanel, setMobilePanel }: MobileTabStripProps) {
   return (
     <>
       {/* Shown only behind the portrait catalog sheet; a tap above the
@@ -31,36 +35,19 @@ export function MobileTabStrip({ mobilePanel, setMobilePanel }: MobileTabStripPr
         className="fixed inset-x-0 bottom-0 z-60 hidden h-(--mobile-tabstrip-bottom) border-t border-border bg-panel pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] mobile:flex"
         aria-label="Panels"
       >
-        <button
-          type="button"
-          className={TAB}
-          data-slot="mobile-tab"
-          aria-pressed={mobilePanel === 'catalog'}
-          onClick={() => toggleMobilePanel('catalog')}
-        >
-          <Palette size={18} />
-          <span>Warpaints</span>
-        </button>
-        <button
-          type="button"
-          className={TAB}
-          data-slot="mobile-tab"
-          aria-pressed={mobilePanel === 'none'}
-          onClick={() => setMobilePanel('none')}
-        >
-          <Eye size={18} />
-          <span>Viewer</span>
-        </button>
-        <button
-          type="button"
-          className={TAB}
-          data-slot="mobile-tab"
-          aria-pressed={mobilePanel === 'controls'}
-          onClick={() => toggleMobilePanel('controls')}
-        >
-          <SlidersHorizontal size={18} />
-          <span>Controls</span>
-        </button>
+        {TABS.map(({ panel, icon: Icon, label }) => (
+          <button
+            key={panel}
+            type="button"
+            className={TAB}
+            data-slot="mobile-tab"
+            aria-pressed={mobilePanel === panel}
+            onClick={() => setMobilePanel((current) => (current === panel ? 'none' : panel))}
+          >
+            <Icon size={18} />
+            <span>{label}</span>
+          </button>
+        ))}
       </nav>
     </>
   );

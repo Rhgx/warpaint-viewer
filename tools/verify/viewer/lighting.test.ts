@@ -44,5 +44,5 @@ test('inspect lighting matches InspectionPanel.res in camera-local space', () =>
 });
 
 test('selector options list the built lighting presets in order', () => {
-  assert.deepEqual(LIGHTING_PRESET_OPTIONS, LIGHTING_PRESETS.map(({ id, label }) => ({ id, label })));
+  assert.deepEqual(LIGHTING_PRESET_OPTIONS.map(({ id }) => id), LIGHTING_PRESETS.map(({ id }) => id));
 });

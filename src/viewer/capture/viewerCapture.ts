@@ -102,9 +102,8 @@ export class ViewerCapture {
     this.host = host;
   }
 
-  // Renders at the viewport aspect with no background so the PNG keeps alpha. Numeric sizes
-  // and presets crop the same way, then resize to the longest-edge tier. The offscreen target
-  // leaves the live loop alone.
+  // Renders at the viewport aspect with no background so the PNG keeps alpha. Presets
+  // resize to their longest edge after the crop. The offscreen target leaves the live loop alone.
   //
   // toBlob() cannot encode this buffer: additive passes leave destination alpha untouched,
   // and its unpremultiply turns those bright pixels into garbage. PNG cannot hold additive
@@ -112,9 +111,10 @@ export class ViewerCapture {
   async captureScreenshot(size: number | ScreenshotSize): Promise<Blob> {
     // A lost context reads back as all zeros: an empty image, not an error.
     if (this.host.isContextLost()) throw new Error('The graphics context was lost; try again once the view reappears');
+    if (this.host.isTurntableCapturing()) throw new Error('A turntable capture is running');
     const w = this.host.canvas.clientWidth || 1;
     const h = this.host.canvas.clientHeight || 1;
-    // ponytail: cap the working target at an 8K pixel budget; tile the render
+    // Cap the working target at an 8K pixel budget; tile the render
     // if native 16K detail ever becomes a real requirement.
     const { width, height, paddingScale, outputMaxEdge } = fitScreenshotCapture(
       resolveScreenshotCapture(size, w, h),
@@ -287,9 +287,7 @@ export class ViewerCapture {
         ? Math.min(Math.round(TURNTABLE_SEAM_SECONDS * fps), Math.floor(frameCount / 4), Math.floor(TURNTABLE_SEAM_BUDGET_BYTES / (width * height * 8)))
         : 0;
       const render = () => {
-        // Other viewers share the particle scale uniform and may have drawn while we
-        // awaited the sink. three r185 re-resolves a multisampled target only after it is
-        // bound again, or repeated renders read back the first frame.
+        // Other viewers share this uniform and may have drawn while we awaited the sink.
         setParticlePointScale(viewH * renderScale);
         this.host.renderer.setRenderTarget(target);
         this.host.renderer.render(this.host.scene, camera);

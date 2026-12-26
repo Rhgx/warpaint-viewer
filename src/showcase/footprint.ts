@@ -96,7 +96,7 @@ export function refreshFootprint(runtime: ItemRuntime, cell: number, nextVersion
     }
   };
   projected.forEach((points, meshIndex) => {
-    const indices = cache.indices[meshIndex] ?? null;
+    const indices = cache.indices[meshIndex];
     const hanging = cache.hanging[meshIndex];
     const count = indices ? indices.length : points.length / 2;
     for (let corner = 0; corner + 2 < count; corner += 3) {
@@ -154,7 +154,7 @@ export function refreshFootprint(runtime: ItemRuntime, cell: number, nextVersion
   }
   runtime.footprint = {
     cells, solid, mask, maskWidth: width, maskHeight: height, originX, originY, width: cellsW * cell, height: cellsH * cell, minZ, maxZ,
-    body: Number.isFinite(body.minX) ? body : { minX, minY, maxX, maxY },
+    body,
     version: nextVersion(),
   };
 }

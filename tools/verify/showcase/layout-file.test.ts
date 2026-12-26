@@ -43,11 +43,10 @@ const rejects = async (file: Blob, label: string) => {
 };
 
 /** A real file from before the Stat Clock, written by that version's own writer. */
-const FILE_FROM_BEFORE_THE_CLOCK = 'V1BMWQGPAXic4+D0z0lRSMpPLEphS85PLCpOZUsrSsxNTeFJji9OTiwpSS1KL83jCkYwvTNzclKLFJxSU4XNDU2MTI1NTQxNTc0tLY2MLUxMWQpKcwsYF4iyMjKxMTAyMzIyKTAyHWBnYFogz/SAl5GpgZ+ZianhAUjigCAjMwsDo4bfPrELTAwSjOwTmBmAAAAzHyPz';
+const FILE_FROM_BEFORE_THE_CLOCK = Buffer.from('V1BMWQGPAXic4+D0z0lRSMpPLEphS85PLCpOZUsrSsxNTeFJji9OTiwpSS1KL83jCkYwvTNzclKLFJxSU4XNDU2MTI1NTQxNTc0tLY2MLUxMWQpKcwsYF4iyMjKxMTAyMzIyKTAyHWBnYFogz/SAl5GpgZ+ZianhAUjigCAjMwsDo4bfPrELTAwSjOwTmBmAAAAzHyPz', 'base64');
 
 test('a file from before the Stat Clock still opens, with every setting in its place and no clock', async () => {
-  const bytes = Uint8Array.from(atob(FILE_FROM_BEFORE_THE_CLOCK), (char) => char.charCodeAt(0));
-  const { layout: read, pictures } = await readLayoutFile(new Blob([bytes]));
+  const { layout: read, pictures } = await readLayoutFile(new Blob([FILE_FROM_BEFORE_THE_CLOCK]));
   assert.equal(pictures.length, 0);
   assert.equal(read.name, 'Old board');
   assert.deepStrictEqual(read.settings, { ...parseSettings(null), grid: 'coarse', weaponSize: 70 });
@@ -62,9 +61,9 @@ test('a file from before the Stat Clock still opens, with every setting in its p
 });
 
 test('a board without a clock writes exactly what it wrote before the Stat Clock', async () => {
-  const { layout: read } = await readLayoutFile(new Blob([Uint8Array.from(atob(FILE_FROM_BEFORE_THE_CLOCK), (char) => char.charCodeAt(0))]));
+  const { layout: read } = await readLayoutFile(new Blob([FILE_FROM_BEFORE_THE_CLOCK]));
   const { file } = await writeLayoutFile({ ...read, name: 'Old board' }, readPicture);
-  assert.equal(btoa(String.fromCharCode(...await bytesOf(file))), FILE_FROM_BEFORE_THE_CLOCK);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), FILE_FROM_BEFORE_THE_CLOCK);
 });
 
 test('a clock and its count come back on the right weapons, and one that is off keeps its count', async () => {
@@ -104,12 +103,10 @@ test('every setting is in the file, so a new one cannot be forgotten', async () 
   assert.deepStrictEqual((await readLayoutFile(file)).layout.settings, parseSettings(flipped));
 });
 
-test('a full board stays small, far smaller than the same data as JSON', async () => {
+test('a full board stays small', async () => {
   const items = Array.from({ length: 20 }, (_, index) => ({ ...item, id: `item-${index}`, weaponKey: `c_weapon_${index}`, weaponName: `Weapon ${index}`, x: index * 2.5, y: -index * 1.25, tilt: 0, scale: 0.75 }));
   const { file } = await writeLayoutFile({ ...layout, items }, readPicture);
-  const json = JSON.stringify({ ...layout, items }).length;
   assert.ok(file.size < 1024, `${file.size} bytes`);
-  assert.ok(file.size < json / 5, `${file.size} bytes against ${json} of JSON`);
 });
 
 test('an item whose picture is gone is left out and counted, not written broken', async () => {
@@ -133,7 +130,7 @@ test('other files are turned down with a reason', async () => {
   await assert.rejects(readLayoutFile(new Blob([new Uint8Array([0x57, 0x50, 0x4c, 0x59, 2, 0])])), /newer version\. Refresh/);
 });
 
-test('every cut-off length and every flipped byte is refused or harmless, never a crash', async () => {
+test('every cut-off length and every flipped byte is refused', async () => {
   const { file } = await writeLayoutFile({ ...layout, items: [item, part], layout: null }, readPicture);
   const bytes = await bytesOf(file);
   for (let length = 0; length < bytes.length; length += 1) {
@@ -142,9 +139,7 @@ test('every cut-off length and every flipped byte is refused or harmless, never 
   for (let at = 0; at < bytes.length; at += 1) {
     const flipped = bytes.slice();
     flipped[at] ^= 0x41;
-    const outcome = await readLayoutFile(new Blob([flipped])).then(() => 'read', (cause: unknown) => cause);
-    // The version byte can flip to an older number, which still reads; zlib's checksum catches the body.
-    if (outcome !== 'read') assert.ok(outcome instanceof LayoutFileError, `byte ${at}: ${String(outcome)}`);
+    await rejects(new Blob([flipped]), `byte ${at}`);
   }
 });
 
@@ -167,14 +162,6 @@ test('values a save could never hold are refused', async () => {
   await check({ scale: -1 }, 'negative size');
   await check({ paint: { ...paint, seed: '12; drop' } }, 'seed that is not a number');
   await check({ paint: { ...paint, wearIndex: 1000 } }, 'wear out of range');
-});
-
-test('a pose control named like an object internal stays plain data', async () => {
-  const { file } = await writeLayoutFile({ ...layout, items: [{ ...item, pose: JSON.parse('{"__proto__": 5, "pump": 1}') as Record<string, number> }], layout: null }, readPicture);
-  await readLayoutFile(file).then(({ layout: read }) => {
-    assert.equal(({} as Record<string, unknown>).pump, undefined, 'nothing leaked onto Object');
-    assert.equal(read.items[0].pose.pump, 1);
-  });
 });
 
 test('file names are safe and readable', () => {

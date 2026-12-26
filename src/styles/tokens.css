@@ -2,7 +2,7 @@
 :root,
 [data-theme-preview='default'] {
   --bg: #16181c;
-  /* Behind the 3D view and the board. Viewer.ts reads it for the presets without a background of their own. */
+  /* Behind the 3D view and the board. The viewer uses it for presets without a background of their own. */
   --stage-bg: #1c1f24;
   --stage-check: #23272d;
   --texture-check: #23262b;
@@ -119,12 +119,10 @@
   /* Height of the mobile tab strip; the stage and panels inset by it plus the home indicator. */
   --mobile-tabstrip-h: 56px;
 
-  /* Radius scale, applied consistently across buttons/inputs/popups. */
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
 
-  /* Elevation for popups/floating elements. */
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
 
   /* Shared, reduced-motion-aware transition for interactive surfaces. */

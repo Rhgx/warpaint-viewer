@@ -64,7 +64,7 @@ export class FirstPersonStage {
     this.pendingFirstPerson = preview;
     try {
       await preview.load(arms, weapon, team, this.host.material, this.host.lensMaterial, this.host.tf2Uniforms, this.host.getEnvMap());
-      if (token !== this.firstPersonToken || this.host.isDisposed()) { preview.dispose(); return; }
+      if (token !== this.firstPersonToken) return;
       this.pendingFirstPerson = null;
       this.firstPerson = preview;
       this.host.onPreviewChange();
@@ -143,7 +143,7 @@ export class FirstPersonStage {
   // Only the phone portrait layout, where the Controls sheet covers the canvas
   // bottom, keeps the viewmodel's whole 4:3 frame. Elsewhere the 4:3 vertical FOV
   // fits the canvas height, as in Source.
-  private portraitSheetLayout = window.matchMedia?.('(max-width: 860px) and (orientation: portrait)') ?? null;
+  private portraitSheetLayout = window.matchMedia('(max-width: 860px) and (orientation: portrait)');
   private previewChildren: THREE.Object3D[] = [];
   private previewVisibility: boolean[] = [];
   private previewLightPosition = new THREE.Vector3();
@@ -154,7 +154,7 @@ export class FirstPersonStage {
   renderFirstPerson(right: number, bottom: number): void {
     const preview = this.firstPerson;
     if (!preview) return;
-    preview.fitCamera(this.host.canvas.clientWidth || 1, this.host.canvas.clientHeight || 1, this.portraitSheetLayout?.matches === true, right, bottom);
+    preview.fitCamera(this.host.canvas.clientWidth || 1, this.host.canvas.clientHeight || 1, this.portraitSheetLayout.matches, right, bottom);
     const visibility = this.previewVisibility;
     const children = this.previewChildren;
     this.previewLightPosition.copy(this.host.lightGroup.position);

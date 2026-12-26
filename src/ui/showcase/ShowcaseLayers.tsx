@@ -16,7 +16,7 @@ const LAYER_ICON = 'h-6.5 w-10 flex-none object-contain';
 
 /** Placed weapons, front first like an image editor's layers. Handles reorder only when weapons may overlap; otherwise the list is for picking and hiding. */
 function LayerList({ board, manifest, items, selectedIds, problems, reorderable, grades }: {
-  board: ShowcaseBoard | null;
+  board: ShowcaseBoard;
   manifest: Manifest;
   grades: ReadonlyMap<number, Grade | undefined>;
   items: readonly ShowcaseItem[];
@@ -27,7 +27,6 @@ function LayerList({ board, manifest, items, selectedIds, problems, reorderable,
   const [drag, setDrag] = useState<{ id: string; from: number; to: number } | null>(null);
   // Front first: the last item on the board is drawn on top.
   const layers = useMemo(() => [...items].reverse(), [items]);
-  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
   // Where a Shift+click range starts: the row last clicked without Shift.
   const anchorRef = useRef<string | null>(null);
   const layersRef = useRef(layers);
@@ -35,7 +34,6 @@ function LayerList({ board, manifest, items, selectedIds, problems, reorderable,
     layersRef.current = layers;
   }, [layers]);
   const onRowClick = useCallback((id: string, event: ReactMouseEvent<HTMLLIElement>) => {
-    if (!board) return;
     if (event.shiftKey && anchorRef.current) {
       const order = layersRef.current.map((item) => item.id);
       const from = order.indexOf(anchorRef.current);
@@ -49,11 +47,7 @@ function LayerList({ board, manifest, items, selectedIds, problems, reorderable,
     if (event.ctrlKey || event.metaKey) board.toggleSelected(id);
     else board.select(id);
   }, [board]);
-  const icons = useMemo(() => new Map(manifest.weapons.map((weapon) => [weapon.key, weapon.icon])), [manifest]);
-  const countRef = useRef(layers.length);
-  useEffect(() => {
-    countRef.current = layers.length;
-  }, [layers.length]);
+  const icons = useMemo(() => new Map(manifest.weapons.map((weapon) => [weapon.key, weapon.icon && joinData(weapon.icon)])), [manifest]);
 
   const onHandleDown = useCallback((id: string, from: number, event: ReactPointerEvent<HTMLSpanElement>) => {
     if (event.button !== 0) return;
@@ -63,18 +57,20 @@ function LayerList({ board, manifest, items, selectedIds, problems, reorderable,
     let to = from;
     setDrag({ id, from, to });
     const move = (moveEvent: PointerEvent) => {
-      to = Math.max(0, Math.min(countRef.current - 1, from + Math.round((moveEvent.clientY - startY) / LAYER_ROW_HEIGHT)));
+      to = Math.max(0, Math.min(layersRef.current.length - 1, from + Math.round((moveEvent.clientY - startY) / LAYER_ROW_HEIGHT)));
       setDrag({ id, from, to });
     };
-    const up = () => {
+    const end = (endEvent: PointerEvent) => {
       window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
       setDrag(null);
       // Rows run front to back; the board stores back to front.
-      if (to !== from) board?.reorder(id, countRef.current - 1 - to);
+      if (endEvent.type === 'pointerup' && to !== from) board.reorder(id, layersRef.current.length - 1 - to);
     };
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   }, [board]);
 
   if (!layers.length) return null;
@@ -87,8 +83,8 @@ function LayerList({ board, manifest, items, selectedIds, problems, reorderable,
             : drag && index < drag.from && index >= drag.to ? LAYER_ROW_HEIGHT : 0;
         return (
           <LayerRow key={item.id} board={board} item={item} index={index} grade={grades.get(item.paint.kitId)}
-            icon={item.image ? board?.imageUrl(item.image.assetId) : icons.get(item.weaponKey) && joinData(icons.get(item.weaponKey) ?? '')}
-            selected={selected.has(item.id)} problem={!!problems[item.id]} reorderable={reorderable}
+            icon={item.image ? board.imageUrl(item.image.assetId) : icons.get(item.weaponKey)}
+            selected={selectedIds.includes(item.id)} problem={!!problems[item.id]} reorderable={reorderable}
             offset={offset} dragging={drag?.id === item.id} onHandleDown={onHandleDown} onRowClick={onRowClick} />
         );
       })}
@@ -100,7 +96,7 @@ const GRIP_ICON = <GripVertical size={13} />;
 
 /** One layer; rows whose weapon did not change skip re-rendering. */
 const LayerRow = memo(function LayerRow({ board, item, index, icon, grade, selected, problem, reorderable, offset, dragging, onHandleDown, onRowClick }: {
-  board: ShowcaseBoard | null;
+  board: ShowcaseBoard;
   item: ShowcaseItem;
   index: number;
   icon: string | undefined;
@@ -137,7 +133,7 @@ const LayerRow = memo(function LayerRow({ board, item, index, icon, grade, selec
         aria-label={item.hidden ? `Show ${item.weaponName}` : `Hide ${item.weaponName}`}
         onClick={(event) => {
           event.stopPropagation();
-          board?.setHidden(item.id, !item.hidden);
+          board.setHidden(item.id, !item.hidden);
         }}>
         {item.hidden ? EYE_OFF_ICON : EYE_ICON}
       </Button>
@@ -159,7 +155,7 @@ export const LayersSection = memo(function LayersSection({ board, manifest, item
   return (
     <Section title={reorderable ? 'Layers' : 'Weapons'} icon={Layers} aside={<span className="font-normal text-dim tabular-nums">{items.length}</span>}
       open={open} onOpenChange={onOpenChange}>
-      <LayerList board={board} manifest={manifest} items={items} selectedIds={selectedIds} problems={problems} reorderable={reorderable} grades={grades} />
+      {board && <LayerList board={board} manifest={manifest} items={items} selectedIds={selectedIds} problems={problems} reorderable={reorderable} grades={grades} />}
     </Section>
   );
 });

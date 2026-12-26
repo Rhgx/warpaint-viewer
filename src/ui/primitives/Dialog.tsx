@@ -12,16 +12,11 @@ export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const AlertDialog = AlertDialogPrimitive.Root;
 
-// Exported because the Controls reference manages its own focus, without a Base UI root, and must look the same.
-export const DIALOG_VIEWPORT = 'fixed inset-0 z-1200 grid place-items-center bg-black/60 p-5 animate-dialog-backdrop motion-reduce:animate-none';
-export const DIALOG_SURFACE = 'max-h-[calc(100dvh-40px)] w-[min(420px,100%)] origin-top overflow-auto rounded-lg border border-strong bg-panel text-text shadow-pop animate-dialog focus-ring motion-reduce:animate-none';
-export const DIALOG_TITLE = 'm-0 text-13 leading-[1.2] font-semibold';
+const DIALOG_VIEWPORT = 'fixed inset-0 z-1200 grid place-items-center bg-black/60 p-5 animate-dialog-backdrop motion-reduce:animate-none';
+const DIALOG_SURFACE = 'max-h-[calc(100dvh-40px)] w-[min(420px,100%)] origin-top overflow-auto rounded-lg border border-strong bg-panel text-text shadow-pop animate-dialog focus-ring motion-reduce:animate-none';
+const DIALOG_TITLE = 'm-0 text-13 leading-[1.2] font-semibold';
 
-export function DialogHeader({ className, ...props }: ComponentProps<'header'>) {
-  return <header className={cn('flex min-h-13.25 items-center justify-between gap-4 border-b border-border py-3 pr-3 pl-4', className)} data-slot="dialog-header" {...props} />;
-}
-
-export function DialogCloseButton(props: ComponentProps<typeof Button>) {
+function DialogCloseButton(props: ComponentProps<typeof Button>) {
   return (
     <Button variant="ghost" size="icon-md" className="flex-none" data-slot="dialog-close" {...props}>
       <X size={16} />
@@ -64,10 +59,10 @@ export function DialogPopup({ title, closeLabel, viewportClassName, surfaceClass
     <DialogPrimitive.Portal>
       <DialogPrimitive.Viewport className={cn(DIALOG_VIEWPORT, viewportClassName)}>
         <DialogPrimitive.Popup className={cn(DIALOG_SURFACE, surfaceClassName)} data-slot="dialog-popup" {...props}>
-          <DialogHeader>
+          <header className="flex min-h-13.25 items-center justify-between gap-4 border-b border-border py-3 pr-3 pl-4" data-slot="dialog-header">
             <DialogPrimitive.Title className={DIALOG_TITLE}>{title}</DialogPrimitive.Title>
             {closeLabel && <DialogPrimitive.Close aria-label={closeLabel} render={<DialogCloseButton />} />}
-          </DialogHeader>
+          </header>
           {children}
         </DialogPrimitive.Popup>
       </DialogPrimitive.Viewport>

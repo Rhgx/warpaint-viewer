@@ -3,8 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ShowcaseBoard } from '../../showcase/ShowcaseBoard';
 import type { AppliedLayout, BoardEditSideEffect, ShowcaseItem } from '../../showcase/showcaseTypes';
 import { downloadBlob } from '../common/download';
-import { isLayoutFileName } from '../../showcase/boardFileName';
-import { LAYOUT_FILE_EXTENSION, LayoutFileError, layoutFileName, pictureIndex, readLayoutFile, writeLayoutFile, type SharedLayout } from './layoutFile';
+import { formatSize } from '../common/formatSize';
+import { isLayoutFileName, LAYOUT_FILE_EXTENSION } from '../../showcase/boardFileName';
+import { LayoutFileError, layoutFileName, pictureIndex, readLayoutFile, writeLayoutFile, type SharedLayout } from './layoutFile';
 import {
   inPaint, isSlotStorageKey, matchesBoard, readLayoutSlots, readSlotBackups, SLOT_NAME_LIMIT, writeLayoutSlot, writeSlotBackup, type LayoutSlot, type LayoutSlots, type SavedBoard,
 } from './layoutSlots';
@@ -80,9 +81,10 @@ function readActiveSlot(): number | null {
 function uniqueName(base: string, slots: LayoutSlots, index: number): string {
   const taken = new Set(slots.flatMap((slot, at) => (slot && at !== index ? [slot.name] : [])));
   if (!taken.has(base)) return base;
+  const short = base.slice(0, SLOT_NAME_LIMIT - 3);
   let number = 2;
-  while (taken.has(`${base} ${number}`)) number += 1;
-  return `${base.slice(0, SLOT_NAME_LIMIT - 3)} ${number}`;
+  while (taken.has(`${short} ${number}`)) number += 1;
+  return `${short} ${number}`;
 }
 
 /** A board with no name of its own goes by the paint it shows. */
@@ -90,17 +92,10 @@ const paintName = (items: readonly ShowcaseItem[]) => items.find((item) => !item
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 const atIndex = (slots: LayoutSlots, index: number, slot: LayoutSlot | null): LayoutSlots => slots.map((entry, at) => (at === index ? slot : entry));
 
 export function useSavedLayouts({ board, items, settings, featured, pairs, isKnownPaint, wearCount, selectedPaint, hasReplacedTextures, onSettingsChange, onFeaturedChange, onApplyStart, onRestore }: SavedLayoutsOptions) {
   const [slots, setSlots] = useState(readLayoutSlots);
-  /** What each slot held before it was last replaced or deleted, kept until it is next written. */
   const [backups, setBackups] = useState(readSlotBackups);
   const [activeSlot, setActiveSlot] = useState(readActiveSlot);
   /** The name an imported or repainted board came with, for saving or sharing it again. */
@@ -303,57 +298,36 @@ export function useSavedLayouts({ board, items, settings, featured, pairs, isKno
     });
   };
 
-  const load = async (index: number) => {
+  /** With a paint, the save is a template: the result is a new board, so `Update` cannot overwrite the original by accident. */
+  const load = async (index: number, paint: SavedLayoutsOptions['selectedPaint'] = null) => {
     const slot = slots[index];
     // The second click of a double click on what was an empty slot.
     if (!board || !slot || busy || (lastSave.current.index === index && performance.now() - lastSave.current.at < SAVE_CLICK_GUARD_MS)) return;
-    setBusy(true);
-    setBoardUndo(null);
-    setAlert(null);
-    setNote(`Loading "${slot.name}"...`, { isProgress: true });
-    try {
-      if (!await apply(slot, index, slot.settings, null)) {
-        setNote(null);
-        setAlert(`Could not load "${slot.name}". The board was left as it was.`);
-        focusOn('more', index);
-        return;
-      }
-      const dropped = Math.max(0, slot.items.length - board.getSnapshot().items.length);
-      setNote(null);
-      if (dropped) setAlert(`${plural(dropped, 'item')} could not be restored.`, 'warning');
-      offerBoardUndo('Loaded.', `Undo loading ${slot.name}`);
-      focusOn('slot', index);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  /** Uses a saved board as a template: the result is a new board, so `Update` cannot overwrite the original by accident. */
-  const loadInPaint = async (index: number) => {
-    const slot = slots[index];
-    if (!board || !slot || !selectedPaint || busy) return;
-    const { board: repainted, kept } = inPaint(slot, selectedPaint);
+    const { board: saved, kept } = paint ? inPaint(slot, paint) : { board: slot, kept: 0 };
+    const withPaint = paint ? ` with ${paint.name}` : '';
     // The paint is what tells this board from the save, so it must not be what gets cut off.
-    const both = `${slot.name}, ${selectedPaint.name}`;
+    const name = paint && (slot.name.length + paint.name.length + 2 <= SLOT_NAME_LIMIT ? `${slot.name}, ${paint.name}` : paint.name.slice(0, SLOT_NAME_LIMIT));
     setBusy(true);
     setBoardUndo(null);
     setAlert(null);
-    setNote(`Loading "${slot.name}" with ${selectedPaint.name}...`, { isProgress: true });
+    setNote(`Loading "${slot.name}"${withPaint}...`, { isProgress: true });
     try {
-      if (!await apply(repainted, null, slot.settings, both.length <= SLOT_NAME_LIMIT ? both : selectedPaint.name.slice(0, SLOT_NAME_LIMIT))) {
+      if (!await apply(saved, paint ? null : index, slot.settings, name)) {
         setNote(null);
         setAlert(`Could not load "${slot.name}". The board was left as it was.`);
         focusOn('more', index);
         return;
       }
-      const dropped = Math.max(0, repainted.items.length - board.getSnapshot().items.length);
+      const dropped = Math.max(0, saved.items.length - board.getSnapshot().items.length);
       const problems = [
         dropped ? `${plural(dropped, 'item')} could not be restored.` : '',
-        kept ? `${plural(kept, 'weapon')} kept ${kept === 1 ? 'its' : 'their'} paint: not available in ${selectedPaint.name}.` : '',
+        paint && kept ? `${plural(kept, 'weapon')} kept ${kept === 1 ? 'its' : 'their'} paint: not available in ${paint.name}.` : '',
       ].filter(Boolean).join(' ');
+      // Not saved to a slot is what the note below says, even if another slot happens to hold the same board.
+      if (paint) setDetachedBoard(board.getSnapshot().items);
       setNote(null);
       if (problems) setAlert(problems, 'warning');
-      offerBoardUndo(`Loaded "${slot.name}" with ${selectedPaint.name}. Not saved to a slot.`, `Undo loading ${slot.name} with ${selectedPaint.name}`);
+      offerBoardUndo(paint ? `Loaded "${slot.name}"${withPaint}. Not saved to a slot.` : 'Loaded.', `Undo loading ${slot.name}${withPaint}`);
       focusOn('slot', index);
     } finally {
       setBusy(false);
@@ -446,7 +420,7 @@ export function useSavedLayouts({ board, items, settings, featured, pairs, isKno
     slots, backups, activeSlot, modified, unchanged, busy, focus, alert, selectedPaint,
     note: note && !note.isProgress && note.board !== items ? null : note,
     boardUndo: boardUndo?.board === items ? boardUndo : null,
-    saveTo, remove, clearDeleted, rename, restore: (index: number) => restore(index, backups[index], slots[index]), load, loadInPaint, exportLayout, boardLayout, importFile, detachBoard, focusOn,
+    saveTo, remove, clearDeleted, rename, restore: (index: number) => restore(index, backups[index], slots[index]), load, exportLayout, boardLayout, importFile, detachBoard, focusOn,
     dismissAlert: () => {
       setAlert(null);
       focusOn('open', 0);

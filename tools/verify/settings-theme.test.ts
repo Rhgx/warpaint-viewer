@@ -126,7 +126,7 @@ test('the script in index.html leaves the page alone for anything else', () => {
 });
 
 test('index.html has the same first-paint colours as tokens.css', () => {
-  assert.ok(indexHtml.includes(`html {\r\n        background: ${tokensOf('default').get('--bg')};`) || indexHtml.includes(`html {\n        background: ${tokensOf('default').get('--bg')};`));
+  assert.equal(indexHtml.match(/html \{\s*background: (#[0-9a-f]+);/)?.[1], tokensOf('default').get('--bg'));
   assert.ok(indexHtml.includes(`name="theme-color" content="${tokensOf('default').get('--accent')}"`));
   for (const id of OTHER_THEMES) {
     const rule = indexHtml.match(new RegExp(`html\\[data-theme='${id}'\\] \\{\\s*background: (#[0-9a-f]+);`));

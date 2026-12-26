@@ -9,7 +9,6 @@ type AmbientCube = readonly [
 
 export interface LightingPreset {
   id: string;
-  label: string;
   build: (camera?: THREE.PerspectiveCamera, frame?: LightingFrame) => THREE.Light[];
   // Source-axis order: +X, -X, +Y, -Y, +Z, -Z. Values are linear RGB.
   ambientCube: AmbientCube;
@@ -25,10 +24,6 @@ export interface LightingPreset {
 type SourceLight = readonly [number, number, number, number];
 type SourceVector = readonly [number, number, number];
 
-const cube = (color: readonly [number, number, number]): AmbientCube => (
-  sourceAmbientCube([color, color, color, color, color, color])
-);
-
 function sourceColor([r, g, b]: readonly number[]): THREE.Color {
   return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
 }
@@ -43,6 +38,9 @@ function sourceLightIntensity(light: SourceLight): number {
 function sourceAmbientCube(sourceCube: readonly (readonly number[])[]): AmbientCube {
   return sourceCube.map((face) => new THREE.Vector3(...face as [number, number, number])) as unknown as AmbientCube;
 }
+
+// CPotteryWheelPanel::CreateDefaultLights and CModelPanel::Paint set all six studio ambient cube faces to 0.4.
+const PANEL_AMBIENT_CUBE = sourceAmbientCube(Array.from({ length: 6 }, () => [0.4, 0.4, 0.4]));
 
 export interface LightingFrame {
   center: THREE.Vector3;
@@ -79,18 +77,11 @@ function sourceVectorToCameraWorld(
 
 const INSPECTION_PANEL_ANGLES: SourceVector = [0, 0, 0];
 
-function inspectionPanelPosition(source: SourceVector): THREE.Vector3 {
+function inspectionPanelVector(source: SourceVector): THREE.Vector3 {
   return sourceVectorToCameraWorld(
     new THREE.Vector3(...source),
     INSPECTION_PANEL_ANGLES,
   );
-}
-
-function inspectionPanelDirection(source: SourceVector): THREE.Vector3 {
-  return sourceVectorToCameraWorld(
-    new THREE.Vector3(...source),
-    INSPECTION_PANEL_ANGLES,
-  ).normalize();
 }
 
 function sourceNormalBasis(captureAngles: SourceVector, camera?: THREE.PerspectiveCamera): THREE.Matrix3 {
@@ -110,17 +101,15 @@ function directional(color: THREE.ColorRepresentation, intensity: number, direct
   const light = new THREE.DirectionalLight(color, intensity);
   // THREE shines from position to target, so place it opposite the Source ray.
   light.position.copy(direction).multiplyScalar(-10_000);
-  light.target.position.set(0, 0, 0);
   return light;
 }
 
 function sourceEnvironmentLight(
-  environment: { light: SourceLight | null; angles: SourceVector | null; pitch: number },
+  environment: { light: SourceLight; angles: SourceVector; pitch: number },
   captureAngles: SourceVector,
   camera?: THREE.PerspectiveCamera,
 ) {
-  if (!environment.light) return [];
-  const yaw = environment.angles?.[1] ?? 0;
+  const yaw = environment.angles[1];
   const sourceRay = new THREE.Vector3(
     Math.cos(THREE.MathUtils.degToRad(environment.pitch)) * Math.cos(THREE.MathUtils.degToRad(yaw)),
     Math.cos(THREE.MathUtils.degToRad(environment.pitch)) * Math.sin(THREE.MathUtils.degToRad(yaw)),
@@ -142,13 +131,12 @@ function sourceCompiledLocalLight(
   // Source chooses up to four visible BSP world lights and evaluates their
   // attenuation at the renderable origin. A directional proxy preserves that
   // exact compiled RGB contribution on arbitrarily scaled viewer weapons.
-  const color = new THREE.Color(...light.color as [number, number, number]);
-  const sourceToLight = new THREE.Vector3(...light.origin as SourceVector)
+  const color = new THREE.Color(...light.color);
+  const sourceToLight = new THREE.Vector3(...light.origin)
     .sub(new THREE.Vector3(...lightingOrigin));
   const directionToLight = sourceVectorToCameraWorld(sourceToLight, captureAngles, camera).normalize();
   const result = new THREE.DirectionalLight(color, 1);
   result.position.copy(directionToLight).multiplyScalar(10_000);
-  result.target.position.set(0, 0, 0);
   return result;
 }
 
@@ -156,8 +144,7 @@ function inspectionLights(): THREE.Light[] {
   // Resource/UI/econ/InspectionPanel.res from tf2_misc_dir.vpk. LightDesc_t directions are
   // surface-to-light, so keep that sign rather than directional()'s light-to-surface one.
   const key = new THREE.DirectionalLight(0xffffff, 1);
-  key.position.copy(inspectionPanelDirection([0, 0, -1])).multiplyScalar(10_000);
-  key.target.position.set(0, 0, 0);
+  key.position.copy(inspectionPanelVector([0, 0, -1])).multiplyScalar(10_000);
 
   // CPotteryWheelPanel passes these resource values directly to InitSpot;
   // LightDesc_t subsequently calls cos() on the raw values (radians), so the
@@ -175,12 +162,12 @@ function inspectionLights(): THREE.Light[] {
   spot.color.setRGB(1, 0.9, 0.9);
   // Source's maxDistance is a hard cutoff. A nonzero three distance adds a smooth fade,
   // so the inspect spot stays on the constant-attenuation path.
-  spot.position.copy(inspectionPanelPosition([0, 0, 100]));
-  spot.target.position.copy(spot.position).add(inspectionPanelDirection([1, 0, -0.5]));
+  spot.position.copy(inspectionPanelVector([0, 0, 100]));
+  spot.target.position.copy(spot.position).add(inspectionPanelVector([1, 0, -0.5]).normalize());
 
   const point = new THREE.PointLight(0xffffff, 1 / 15, 0, 0);
   point.color.setRGB(0.7, 0.8, 1);
-  point.position.copy(inspectionPanelPosition([15, -50, -200]));
+  point.position.copy(inspectionPanelVector([15, -50, -200]));
   return [key, spot, point];
 }
 
@@ -198,8 +185,7 @@ function legacyInspectionLights(): THREE.Light[] {
   return [key, spot, point];
 }
 
-function fogBackground(color: readonly number[] | null): number | null {
-  if (!color) return null;
+function fogBackground(color: readonly number[]): number {
   return (color[0] << 16) | (color[1] << 8) | color[2];
 }
 
@@ -214,14 +200,13 @@ function ambientProbeBackground(sourceCube: readonly (readonly number[])[]): num
 
 const mapPreset = (id: keyof typeof BSP_MAP_LIGHTING): LightingPreset => {
   const source = BSP_MAP_LIGHTING[id];
-  const isLocal = source.focusDistance > 0 && source.sampleOrigin !== null;
+  const isLocal = source.focusDistance > 0;
   const cubemapRoot = `${import.meta.env.BASE_URL}data/env/map-cubemaps/${source.map}/${source.cubemapOrigin.join('_')}`;
   return {
     id,
-    label: source.label,
     background: isLocal
       ? ambientProbeBackground(source.ambientProbe.cube)
-      : fogBackground(source.fog?.color ?? null),
+      : fogBackground(source.fog.color),
     // Actual in-map captures are baked into blurred 2D backplates. Lighting
     // still comes exclusively from the BSP data above.
     backplate: `${import.meta.env.BASE_URL}data/env/backplates/${id}.webp`,
@@ -231,39 +216,25 @@ const mapPreset = (id: keyof typeof BSP_MAP_LIGHTING): LightingPreset => {
     // This is the nearest real env_cubemap to the map lighting sample point.
     environmentMap: ['px', 'nx', 'py', 'ny', 'pz', 'nz'].map((face) => `${cubemapRoot}/${face}.png`),
     ambientCube: sourceAmbientCube(source.ambientProbe.cube),
-    ambientBasis: (camera) => sourceNormalBasis(source.captureAngles as SourceVector, camera),
+    ambientBasis: (camera) => sourceNormalBasis(source.captureAngles, camera),
     build: (camera) => isLocal
-      ? source.localLights.map((light) => sourceCompiledLocalLight(
-        light as (typeof BSP_MAP_LIGHTING.indoors.localLights)[number],
-        source.lightingOrigin as SourceVector,
-        source.captureAngles as SourceVector,
-        camera,
-      ))
-      : sourceEnvironmentLight(
-        source.environment as { light: SourceLight; angles: SourceVector; pitch: number },
-        source.captureAngles as SourceVector,
-        camera,
-      ),
+      ? source.localLights.map((light) => sourceCompiledLocalLight(light, source.lightingOrigin, source.captureAngles, camera))
+      : sourceEnvironmentLight(source.environment, source.captureAngles, camera),
   };
 };
 
 export const LIGHTING_PRESETS: LightingPreset[] = [
   {
     id: 'inspect',
-    label: 'Inspect',
     background: null,
-    exposure: 1,
     spotFalloff: 25,
-    // CPotteryWheelPanel::CreateDefaultLights uses 0.4 on every cube face.
-    ambientCube: cube([0.4, 0.4, 0.4]),
+    ambientCube: PANEL_AMBIENT_CUBE,
     build: inspectionLights,
   },
   {
     id: 'inspect-legacy',
-    label: 'Inspect (Legacy)',
     background: null,
-    exposure: 1,
-    ambientCube: cube([0.4, 0.4, 0.4]),
+    ambientCube: PANEL_AMBIENT_CUBE,
     build: legacyInspectionLights,
   },
   mapPreset('daylight'),
@@ -280,21 +251,16 @@ const ICON_LIGHT_RAY = new THREE.Vector3(0, -Math.cos(ICON_PITCH), Math.sin(ICON
 
 const paintkitIconLighting: LightingPreset = {
   id: PAINTKIT_ICON_LIGHTING_ID,
-  label: 'War Paint Icon',
   background: null,
-  exposure: 1,
-  ambientCube: cube([0.4, 0.4, 0.4]),
+  ambientCube: PANEL_AMBIENT_CUBE,
   build: () => [directional(0xffffff, 1, ICON_LIGHT_RAY)],
 };
 
 const legacyPaintkitIconLighting: LightingPreset = {
   id: LEGACY_PAINTKIT_ICON_LIGHTING_ID,
-  label: 'War Paint Icon (Legacy)',
   background: null,
-  exposure: 1,
   spotFalloff: 5,
-  // CModelPanel::Paint sets all six studio ambient cube faces to 0.4.
-  ambientCube: cube([0.4, 0.4, 0.4]),
+  ambientCube: PANEL_AMBIENT_CUBE,
   build: (_camera, frame) => {
     if (!frame) return [];
     // ItemModelPanel.res enables spotlight=1; CModelPanel places it at Source (0,0,200), aimed

@@ -4,14 +4,11 @@ import type { WeaponMaterial, Team } from '../../data/types';
 import { configureTf2Material, createTf2Uniforms, type Tf2Uniforms } from '../materialConfig';
 import { installTf2VertexLit, TF2_VERTEXLIT_CACHE_KEY } from '../shaders/vertexlit';
 import { advanceTimeline, createTimeline, locateOnTimeline, timelineBoundaries, type AnimationTimeline } from './animationTimeline';
-import { FishBonePhysics, type FishJiggleSettings } from './fishPhysics';
+import { FishBonePhysics, updateChildren, type FishJiggleSettings } from './fishPhysics';
 import type { AttachmentTransformResolver } from '../particles';
 
 const VIEWMODEL_DATA = `${import.meta.env.BASE_URL}data/viewmodels/`;
 
-function isFulfilled<T>(result: PromiseSettledResult<T>): result is PromiseFulfilledResult<T> {
-  return result.status === 'fulfilled';
-}
 interface ViewmodelMaterial extends WeaponMaterial { baseTexture: string | null; animatedWeaponSheen?: boolean }
 export interface ViewmodelAsset {
   model: string;
@@ -24,7 +21,7 @@ export interface ViewmodelWeapon extends ViewmodelAsset {
   class: string;
   armsKey: string;
   activity: string;
-  clips: Record<string, string | string[]>;
+  clips: Record<string, string[]>;
   stockOffset: [number, number, number] | null;
   flipViewmodel?: boolean;
   procedural?: 'minigun' | 'grenadeLauncher';
@@ -52,7 +49,7 @@ export const FP_PORTRAIT_FRAME_CENTER = 0.55;
  */
 export function viewmodelFrameTop(width: number, height: number, center: number): number | null {
   const frameHeight = width * 3 / 4;
-  if (!(width > 0) || !(height > frameHeight)) return null;
+  if (!(height > frameHeight)) return null;
   return Math.max(0, (height * center - frameHeight) / 2);
 }
 
@@ -143,17 +140,14 @@ export class FirstPersonPreview {
     // Wait for every request before disposing, including when another request fails.
     const results = await Promise.allSettled(assets.map(async asset => {
       const gltf = await loader.loadAsync(VIEWMODEL_DATA + asset.model);
-      gltf.scene.traverse(object => {
-        if (object instanceof THREE.Mesh) this.materials.push(...(Array.isArray(object.material) ? object.material : [object.material]));
-      });
       this.gltfs.push(gltf);
       return gltf;
     }));
     const failure = results.find(result => result.status === 'rejected');
-    if (failure?.status === 'rejected') { this.dispose(); throw failure.reason; }
+    if (failure) throw failure.reason;
     if (this.disposed) { this.releaseResources(); return; }
     // Every request fulfilled above, so the filter only narrows the type.
-    const gltfs = results.filter(isFulfilled).map(result => result.value);
+    const gltfs = results.filter(result => result.status === 'fulfilled').map(result => result.value);
     const textureLoads: Promise<void>[] = [];
     for (const [index, gltf] of gltfs.entries()) {
       const bones: THREE.Bone[] = [];
@@ -228,7 +222,7 @@ export class FirstPersonPreview {
     this.setAnimation(weapon.activity);
     const textures = await Promise.allSettled(textureLoads);
     const textureFailure = textures.find(result => result.status === 'rejected');
-    if (textureFailure?.status === 'rejected') throw textureFailure.reason;
+    if (textureFailure) throw textureFailure.reason;
   }
 
   /** Several clips play as one sequence of a start, a loop and an end. */
@@ -329,7 +323,6 @@ export class FirstPersonPreview {
     if (this.chamberRotating) this.chamberTarget += Math.PI / 3 * wraps;
     this.poseAtPosition();
     this.root.updateMatrixWorld(true);
-    if (this.bones.length < 2) return;
     mergeViewmodelBones(this.boneBindings[0]);
     const barrel = this.hasSpinningBarrel ? this.boneMaps[1].get('barrel') : undefined;
     if (barrel) {
@@ -340,18 +333,14 @@ export class FirstPersonPreview {
       this.barrelAngle = (this.barrelAngle + animationDelta * this.barrelVelocity) % (Math.PI * 2);
       barrel.matrixWorld.multiply(this.barrelRotation.makeRotationZ(this.barrelAngle));
       // Bonemerge has already posed the skeleton; carry children with the barrel.
-      barrel.traverse(child => {
-        if (child !== barrel && child.parent) child.matrixWorld.multiplyMatrices(child.parent.matrixWorld, child.matrix);
-      });
+      updateChildren(barrel);
     }
     const chamber = this.weapon?.procedural === 'grenadeLauncher'
       ? this.boneMaps[1].get('procedural_chamber') : undefined;
     if (chamber) {
       this.chamberAngle = THREE.MathUtils.damp(this.chamberAngle, this.chamberTarget, 10, animationDelta);
       chamber.matrixWorld.multiply(this.chamberRotation.makeRotationZ(this.chamberAngle));
-      chamber.traverse(child => {
-        if (child !== chamber && child.parent) child.matrixWorld.multiplyMatrices(child.parent.matrixWorld, child.matrix);
-      });
+      updateChildren(chamber);
     }
     if (this.fishPhysicsEnabled) this.fishPhysics?.update(animationDelta);
     for (let i = 1; i < this.boneBindings.length; i++) mergeViewmodelBones(this.boneBindings[i]);
@@ -426,9 +415,7 @@ export class FirstPersonPreview {
       for (const mesh of this.weaponMeshes) {
         const boneIndex = mesh.skeleton.bones.findIndex(bone => bone.name === attachment.bone);
         if (boneIndex >= 0) {
-          const bone = mesh.skeleton.bones[boneIndex];
-          const inverse = mesh.skeleton.boneInverses[boneIndex];
-          if (bone && inverse) binding = { mesh, bone, inverse };
+          binding = { mesh, bone: mesh.skeleton.bones[boneIndex], inverse: mesh.skeleton.boneInverses[boneIndex] };
           break;
         }
       }

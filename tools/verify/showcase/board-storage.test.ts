@@ -2,31 +2,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
+import { MAX_KILLS } from '../../../src/data/statClock';
 import { parseSavedBoard } from '../../../src/showcase/boardStorage';
 import type { ShowcaseItem } from '../../../src/showcase/showcaseTypes';
+import { item } from './fixtures';
 
-const item: ShowcaseItem = {
-  id: 'item-7',
-  weaponKey: 'c_scattergun',
-  weaponName: 'Scattergun',
-  paint: { kitId: 85, kitName: 'Killer Bee', team: 'blu', wearIndex: 2, seed: '1234' },
-  x: 1.5,
-  y: -2,
-  roll: -90,
-  tilt: 10,
-  turn: 0,
-  flipped: true,
-  scale: 0.8,
-  hidden: false,
-  pose: { pump: 12 },
-  part: null,
-  hiddenParts: ['shell'],
-};
 const saved = (items: unknown) => JSON.parse(JSON.stringify({ version: 1, items }));
 
 test('a saved board restores every weapon field as saved', () => {
   const part = { ...item, id: 'item-8', part: 'shell', pose: {}, hiddenParts: [] };
-  assert.deepStrictEqual(parseSavedBoard(saved([item, part])), [item, part]);
+  const clock = { ...item, id: 'item-9', statClock: true, killCount: 12 };
+  assert.deepStrictEqual(parseSavedBoard(saved([item, part, clock])), [item, part, clock]);
   assert.deepStrictEqual(parseSavedBoard(saved([])), [], 'an empty board is a valid save');
 });
 
@@ -49,6 +35,8 @@ test('a missing, foreign or damaged save restores nothing', () => {
     ['pose', { pump: 'open' }],
     ['paint', { ...item.paint, team: 'green' }],
     ['paint', { ...item.paint, kitId: 8.5 }],
+    ['statClock', 'yes'],
+    ['killCount', MAX_KILLS + 1],
   ];
   for (const [field, value] of damaged) {
     assert.equal(parseSavedBoard(saved([item, { ...item, id: 'item-9', [field]: value }])), null, `${field} = ${JSON.stringify(value)} drops the whole save`);

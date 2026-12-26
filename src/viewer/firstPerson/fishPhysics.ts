@@ -11,6 +11,14 @@ export interface FishJiggleSettings {
   angleLimit: number;
 }
 
+/** Carries everything below a bone along after its own world matrix was changed. */
+export function updateChildren(parent: THREE.Object3D): void {
+  for (const child of parent.children) {
+    child.matrixWorld.multiplyMatrices(parent.matrixWorld, child.matrix);
+    updateChildren(child);
+  }
+}
+
 /** Holy Mackerel's flexible, length-constrained bones. No other procedural bone types. */
 export class FishBonePhysics {
   private states: {
@@ -84,14 +92,7 @@ export class FishBonePhysics {
       }
       // Retain the frozen local bend while paused, including when viewmodel offsets change.
       bone.matrixWorld.multiply(this.matrix.makeRotationFromQuaternion(state.correction));
-      this.updateChildren(bone);
-    }
-  }
-
-  private updateChildren(parent: THREE.Object3D): void {
-    for (const child of parent.children) {
-      child.matrixWorld.multiplyMatrices(parent.matrixWorld, child.matrix);
-      this.updateChildren(child);
+      updateChildren(bone);
     }
   }
 }

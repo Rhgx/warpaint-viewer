@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 
@@ -25,10 +25,7 @@ export const ShowcaseTray = memo(function ShowcaseTray({ board, paint, weapons, 
 }) {
   const rowRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
-  const shown = useMemo(() => {
-    const needle = query.trim();
-    return needle ? weapons.filter((weapon) => matchesSearch(weapon.name, needle)) : weapons;
-  }, [query, weapons]);
+  const shown = weapons.filter((weapon) => matchesSearch(weapon.name, query));
 
   const onCardPointerDown = (weapon: WeaponEntry) => (event: ReactPointerEvent<HTMLButtonElement>) => {
     const row = rowRef.current;
@@ -50,13 +47,15 @@ export const ShowcaseTray = memo(function ShowcaseTray({ board, paint, weapons, 
       if (mode === 'pending' && Math.abs(dx) >= TRAY_DRAG_THRESHOLD) mode = 'scroll';
       if (mode === 'scroll') row.scrollLeft = start.scroll - dx;
     };
-    const up = () => {
+    const end = (endEvent: PointerEvent) => {
       window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      if (mode === 'pending') void board.addAt(weapon.key, paint);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      if (endEvent.type === 'pointerup' && mode === 'pending') void board.addAt(weapon.key, paint);
     };
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   };
 
   return (
@@ -78,6 +77,10 @@ export const ShowcaseTray = memo(function ShowcaseTray({ board, paint, weapons, 
               className="relative h-auto w-21 flex-none cursor-grab touch-none flex-col justify-start gap-0.5 px-1 pt-1 pb-1.25 select-none active:cursor-grabbing"
               title={weapon.name}
               onPointerDown={onCardPointerDown(weapon)}
+              onClick={(event) => {
+                // No clicks counted means a key press, as pointer presses are handled above.
+                if (event.detail === 0 && board && paint) void board.addAt(weapon.key, paint);
+              }}
             >
               {weapon.icon ? <img className={TRAY_ICON} src={joinData(weapon.icon)} alt="" draggable={false} /> : <span className={TRAY_ICON} />}
               <span className="line-clamp-2 h-[2lh] max-w-full text-11 leading-tight">{weapon.name}</span>

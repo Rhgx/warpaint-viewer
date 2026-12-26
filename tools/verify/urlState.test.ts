@@ -23,34 +23,23 @@ describe('share-state compression dictionaries', () => {
   });
 
   it('round-trips future ids without adding them to the codec', () => {
-    const payload = encodeShareState({
+    const state = {
       kitId: 123,
       weaponKey: 'c_future_weapon',
       seed: '18446744073709551615',
       wearIndex: 2,
-      team: 'blu',
+      team: 'blu' as const,
       sheen: 'future_sheen',
       unusual: 'future_effect',
       preset: 'future_light',
-      projection: 'orthographic',
+      projection: 'orthographic' as const,
       fov: 90,
       statClock: null,
-    });
+    };
+    const payload = encodeShareState(state);
 
     expect(payload).not.toBeNull();
-    expect(decodeShareState(payload!)).toEqual({
-      kitId: 123,
-      weaponKey: 'c_future_weapon',
-      seed: '18446744073709551615',
-      wearIndex: 2,
-      team: 'blu',
-      sheen: 'future_sheen',
-      unusual: 'future_effect',
-      preset: 'future_light',
-      projection: 'orthographic',
-      fov: 90,
-      statClock: null,
-    });
+    expect(decodeShareState(payload!)).toEqual(state);
   });
 
   it('keeps a Stat Clock and its count, and writes a link without one exactly as before', () => {

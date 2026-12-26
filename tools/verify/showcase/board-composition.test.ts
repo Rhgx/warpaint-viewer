@@ -14,8 +14,8 @@ const STOCK: Record<string, [number, number]> = {
 };
 
 function fakeRuntime(weaponKey: string, [width, height]: [number, number]): ItemRuntime {
-  const item = { id: weaponKey, weaponKey, weaponName: weaponKey, part: null, pose: {}, scale: 1, flipped: false, roll: 0, tilt: 0, turn: 0, x: 0, y: 0 } as unknown as ShowcaseItem;
-  return { item, root: new THREE.Group(), footprint: { width, height } } as unknown as ItemRuntime;
+  const item = { id: weaponKey, weaponKey, weaponName: weaponKey, part: null, pose: {}, scale: 1, flipped: false, roll: 0, tilt: 0, turn: 0, x: 0, y: 0 } as ShowcaseItem;
+  return { item, root: new THREE.Group(), footprint: { width, height } } as ItemRuntime;
 }
 
 /** The weapon's box as the footprint would measure it at its size; a hanging piece runs below the weapon. */
@@ -25,7 +25,11 @@ function remeasure(runtime: ItemRuntime, base: [number, number]): void {
   runtime.footprint = {
     originX: -width / 2, originY: -height / 2, width, height: runtime.item.weaponKey === 'c_medigun' ? height * 2 : height,
     body: { minX: -width / 2, maxX: width / 2, minY: -height / 2, maxY: height / 2 },
-  } as unknown as ItemRuntime['footprint'];
+  } as ItemRuntime['footprint'];
+}
+
+function copies(count: number): Record<string, [number, number]> {
+  return Object.fromEntries(Array.from({ length: count }, (_, index) => [`weapon_${index}`, [70, 24]]));
 }
 
 function layOut(sizes: Record<string, [number, number]>, logoSpace: boolean, layoutSize = 1, crowded = false): ItemRuntime[] {
@@ -101,12 +105,14 @@ describe('showcase board composition', () => {
 
   it('keeps the logo space free when nothing fits at the smallest size', () => {
     const inner = { minX: -LOGO_SPACE.width / 2 + 5, maxX: LOGO_SPACE.width / 2 - 5, minY: -LOGO_SPACE.height / 2 + 5, maxY: LOGO_SPACE.height / 2 - 5 };
-    for (const runtime of layOut(STOCK, true, 1, true)) expect(overlap(boxOf(runtime), inner)).toBe(false);
+    for (const runtime of layOut(copies(20), true, 1, true)) expect(overlap(boxOf(runtime), inner)).toBe(false);
   });
 
   it('tries the smallest size before giving up on a fit', () => {
-    const many = Object.fromEntries(Array.from({ length: 16 }, (_, index): [string, [number, number]] => [`weapon_${index}`, [70, 24]]));
-    const boxes = layOut(many, true, 1, true).map(boxOf);
+    const runtimes = layOut(copies(16), true, 1, true);
+    // Without a fit, they are stacked in just the two outer columns.
+    expect(new Set(runtimes.map((runtime) => runtime.item.x)).size).toBeGreaterThan(2);
+    const boxes = runtimes.map(boxOf);
     boxes.forEach((box, index) => boxes.slice(index + 1).forEach((other) => expect(overlap(box, other)).toBe(false)));
   });
 
@@ -117,9 +123,16 @@ describe('showcase board composition', () => {
   });
 
   it('lays out two weapons, and the most a board holds, at a smaller Fill', () => {
-    expect(layOut({ c_pistol: STOCK.c_pistol, c_revolver: STOCK.c_revolver }, true, 0.5)).toHaveLength(2);
-    const many = Object.fromEntries(Array.from({ length: 20 }, (_, index): [string, [number, number]] => [`weapon_${index}`, [70, 24]]));
-    const boxes = layOut(many, false).map(boxOf);
-    boxes.forEach((box, index) => boxes.slice(index + 1).forEach((other) => expect(overlap(box, other)).toBe(false)));
+    for (const { sizes, logoSpace } of [
+      { sizes: { c_pistol: STOCK.c_pistol, c_revolver: STOCK.c_revolver }, logoSpace: true },
+      { sizes: copies(20), logoSpace: false },
+    ]) {
+      const full = layOut(sizes, logoSpace);
+      const half = layOut(sizes, logoSpace, 0.5);
+      half.forEach((runtime, index) => expect(runtime.item.scale).toBeCloseTo(full[index].item.scale / 2));
+      for (const boxes of [full.map(boxOf), half.map(boxOf)]) {
+        boxes.forEach((box, index) => boxes.slice(index + 1).forEach((other) => expect(overlap(box, other)).toBe(false)));
+      }
+    }
   });
 });
