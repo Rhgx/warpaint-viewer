@@ -66,7 +66,6 @@ test('custom lighting updates an existing runtime without replacing its Three.js
   const initial = createDefaultCustomLightingRig().lights[2];
   if (initial.type !== 'point') throw new Error('expected a point light');
   const runtime = buildCustomLights({
-    version: 1,
     ambient: 0,
     exposure: 1,
     cameraRimLight: false,
@@ -95,17 +94,16 @@ test('normalized direct-light brightness is independent of model scale', () => {
     position: [0, 0, 2] as const,
     range: null,
   };
-  const small = buildCustomLights({ version: 1, ambient: 0, exposure: 1, cameraRimLight: true, lights: [definition] }, { dimensions: [1, 1, 1] })[0];
-  const large = buildCustomLights({ version: 1, ambient: 0, exposure: 1, cameraRimLight: true, lights: [definition] }, { dimensions: [100, 100, 100] })[0];
+  const small = buildCustomLights({ ambient: 0, exposure: 1, cameraRimLight: true, lights: [definition] }, { dimensions: [1, 1, 1] })[0];
+  const large = buildCustomLights({ ambient: 0, exposure: 1, cameraRimLight: true, lights: [definition] }, { dimensions: [100, 100, 100] })[0];
 
-  const normalizedSmall = small.light.intensity / small.source.lengthSq();
-  const normalizedLarge = large.light.intensity / large.source.lengthSq();
+  const normalizedSmall = small.light.intensity / small.light.position.lengthSq();
+  const normalizedLarge = large.light.intensity / large.light.position.lengthSq();
   assert.equal(normalizedLarge, normalizedSmall);
 });
 
 test('directional direction points along the light ray toward its target', () => {
   const runtimes = buildCustomLights({
-    version: 1,
     ambient: 0,
     exposure: 1,
     cameraRimLight: true,

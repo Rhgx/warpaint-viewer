@@ -1,5 +1,5 @@
 import { MAX_CUSTOM_LIGHTS } from '../../viewer/lighting/customLightingModel';
-import type { CustomLight, CustomLightingRig, CustomLightType, FrameVector } from '../../viewer/lighting/customLighting';
+import type { CustomLight, CustomLightingRig, CustomLightType, FrameVector } from '../../viewer/lighting/customLightingModel';
 
 /** Pure helpers shared by the stage lighting panel and inspector summary. No JSX, for react/only-export-components. */
 
@@ -29,19 +29,10 @@ export const TYPE_TEMPLATES: readonly { value: LightTemplate; label: string; typ
   { value: 'directional', label: 'Sun', type: 'directional' },
 ];
 
-/** Axis order is shared by the vector fields and the viewport gizmo arrows. */
 export const AXES = ['X', 'Y', 'Z'] as const;
 
 /** A finite range to fall back to when the user turns off "no cutoff". */
 export const DEFAULT_FINITE_RANGE = 6;
-
-function cloneVector(vector: FrameVector): FrameVector {
-  return [vector[0], vector[1], vector[2]];
-}
-
-export function clampScalar(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
 
 /** Trim float noise so a slider drag does not print 1.2000000000000002. */
 export function formatScalar(value: number): string {
@@ -51,12 +42,9 @@ export function formatScalar(value: number): string {
 /** First of `base`, `base<separator>2`, ... that no light's `field` already uses. */
 function uniqueValue(lights: readonly CustomLight[], base: string, field: 'id' | 'name', separator: string): string {
   const used = new Set(lights.map((light) => light[field]));
-  if (!used.has(base)) return base;
-  for (let index = 2; index < 100; index++) {
-    const candidate = `${base}${separator}${index}`;
-    if (!used.has(candidate)) return candidate;
-  }
-  return `${base}${separator}${Date.now()}`;
+  let candidate = base;
+  for (let index = 2; used.has(candidate); index++) candidate = `${base}${separator}${index}`;
+  return candidate;
 }
 
 export function nextLightId(lights: readonly CustomLight[], base: string): string {
@@ -76,9 +64,8 @@ function duplicateLightName(lights: readonly CustomLight[], name: string): strin
 export function deleteLightFromRig(
   rig: CustomLightingRig,
   id: string,
-): { rig: CustomLightingRig; selectedLightId: string | null } | null {
+): { rig: CustomLightingRig; selectedLightId: string | null } {
   const index = rig.lights.findIndex((light) => light.id === id);
-  if (index < 0) return null;
   const lights = rig.lights.filter((light) => light.id !== id);
   return {
     rig: { ...rig, lights },
@@ -96,19 +83,13 @@ export function duplicateLightInRig(
   const copyId = nextLightId(rig.lights, `${light.id}-copy`);
   const name = duplicateLightName(rig.lights, light.name);
   const copy: CustomLight = light.type === 'directional'
-    ? { ...light, id: copyId, name, direction: cloneVector(light.direction) }
-    : {
-        ...light,
-        id: copyId,
-        name,
-        position: [light.position[0] + 0.4, light.position[1], light.position[2]],
-        ...(light.type === 'spot' ? { target: cloneVector(light.target) } : {}),
-      };
+    ? { ...light, id: copyId, name }
+    : { ...light, id: copyId, name, position: [light.position[0] + 0.4, light.position[1], light.position[2]] };
   return { rig: { ...rig, lights: [...rig.lights, copy] }, selectedLightId: copyId };
 }
 
 export function templateLight(template: LightTemplate, id: string): CustomLight {
-  const base = { id, name: 'Light', enabled: true, color: '#ffffff', intensity: 1 } as const;
+  const base = { id, enabled: true, color: '#ffffff', intensity: 1 } as const;
   if (template === 'key') {
     return {
       ...base,
@@ -175,22 +156,12 @@ export function changeLightType(light: CustomLight, type: CustomLightType): Cust
     enabled: light.enabled,
     color: light.color,
     intensity: light.intensity,
-  } as const;
-  if (type === 'directional') {
-    return { ...base, type, direction: 'direction' in light ? cloneVector(light.direction) : [-0.4, -0.7, -0.6] };
-  }
-  const position = 'position' in light ? cloneVector(light.position) : [0, 1.4, 2.2] as FrameVector;
+  };
+  if (type === 'directional') return { ...base, type, direction: [-0.4, -0.7, -0.6] };
+  const position: FrameVector = 'position' in light ? light.position : [0, 1.4, 2.2];
   const range = 'range' in light ? light.range : null;
   if (type === 'spot') {
-    return {
-      ...base,
-      type,
-      position,
-      target: 'target' in light ? cloneVector(light.target) : [0, 0, 0],
-      range,
-      angleDegrees: 'angleDegrees' in light ? light.angleDegrees : 45,
-      softness: 'softness' in light ? light.softness : 0.35,
-    };
+    return { ...base, type, position, target: [0, 0, 0], range, angleDegrees: 45, softness: 0.35 };
   }
   return { ...base, type, position, range };
 }

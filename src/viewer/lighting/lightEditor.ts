@@ -3,22 +3,18 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { LightingFrame } from './lighting';
 import {
   buildCustomLights,
-  framePositionToWorld,
-  type CustomLight,
   type CustomLightRuntime,
-  type CustomLightingRig,
   updateCustomLightRuntime,
   worldPositionToFrame,
 } from './customLighting';
-import { validateCustomLightingRig } from './customLightingModel';
+import { validateCustomLightingRig, type CustomLight, type CustomLightingRig } from './customLightingModel';
 import {
+  aimLight,
   clientToNdc,
   createAimHandleTexture,
   disposeObjectResources,
   isSecondaryTouch,
   pointDistanceToClient,
-  setObjectColor,
-  updateDefinition,
   type LightEditorHandle,
 } from './lightEditorHelpers';
 
@@ -34,12 +30,12 @@ export interface LightEditorOptions {
   readonly getFrame: () => Pick<LightingFrame, 'dimensions'> | null;
   readonly invalidate: () => void;
   readonly onChange: (rig: CustomLightingRig) => void;
-  readonly onSelectionChange?: (id: string | null) => void;
+  readonly onSelectionChange: (id: string | null) => void;
 }
 
 interface LightVisual {
   readonly runtime: CustomLightRuntime;
-  readonly sourceHandle: THREE.Points;
+  readonly sourceHandle: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   readonly targetHandle: THREE.Points | null;
   readonly helper: THREE.Object3D;
   readonly line: THREE.Line | null;
@@ -109,7 +105,7 @@ export class LightEditor {
     this.getFrame = options.getFrame;
     this.invalidate = options.invalidate;
     this.onChange = options.onChange;
-    this.onSelectionChange = options.onSelectionChange ?? (() => undefined);
+    this.onSelectionChange = options.onSelectionChange;
     this.transformControls = new TransformControls(this.getCamera(), this.canvas);
     this.transformControls.setMode('translate');
     // Local space, not world: the rig rotates with the model while the editor is open, and
@@ -163,9 +159,9 @@ export class LightEditor {
       const visual = this.visuals.get(definition.id);
       if (!visual) continue;
       updateCustomLightRuntime(visual.runtime, definition, this.frame);
-      visual.sourceHandle.position.copy(visual.runtime.source);
-      if (visual.targetHandle && visual.runtime.targetPosition) {
-        visual.targetHandle.position.copy(visual.runtime.targetPosition);
+      visual.sourceHandle.position.copy(visual.runtime.light.position);
+      if (visual.targetHandle && visual.runtime.target) {
+        visual.targetHandle.position.copy(visual.runtime.target.position);
       }
     }
     this.updateHelperColors();
@@ -184,11 +180,9 @@ export class LightEditor {
       this.targetDrag = null;
       this.sourceTransformInitialRig = null;
       this.sourceTransformChanged = false;
-      this.transformControls.detach();
       this.canvas.style.cursor = '';
     }
     this.syncTransformAttachment();
-    this.updateTransformControlsState();
     this.invalidate();
   }
 
@@ -243,8 +237,7 @@ export class LightEditor {
     const camera = this.getCamera();
     this.transformControls.camera = camera;
     this.root.updateWorldMatrix(true, true);
-    const ndc = clientToNdc(this.canvas, event.clientX, event.clientY);
-    this.transformControls.pointerHover(ndc as unknown as PointerEvent);
+    this.transformControls.pointerHover(this.transformPointer(event));
     return this.transformControls.axis !== null;
   }
 
@@ -298,25 +291,16 @@ export class LightEditor {
     const local = this.root.worldToLocal(point);
     const frameValue = worldPositionToFrame(local, this.frame);
     const current = this.rig.lights.find((light) => light.id === drag.gesture.id);
-    if (!current) return;
-    const updated = updateDefinition(current, 'target', frameValue);
+    const initial = drag.initialRig.lights.find((light) => light.id === drag.gesture.id);
+    if (!initial || current?.type !== initial.type) return;
+    // A sun aims from its own direction, so each move starts from the direction it was pressed with.
+    const start = 'direction' in current && 'direction' in initial ? { ...current, direction: initial.direction } : current;
+    const updated = aimLight(start, frameValue);
     if (!updated) return;
     this.replaceLight(updated);
-    const visual = this.visuals.get(updated.id);
-    if (!visual?.targetHandle || !visual.runtime.targetPosition) return;
-    const targetWorld = framePositionToWorld(
-      updated.type === 'spot' ? updated.target : frameValue,
-      this.frame,
-    );
-    visual.targetHandle.position.copy(targetWorld);
-    visual.runtime.targetPosition.copy(targetWorld);
-    if (visual.runtime.target) visual.runtime.target.position.copy(targetWorld);
-    if (updated.type === 'directional') {
-      const sourceWorld = framePositionToWorld(updated.direction, this.frame).multiplyScalar(-10);
-      visual.sourceHandle.position.copy(sourceWorld);
-      visual.runtime.light.position.copy(sourceWorld);
-      visual.runtime.source.copy(sourceWorld);
-    }
+    this.updateVisualsInPlace();
+    // A sun has no stored aim point, so its handle follows the pointer only while dragged.
+    if (updated.type === 'directional') this.visuals.get(updated.id)?.targetHandle?.position.copy(local);
     this.invalidate();
   }
 
@@ -369,14 +353,9 @@ export class LightEditor {
     const localPosition = this.root.worldToLocal(worldPosition);
     const framePosition = worldPositionToFrame(localPosition, this.frame);
     const current = this.rig.lights.find((light) => light.id === visual.runtime.definition.id);
-    if (!current) return;
-    const updated = updateDefinition(current, 'source', framePosition);
-    if (!updated || !('position' in updated)) return;
-    this.replaceLight(updated);
-    const lightPosition = framePositionToWorld(updated.position, this.frame);
-    visual.sourceHandle.position.copy(lightPosition);
-    visual.runtime.light.position.copy(lightPosition);
-    visual.runtime.source.copy(lightPosition);
+    if (!current || !('position' in current)) return;
+    this.replaceLight({ ...current, position: framePosition });
+    this.updateVisualsInPlace();
     this.sourceTransformChanged = true;
     this.invalidate();
   };
@@ -394,16 +373,8 @@ export class LightEditor {
   private rebuild(): void {
     this.transformControls.detach();
     this.frame = this.frame ?? this.getFrame();
-    for (const visual of this.visuals.values()) {
-      disposeObjectResources(visual.sourceHandle, false);
-      if (visual.targetHandle) disposeObjectResources(visual.targetHandle, false);
-      if (visual.helper !== visual.sourceHandle) disposeObjectResources(visual.helper);
-      if (visual.line) disposeObjectResources(visual.line);
-    }
-    this.lightsRoot.clear();
-    this.helpersRoot.clear();
+    this.clearVisuals();
     this.helpersRoot.add(this.transformControls.getHelper());
-    this.visuals.clear();
     const runtimes = buildCustomLights(this.rig, this.frame);
     for (const runtime of runtimes) {
       this.lightsRoot.add(runtime.light);
@@ -413,42 +384,37 @@ export class LightEditor {
       const sourceHandle = new THREE.Points(
         this.markerGeometry,
         new THREE.PointsMaterial({
-          color: DEFAULT_HELPER_COLOR,
-          size: UNSELECTED_SOURCE_SIZE,
           sizeAttenuation: false,
           transparent: true,
           depthTest: false,
           depthWrite: false,
         }),
       );
-      sourceHandle.position.copy(runtime.source);
-      sourceHandle.userData = { lightId: runtime.definition.id, handle: 'source' satisfies LightEditorHandle };
+      sourceHandle.position.copy(runtime.light.position);
       this.helpersRoot.add(sourceHandle);
       let targetHandle: THREE.Points | null = null;
-      if (runtime.target && runtime.targetPosition) {
-        targetHandle = new THREE.Points(this.markerGeometry, this.aimHandleMaterial.clone());
-        targetHandle.position.copy(runtime.targetPosition);
-        targetHandle.userData = { lightId: runtime.definition.id, handle: 'target' satisfies LightEditorHandle };
+      if (runtime.target) {
+        targetHandle = new THREE.Points(this.markerGeometry, this.aimHandleMaterial);
+        targetHandle.position.copy(runtime.target.position);
         this.helpersRoot.add(targetHandle);
       }
       let helper: THREE.Object3D;
       if (runtime.light instanceof THREE.PointLight) {
-        const pointHelper = new THREE.PointLightHelper(runtime.light, HELPER_SIZE, DEFAULT_HELPER_COLOR);
+        const pointHelper = new THREE.PointLightHelper(runtime.light, HELPER_SIZE, SELECTED_HELPER_COLOR);
         // Decouple the helper from light.matrixWorld. Leaving Three.js's
         // shared matrix in place applies customLightRoot's transform twice.
         pointHelper.matrix = new THREE.Matrix4();
         pointHelper.matrixAutoUpdate = true;
-        pointHelper.position.copy(runtime.source);
+        pointHelper.position.copy(runtime.light.position);
         helper = pointHelper;
       }
-      else if (runtime.light instanceof THREE.SpotLight) helper = new THREE.SpotLightHelper(runtime.light, DEFAULT_HELPER_COLOR);
-      else if (runtime.light instanceof THREE.DirectionalLight) helper = new THREE.DirectionalLightHelper(runtime.light, HELPER_SIZE * 2, DEFAULT_HELPER_COLOR);
-      else helper = new THREE.Object3D();
+      else if (runtime.light instanceof THREE.SpotLight) helper = new THREE.SpotLightHelper(runtime.light, SELECTED_HELPER_COLOR);
+      else helper = new THREE.DirectionalLightHelper(runtime.light, HELPER_SIZE * 2, SELECTED_HELPER_COLOR);
       this.helpersRoot.add(helper);
       let line: THREE.Line | null = null;
       if (targetHandle) {
         const geometry = new THREE.BufferGeometry().setFromPoints([sourceHandle.position, targetHandle.position]);
-        line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: DEFAULT_HELPER_COLOR, transparent: true, opacity: 0.7, depthTest: false }));
+        line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: SELECTED_HELPER_COLOR, transparent: true, opacity: 0.7, depthTest: false }));
         this.helpersRoot.add(line);
       }
       this.visuals.set(runtime.definition.id, { runtime, sourceHandle, targetHandle, helper, line });
@@ -456,6 +422,17 @@ export class LightEditor {
     this.helpersRoot.visible = this.editorEnabled && !this.captureMode;
     this.syncTransformAttachment();
     this.updateHelperColors();
+  }
+
+  private clearVisuals(): void {
+    for (const visual of this.visuals.values()) {
+      visual.sourceHandle.material.dispose();
+      disposeObjectResources(visual.helper);
+      if (visual.line) disposeObjectResources(visual.line);
+    }
+    this.lightsRoot.clear();
+    this.helpersRoot.clear();
+    this.visuals.clear();
   }
 
   private updateHelperColors(): void {
@@ -466,27 +443,18 @@ export class LightEditor {
 
       // Keep every light easy to find, but show its cone and aim handles only when selected;
       // all at once they turn a rig into a web of equally prominent lines.
-      visual.sourceHandle.visible = true;
       visual.helper.visible = selected;
       if (visual.targetHandle) {
         visual.targetHandle.visible = selected;
       }
       if (visual.line) visual.line.visible = selected;
 
-      setObjectColor(visual.helper, SELECTED_HELPER_COLOR);
-      if (visual.line) setObjectColor(visual.line, SELECTED_HELPER_COLOR);
-      if (visual.sourceHandle.material instanceof THREE.PointsMaterial) {
-        visual.sourceHandle.material.color.setHex(selected ? HANDLE_COLOR : passiveColor);
-        visual.sourceHandle.material.size = selected
-          ? SELECTED_SOURCE_SIZE
-          : enabled ? UNSELECTED_SOURCE_SIZE : DISABLED_SOURCE_SIZE;
-        visual.sourceHandle.material.opacity = selected ? 1 : enabled ? 0.72 : 0.3;
-      }
-      if (visual.targetHandle?.material instanceof THREE.PointsMaterial) {
-        visual.targetHandle.material.color.setHex(HANDLE_COLOR);
-        visual.targetHandle.material.transparent = true;
-        visual.targetHandle.material.opacity = 1;
-      }
+      const material = visual.sourceHandle.material;
+      material.color.setHex(selected ? HANDLE_COLOR : passiveColor);
+      material.size = selected
+        ? SELECTED_SOURCE_SIZE
+        : enabled ? UNSELECTED_SOURCE_SIZE : DISABLED_SOURCE_SIZE;
+      material.opacity = selected ? 1 : enabled ? 0.72 : 0.3;
     }
   }
 
@@ -531,23 +499,28 @@ export class LightEditor {
 
   private onPointerDown = (event: PointerEvent): void => {
     if (!this.editorEnabled || event.button !== 0 || isSecondaryTouch(event)) return;
+    // The gizmo's own listener ran first. Selecting another light would hand its drag over.
+    // The axis is cleared when a rebuild detaches the gizmo, which ends a drag without a mouseUp.
+    if (this.transformControls.dragging && this.transformControls.axis !== null) return;
     const pick = this.pick(event.clientX, event.clientY);
     if (!pick) return;
+    // A focused panel field commits on blur, which must reach its light before the selection moves.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     this.setSelectedLight(pick.id);
     if (pick.handle === 'target' && this.beginTargetTransform(pick, event.pointerId)) {
-      this.canvas.setPointerCapture?.(event.pointerId);
+      this.canvas.setPointerCapture(event.pointerId);
       this.canvas.style.cursor = 'grabbing';
     }
     event.preventDefault();
   };
 
   private onPointerMove = (event: PointerEvent): void => {
+    if (!this.editorEnabled) return;
     if (!this.targetDrag) {
       const hit = this.pick(event.clientX, event.clientY);
       if (hit) this.canvas.style.cursor = 'grab';
       else {
-        const ndc = clientToNdc(this.canvas, event.clientX, event.clientY);
-        this.transformControls.pointerHover(ndc as unknown as PointerEvent);
+        this.transformControls.pointerHover(this.transformPointer(event));
         this.canvas.style.cursor = this.transformControls.axis ? 'crosshair' : '';
       }
       return;
@@ -558,8 +531,8 @@ export class LightEditor {
 
   private onPointerUp = (event: PointerEvent): void => {
     if (!this.targetDrag || event.pointerId !== this.targetDrag.pointerId) return;
-    this.commitTargetTransform(event.type === 'pointercancel');
-    if (this.canvas.hasPointerCapture?.(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
+    this.commitTargetTransform(false);
+    if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
   };
 
   // Shared by pointercancel and lostpointercapture. Only the owning pointer cancels a
@@ -622,19 +595,11 @@ export class LightEditor {
     this.transformControls.removeEventListener('mouseDown', this.onTransformMouseDown);
     this.transformControls.removeEventListener('mouseUp', this.onTransformMouseUp);
     this.transformControls.removeEventListener('objectChange', this.onTransformObjectChange);
-    for (const visual of this.visuals.values()) {
-      disposeObjectResources(visual.sourceHandle, false);
-      if (visual.targetHandle) disposeObjectResources(visual.targetHandle, false);
-      disposeObjectResources(visual.helper);
-      if (visual.line) disposeObjectResources(visual.line);
-    }
+    this.clearVisuals();
     this.root.remove(this.lightsRoot, this.helpersRoot);
     this.transformControls.dispose();
-    this.lightsRoot.clear();
-    this.helpersRoot.clear();
     this.markerGeometry.dispose();
     this.aimHandleMaterial.dispose();
     this.aimHandleTexture.dispose();
-    this.visuals.clear();
   }
 }

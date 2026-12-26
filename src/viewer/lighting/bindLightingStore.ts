@@ -2,7 +2,7 @@ import type { LightingStore } from './lightingStore';
 import { CUSTOM_LIGHTING_ID } from './customLightingModel';
 import type { Viewer } from '../Viewer';
 
-type LightingViewer = Pick<Viewer,
+export type LightingViewer = Pick<Viewer,
   'setCustomLighting' | 'setLighting' | 'setLightingEditorState'
   | 'onCustomLightingChange' | 'onLightSelectionChange'>;
 

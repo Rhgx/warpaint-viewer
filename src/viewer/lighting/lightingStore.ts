@@ -93,7 +93,7 @@ export function createLightingStore(initialRig: CustomLightingRig) {
         const { rig, selectedLightId } = get();
         if (selectedLightId === null) return;
         const result = deleteLightFromRig(rig, selectedLightId);
-        if (result) apply(result.rig, result.selectedLightId);
+        apply(result.rig, result.selectedLightId);
       },
       duplicateSelected() {
         const { rig, selectedLightId } = get();

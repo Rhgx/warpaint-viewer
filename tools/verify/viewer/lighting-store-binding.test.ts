@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { createLightingStore } from '../../../src/viewer/lighting/lightingStore';
-import { bindLightingStore } from '../../../src/viewer/lighting/bindLightingStore';
+import { bindLightingStore, type LightingViewer } from '../../../src/viewer/lighting/bindLightingStore';
 import {
   CUSTOM_LIGHTING_ID,
   createDefaultCustomLightingRig,
@@ -9,10 +9,6 @@ import {
   type CustomLightingRig,
 } from '../../../src/viewer/lighting/customLightingModel';
 import type { Viewer } from '../../../src/viewer/Viewer';
-
-type LightingViewer = Pick<Viewer,
-  'setCustomLighting' | 'setLighting' | 'setLightingEditorState'
-  | 'onCustomLightingChange' | 'onLightSelectionChange'>;
 
 const defaultRig = validateCustomLightingRig(createDefaultCustomLightingRig());
 

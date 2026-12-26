@@ -5,10 +5,9 @@ import { ControlLabel } from '../common/controls';
 import { cn } from '../primitives/cn';
 import { Input } from '../primitives/Input';
 import { Slider } from '../primitives/Slider';
-import type { CustomLightType, FrameVector } from '../../viewer/lighting/customLighting';
-import { AXES, TYPE_LABELS, clampScalar, formatScalar } from './lightingRig';
+import { clamp, type CustomLightType, type FrameVector } from '../../viewer/lighting/customLightingModel';
+import { AXES, TYPE_LABELS, formatScalar } from './lightingRig';
 
-/** One glyph per light type, shown with its word. The glyph alone serves as the badge when space is tight. */
 export function LightIcon({ type, size = 12 }: { type: CustomLightType; size?: number }) {
   if (type === 'directional') return <Sun size={size} aria-hidden="true" />;
   if (type === 'spot') return <Lightbulb size={size} aria-hidden="true" />;
@@ -36,7 +35,6 @@ export function FieldRow({ label, title, children }: { label: string; title?: st
   );
 }
 
-/** Glyph plus word, as used by the light list rows. */
 export function LightTypeBadge({ type }: { type: CustomLightType }) {
   return (
     <span className="inline-flex flex-none items-center gap-0.75 text-10.5 text-dim [&_svg]:flex-none [&_svg]:opacity-85">
@@ -64,12 +62,14 @@ function NumberReadout({
   onChange: (value: number) => void;
   className?: string;
 }) {
-  const [draft, setDraft] = useState(() => formatScalar(value));
-  const [focused, setFocused] = useState(false);
+  // Null until the text is edited: committing an untouched field would round its value.
+  const [draft, setDraft] = useState<string | null>(null);
 
   const commit = () => {
+    if (draft === null) return;
     const parsed = Number(draft);
-    if (draft.trim() !== '' && Number.isFinite(parsed)) onChange(clampScalar(parsed, min, max));
+    if (draft.trim() !== '' && Number.isFinite(parsed)) onChange(clamp(parsed, min, max));
+    setDraft(null);
   };
 
   return (
@@ -78,16 +78,9 @@ function NumberReadout({
       inputMode="decimal"
       spellCheck={false}
       aria-label={ariaLabel}
-      value={focused ? draft : formatScalar(value)}
-      onFocus={() => {
-        setDraft(formatScalar(value));
-        setFocused(true);
-      }}
+      value={draft ?? formatScalar(value)}
       onChange={(event) => setDraft(event.currentTarget.value)}
-      onBlur={() => {
-        commit();
-        setFocused(false);
-      }}
+      onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           event.preventDefault();
@@ -116,7 +109,7 @@ export function ScalarRow({
   max: number;
   step: number;
   onChange: (value: number) => void;
-  onPreviewChange?: (value: number) => void;
+  onPreviewChange: (value: number) => void;
   trailing?: ReactNode;
 }) {
   return (
@@ -134,8 +127,8 @@ export function ScalarRow({
         max={max}
         step={step}
         ariaLabel={title ?? label}
-        onChange={onPreviewChange ?? onChange}
-        onCommit={onPreviewChange ? onChange : undefined}
+        onChange={onPreviewChange}
+        onCommit={onChange}
       />
     </div>
   );
@@ -188,7 +181,7 @@ export function ColorRow({
 }: {
   value: string;
   onChange: (value: string) => void;
-  onPreviewChange?: (value: string) => void;
+  onPreviewChange: (value: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [syncedValue, setSyncedValue] = useState(value);
@@ -201,7 +194,7 @@ export function ColorRow({
     setDraft(next);
     if (!/^#[0-9a-f]{6}$/i.test(next)) return;
     const hex = next.toLowerCase();
-    if (commit || !onPreviewChange) onChange(hex);
+    if (commit) onChange(hex);
     else onPreviewChange(hex);
   };
 

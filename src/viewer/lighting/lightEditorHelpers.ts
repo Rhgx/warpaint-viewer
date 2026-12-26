@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CustomLight, FrameVector } from './customLighting';
+import type { CustomLight, FrameVector } from './customLightingModel';
 
 export type LightEditorHandle = 'source' | 'target';
 
@@ -62,47 +62,19 @@ export function pointDistanceToClient(
   return Math.hypot(x - clientX, y - clientY);
 }
 
-export function setObjectColor(object: THREE.Object3D, color: number): void {
-  object.traverse((child) => {
-    const material = (child as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
-    if (!material) return;
-    if (Array.isArray(material)) {
-      for (const item of material) setMaterialColor(item, color);
-    } else {
-      setMaterialColor(material, color);
-    }
-  });
-}
-
-function setMaterialColor(material: THREE.Material, color: number): void {
-  if (
-    material instanceof THREE.MeshBasicMaterial
-    || material instanceof THREE.LineBasicMaterial
-    || material instanceof THREE.MeshPhongMaterial
-  ) {
-    material.color.setHex(color);
-  }
-}
-
-export function disposeObjectResources(object: THREE.Object3D, disposeGeometry = true): void {
+export function disposeObjectResources(object: THREE.Object3D): void {
   object.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    if (disposeGeometry && mesh.geometry) mesh.geometry.dispose();
+    if (mesh.geometry) mesh.geometry.dispose();
     const material = mesh.material;
     if (Array.isArray(material)) material.forEach((item) => item.dispose());
     else if (material) material.dispose();
   });
 }
 
-export function updateDefinition(light: CustomLight, handle: LightEditorHandle, value: FrameVector): CustomLight | null {
-  if (light.type === 'point') return handle === 'source' ? { ...light, position: value } : null;
-  if (light.type === 'spot') return handle === 'source' ? { ...light, position: value } : { ...light, target: value };
-  if (handle === 'source') {
-    const direction = new THREE.Vector3(...value);
-    if (direction.lengthSq() < 1e-5) return light;
-    direction.normalize().multiplyScalar(-1);
-    return { ...light, direction: [direction.x, direction.y, direction.z] };
-  }
+export function aimLight(light: CustomLight, value: FrameVector): CustomLight | null {
+  if (light.type === 'point') return null;
+  if (light.type === 'spot') return { ...light, target: value };
   const source = new THREE.Vector3(...light.direction).multiplyScalar(-10);
   const target = new THREE.Vector3(...value);
   const direction = target.sub(source).normalize();
