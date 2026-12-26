@@ -13,11 +13,7 @@ export interface AssetSlot {
 
 /** Source convention for the optional phong/specular companion to a sticker. */
 export function stickerSpecularRef(baseRef: string): string {
-  const extensionIndex = baseRef.lastIndexOf('.');
-  const slashIndex = Math.max(baseRef.lastIndexOf('/'), baseRef.lastIndexOf('\\'));
-  return extensionIndex > slashIndex
-    ? `${baseRef.slice(0, extensionIndex)}_s${baseRef.slice(extensionIndex)}`
-    : `${baseRef}_s`;
+  return baseRef.replace(/(\.[^./\\]*)?$/, '_s$1');
 }
 
 export function collectSlots(recipes: WearRecipe[]): AssetSlot[] {
@@ -38,7 +34,7 @@ export function collectSlots(recipes: WearRecipe[]): AssetSlot[] {
         add(current.groups, 'mask');
         break;
       case 'apply_sticker':
-        for (const sticker of current.stickers ?? []) {
+        for (const sticker of current.stickers) {
           add(sticker.base, 'sticker', sticker.spec ?? stickerSpecularRef(sticker.base));
         }
         current.nodes.forEach(visit);

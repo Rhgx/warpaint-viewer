@@ -29,7 +29,7 @@ export function collectTextureRefs(recipes: readonly RecipeNode[]): string[] {
         add(node.groups);
         break;
       case 'apply_sticker':
-        for (const sticker of node.stickers ?? []) {
+        for (const sticker of node.stickers) {
           add(sticker.base);
           add(sticker.spec);
         }
@@ -157,13 +157,8 @@ export function resolvePackageTextures(
   refs: readonly string[],
   packagePathFor: (ref: string) => string | undefined,
 ): { ref: string; path: string }[] {
-  const found: { ref: string; path: string }[] = [];
-  const seen = new Set<string>();
-  for (const ref of refs) {
+  return refs.flatMap((ref) => {
     const path = packagePathFor(ref);
-    if (!path || seen.has(path)) continue;
-    seen.add(path);
-    found.push({ ref, path });
-  }
-  return found;
+    return path ? [{ ref, path }] : [];
+  });
 }

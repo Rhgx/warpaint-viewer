@@ -46,6 +46,18 @@ test('evicted bitmaps are closed, pinned ones keep their image', async () => {
   assert.equal(bitmaps.get('c')!.close.mock.calls.length, 1);
 });
 
+test('loads that finish after a dispose do not use up the budget', async () => {
+  stubBitmapDecoding();
+  const cache = new TextureCache((ref) => ref, 100);
+  const late = [cache.load('a'), cache.load('b')];
+  cache.dispose();
+  await Promise.all(late);
+
+  const kept = await cache.load('c');
+  assert.equal(await cache.load('c'), kept);
+  cache.dispose();
+});
+
 test('small copies load their own file, and shrink the full one where it is missing', async () => {
   const fetched: string[] = [];
   vi.stubGlobal('fetch', async (url: string) => {
@@ -85,7 +97,10 @@ test('transient texture failures retry, notify caller, and recover on later load
     assert.equal(attempts, 3);
     assert.deepEqual(errors, ['patterns/flaky']);
 
+    // A compose pins its textures before loading them.
+    const unpin = cache.pin([cache.keyFor('patterns/flaky')]);
     const second = await cache.load('patterns/flaky');
+    unpin();
     assert.equal(attempts, 4);
     assert.equal((second.image as { width: number }).width, 8);
     cache.dispose();

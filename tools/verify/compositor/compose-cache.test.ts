@@ -46,9 +46,9 @@ test('texture override traversal keeps untouched branches and empty recipes by i
   const next = applyTextureOverrides(root, { 'patterns/paint': 'blob:paint' });
   assert.notEqual(next, root);
   assert.equal(next.type, 'combine_lerp');
-  if (next.type !== 'combine_lerp') return;
   assert.equal(next.nodes[0], untouched);
   assert.notEqual(next.nodes[1], changed);
+  assert.deepEqual(next.nodes[1], { type: 'texture_lookup', texture: 'blob:paint' });
   assert.equal(next.nodes[2], root.nodes[2]);
 });
 
@@ -63,6 +63,5 @@ test('a supplied _s override adds specular to stickers whose recipe omits it', (
     'patterns/stickers/pig_s': 'blob:pig-specular',
   });
   assert.equal(next.type, 'apply_sticker');
-  if (next.type !== 'apply_sticker') return;
   assert.equal(next.stickers[0]?.spec, 'blob:pig-specular');
 });

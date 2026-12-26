@@ -1,7 +1,7 @@
-import type { ResolvedNode, ResolvedSticker, ResolvedTexture } from '../../compositor/resolve';
+import { IDENTITY_TRANSFORM, type ResolvedNode, type ResolvedSticker, type ResolvedTexture } from '../../compositor/resolve';
 import type { RecipeNode } from '../../compositor/types';
 
-const BLACK_PIXEL = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221%22 height=%221%22%3E%3Cpath d=%22M0 0h1v1H0z%22/%3E%3C/svg%3E';
+export const BLACK_PIXEL = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221%22 height=%221%22%3E%3Cpath d=%22M0 0h1v1H0z%22/%3E%3C/svg%3E';
 const WHITE_PIXEL = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221%22 height=%221%22%3E%3Cpath fill=%22white%22 d=%22M0 0h1v1H0z%22/%3E%3C/svg%3E';
 
 export interface ResolvedGroupStickerContext {
@@ -45,20 +45,8 @@ export function mapResolvedTextureReferences(
   }
 }
 
-function constantResolvedTexture(texture: string): ResolvedTexture {
-  return {
-    type: 'texture_lookup',
-    texture,
-    black: 0,
-    white: 1,
-    gamma: 1,
-    rotationDeg: 0,
-    translateU: 0,
-    translateV: 0,
-    scale: 1,
-    flipU: false,
-    flipV: false,
-  };
+export function constantResolvedTexture(texture: string): ResolvedTexture {
+  return { type: 'texture_lookup', texture, ...IDENTITY_TRANSFORM };
 }
 
 function replaceResolvedNode(root: ResolvedNode, path: readonly number[], replacement: ResolvedNode): ResolvedNode {
@@ -74,54 +62,46 @@ function replaceResolvedNode(root: ResolvedNode, path: readonly number[], replac
   return { ...root, nodes };
 }
 
+/** The innermost selector branch around a node, with its path from the root. */
+interface SelectorBranch {
+  readonly node: ResolvedNode;
+  readonly path: number[];
+}
+
 /**
  * Describe one group sticker without sampling its destination. The Viewer rebuilds the selector change
  * from the original mask at any destination, so nearby stickers and clipped source pixels are not baked in.
  */
 export function resolvedGroupStickerContext(
-  root: ResolvedNode | null | undefined,
-  target: ResolvedSticker | readonly ResolvedSticker[] | null | undefined,
+  root: ResolvedNode,
+  target: ResolvedSticker | readonly ResolvedSticker[],
 ): ResolvedGroupStickerContext | null {
-  if (!root || !target) return null;
-  const targets = Array.isArray(target) ? target : [target];
-  if (targets.length === 0) return null;
-  const targetSet = new Set(targets);
-  const matches: { target: ResolvedSticker; targetPath: number[]; selectorPath: number[] }[] = [];
+  const targets = new Set<ResolvedNode>(Array.isArray(target) ? target : [target]);
+  const matches: { target: ResolvedSticker; targetPath: number[]; selector: SelectorBranch }[] = [];
 
-  const visit = (node: ResolvedNode, path: number[], selectors: readonly number[][]): void => {
-    const matchedTarget = targetSet.has(node as ResolvedSticker) ? node as ResolvedSticker : undefined;
-    const selectorPath = selectors.at(-1);
-    if (matchedTarget && selectorPath) {
-      matches.push({ target: matchedTarget, targetPath: path, selectorPath: selectorPath.slice() });
+  const visit = (node: ResolvedNode, path: number[], selector: SelectorBranch | null): void => {
+    if (selector && node.type === 'apply_sticker' && targets.has(node)) {
+      matches.push({ target: node, targetPath: path, selector });
       return;
     }
     if (!('nodes' in node)) return;
     node.nodes.forEach((child, childIndex) => {
       const childPath = [...path, childIndex];
-      const nextSelectors = node.type === 'combine_lerp' && childIndex === 2
-        ? [...selectors, childPath]
-        : selectors;
-      visit(child, childPath, nextSelectors);
+      visit(child, childPath, node.type === 'combine_lerp' && childIndex === 2 ? { node: child, path: childPath } : selector);
     });
   };
 
-  visit(root, [], []);
+  visit(root, [], null);
   const first = matches[0];
   if (!first?.target.nodes[0]) return null;
-  const foundTargetPath = first.targetPath;
-  const foundSelectorPath = first.selectorPath;
-  const selector = foundSelectorPath.reduce<ResolvedNode | null>((node, childIndex) => (
-    node && 'nodes' in node ? node.nodes[childIndex] ?? null : null
-  ), root);
-  if (!selector) return null;
-  const relativeTargetPath = foundTargetPath.slice(foundSelectorPath.length);
+  const relativeTargetPath = first.targetPath.slice(first.selector.path.length);
   let base = root;
   for (const match of matches) {
     const replacement = match.target.nodes[0];
     if (replacement) base = replaceResolvedNode(base, match.targetPath, replacement);
   }
-  const selectorBase = replaceResolvedNode(selector, relativeTargetPath, first.target.nodes[0]);
-  const selectorPaths = [...new Map(matches.map((match) => [match.selectorPath.join('/'), match.selectorPath])).values()];
+  const selectorBase = replaceResolvedNode(first.selector.node, relativeTargetPath, first.target.nodes[0]);
+  const selectorPaths = [...new Map(matches.map(({ selector: { path } }) => [path.join('/'), path])).values()];
   let endpointZero = root;
   let endpointOne = root;
   for (const path of selectorPaths) {
@@ -147,9 +127,6 @@ export function compositorReadbackToEditorPixels(
   height: number,
   forceOpaque = true,
 ): Uint8ClampedArray {
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
-    throw new Error('The composed surface has invalid dimensions.');
-  }
   const expectedLength = width * height * 4;
   if (readback.length !== expectedLength) throw new Error('The composed surface readback has an invalid size.');
   const pixels = new Uint8ClampedArray(readback);
@@ -165,29 +142,21 @@ export function recipeWithoutStickerOccurrences(
   root: RecipeNode | null | undefined,
   occurrences: readonly number[],
 ): RecipeNode | null {
-  if (!root || occurrences.length === 0
-    || occurrences.some((occurrence) => !Number.isSafeInteger(occurrence) || occurrence < 0)) return null;
+  if (!root) return null;
   const selected = new Set(occurrences);
   let index = 0;
   let removed = false;
 
   const visit = (node: RecipeNode): RecipeNode => {
-    if (node.type === 'apply_sticker') {
-      const thisOccurrence = index++;
-      if (selected.has(thisOccurrence)) {
-        const base = node.nodes[0];
-        if (!base) return node;
-        removed = true;
-        return base;
-      }
-      const nodes = node.nodes.map(visit);
-      return nodes.some((child, childIndex) => child !== node.nodes[childIndex]) ? { ...node, nodes } : node;
+    if (node.type === 'apply_sticker' && selected.has(index++)) {
+      const base = node.nodes[0];
+      if (!base) return node;
+      removed = true;
+      return base;
     }
-    if (node.type === 'combine_add' || node.type === 'combine_lerp' || node.type === 'combine_multiply') {
-      const nodes = node.nodes.map(visit);
-      return nodes.some((child, childIndex) => child !== node.nodes[childIndex]) ? { ...node, nodes } : node;
-    }
-    return node;
+    if (!('nodes' in node)) return node;
+    const nodes = node.nodes.map(visit);
+    return nodes.some((child, childIndex) => child !== node.nodes[childIndex]) ? { ...node, nodes } : node;
   };
 
   const result = visit(root);

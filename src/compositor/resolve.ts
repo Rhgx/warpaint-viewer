@@ -57,12 +57,12 @@ export const IDENTITY_TRANSFORM: ResolvedTransform = {
   flipU: false, flipV: false,
 };
 
+// atoi() semantics for junk-suffixed strings; unparsable entries become 0 (unused).
+export const groupId = (value: number | string): number => (typeof value === 'number' ? value : parseInt(value, 10)) || 0;
+
 // A select node is active when any of its group ids is non-zero; zero marks an unused slot.
 export function selectHasActiveGroup(values: readonly (number | string)[] | undefined): boolean {
-  return (values ?? []).some((value) => {
-    const parsed = typeof value === 'number' ? value : parseInt(value, 10);
-    return Number.isFinite(parsed) && parsed !== 0;
-  });
+  return (values ?? []).some(groupId);
 }
 
 // Identity check used by the compositor to skip no-op output passes.
@@ -156,15 +156,11 @@ function resolveNode(node: RecipeNode, state: PaintkitRandomState): ResolvedNode
       return {
         type: 'select',
         groups: node.groups,
-        // atoi() semantics for junk-suffixed strings; unparsable entries become 0 (unused).
-        select: (node.select ?? []).map((v) => {
-          const n = typeof v === 'number' ? v : parseInt(v, 10);
-          return Number.isFinite(n) ? n : 0;
-        }),
+        select: (node.select ?? []).map(groupId),
       };
     case 'apply_sticker': {
       // Pick a sticker weighted by weight, consuming one draw.
-      const stickers = node.stickers ?? [];
+      const { stickers } = node;
       const total = stickers.reduce((s, x) => s + (x.weight ?? 1), 0) || 1;
       let pick = rng.randomFloat(0, total);
       let chosen = stickers[0];

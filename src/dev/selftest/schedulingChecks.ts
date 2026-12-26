@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { Compositor } from '../../compositor/compositor';
 import type { RecipeNode } from '../../compositor/types';
-import type { CheckResult } from './compositorChecks';
+
+export interface CheckResult {
+  name: string;
+  pass: boolean;
+  got: number[];
+  expected: number[];
+}
 
 // A repeatable GPU workload comparing the export queue with the latest-only preview queue.
 // Timings include JS submission and readback, so they are not GPU timer-query measurements.

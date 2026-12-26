@@ -2,21 +2,13 @@ import * as THREE from 'three';
 
 /** Recycles scratch render targets at the compositor's output size. */
 export class RenderTargetPool {
-  private _width: number;
-  private _height: number;
+  width: number;
+  height: number;
   // pool of scratch sRGB-encoded 8-bit render targets
   private pool: THREE.WebGLRenderTarget[] = [];
 
   constructor(size: number) {
-    this._width = this._height = size;
-  }
-
-  get width(): number {
-    return this._width;
-  }
-
-  get height(): number {
-    return this._height;
+    this.width = this.height = size;
   }
 
   makeTarget(width = this.width, height = this.height): THREE.WebGLRenderTarget {
@@ -55,8 +47,8 @@ export class RenderTargetPool {
     if (nextWidth === this.width && nextHeight === this.height) return;
     for (const target of this.pool) target.dispose();
     this.pool.length = 0;
-    this._width = nextWidth;
-    this._height = nextHeight;
+    this.width = nextWidth;
+    this.height = nextHeight;
   }
 
   dispose(): void {

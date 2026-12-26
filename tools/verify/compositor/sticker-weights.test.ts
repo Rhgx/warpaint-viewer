@@ -1,6 +1,3 @@
-// A weighted sticker pick must follow its weights across seeds, and a variant
-// weighted 0 must never be drawn while another variant has weight above 0.
-
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { resolveRecipe } from '../../../src/compositor/resolve';
@@ -12,9 +9,6 @@ function stickerRecipe(stickers: { base: string; weight?: number }[]): RecipeNod
   return {
     type: 'apply_sticker',
     stickers,
-    destTl: [0, 0],
-    destTr: [1, 0],
-    destBl: [0, 1],
     nodes: [{ type: 'texture_lookup', texture: 'patterns/surface' }],
   };
 }
@@ -38,11 +32,9 @@ test('a weight of 1 against 3 is picked about 25% and 75% of the time', () => {
   const heavy = (counts.get('stickers/heavy') ?? 0) / SEED_COUNT;
   assert.equal(light + heavy, 1);
   assert.ok(Math.abs(light - 0.25) < 0.03, `light picked ${(light * 100).toFixed(1)}% of seeds`);
-  assert.ok(Math.abs(heavy - 0.75) < 0.03, `heavy picked ${(heavy * 100).toFixed(1)}% of seeds`);
 });
 
 test('a variant weighted 0 is never picked while another variant has weight above 0', () => {
   const counts = pickCounts(stickerRecipe([{ base: 'stickers/unused', weight: 0 }, { base: 'stickers/live', weight: 1 }]));
-  assert.equal(counts.get('stickers/unused') ?? 0, 0);
   assert.equal(counts.get('stickers/live'), SEED_COUNT);
 });

@@ -8,7 +8,6 @@ import { ConstantTextures } from './constantTextures';
 import { LatestComposeScheduler } from './latestCompose';
 import { RenderTargetPool } from './renderTargets';
 import type { TextureMetadata } from '../data/types';
-export { textureUvMatrix } from './transforms';
 import { ONE_REPEAT, scaleRepeat, stickerRepeat, type TextureRepeat } from './mipRange';
 import { textureUvMatrix } from './transforms';
 import { compositorReadbackToEditorPixels } from '../editor/sticker/stickerSurface';
@@ -60,10 +59,7 @@ export interface GroupStickerArtworkInput {
   readonly destTl: readonly [number, number];
   readonly destTr: readonly [number, number];
   readonly destBl: readonly [number, number];
-  readonly size?: number;
 }
-
-const IDENTITY3 = new THREE.Matrix3();
 
 /** A source texture as one compose uses it. */
 interface SourceRef {
@@ -241,7 +237,7 @@ export class Compositor {
         if (selectHasActiveGroup(node.select)) add(node.groups, ONE_REPEAT);
         break;
       case 'apply_sticker':
-        for (const sticker of node.stickers ?? []) {
+        for (const sticker of node.stickers) {
           if (sticker.base) add(sticker.base, destRepeat(node));
           if (sticker.spec) add(sticker.spec, destRepeat(node));
         }
@@ -330,16 +326,6 @@ export class Compositor {
     });
   }
 
-  private releaseInputs(inputs: EvaluatedInput[]) {
-    const released = new Set<THREE.WebGLRenderTarget>();
-    for (const input of inputs) {
-      if (input.target && !released.has(input.target)) {
-        released.add(input.target);
-        this.renderTargets.release(input.target);
-      }
-    }
-  }
-
   private async evaluate(node: ResolvedNode): Promise<EvaluatedInput> {
     const u = this.material.uniforms;
     switch (node.type) {
@@ -361,7 +347,7 @@ export class Compositor {
             children[0],
             children[1] ?? children[0],
             children[2] ?? { texture: this.constantTextures.constHalf(), transform: IDENTITY_TRANSFORM, target: null },
-          ].filter(Boolean) as EvaluatedInput[];
+          ];
           this.configureInputs(lerpInputs, this.constantTextures.constWhite());
           this.renderInto(out);
           result = out;
@@ -383,7 +369,7 @@ export class Compositor {
           } while (pending.length);
           result = previous!.target!;
         }
-        this.releaseInputs(children);
+        for (const child of children) if (child.target) this.renderTargets.release(child.target);
         return { texture: result.texture, transform: node, target: result };
       }
       case 'select': {
@@ -412,7 +398,7 @@ export class Compositor {
         // CTCApplyStickerStage binds black when the optional implicit `_s`
         // texture is unavailable. Black writes a zero phong mask, so stickers
         // without a spec map (such as Sandwich Diner) stay matte.
-        this.setTextures(base.texture, sticker, stickerSpec ?? this.constantTextures.dummyTex(), null);
+        this.setTextures(base.texture, sticker, stickerSpec, null);
         const t = base.transform;
         u.uSrgb0.value = 1;
         u.uSrgb1.value = 1;
@@ -450,7 +436,7 @@ export class Compositor {
   // Compose a recipe at a seed. Returns a target the caller owns; return it via
   // releaseResult() (preferred, recycles into the pool) or dispose it.
   compose(recipe: RecipeNode, seed: PaintSeed, dimensions?: ComposeDimensions): Promise<ComposeResult> {
-    return this.enqueue(() => this.composeNow(recipe, seed, dimensions));
+    return this.enqueue(() => this.composeResolvedNow(resolveRecipe(recipe, seed), dimensions));
   }
 
   /** Compose an already resolved tree without consuming a second RNG stream. */
@@ -466,7 +452,7 @@ export class Compositor {
     dimensions?: ComposeDimensions,
     cancelled?: () => boolean,
   ): Promise<ComposeResult | null> {
-    return this.latestCompose.composeLatest(channel, recipe, seed, dimensions, cancelled);
+    return this.latestCompose.composeResolvedLatest(channel, resolveRecipe(recipe, seed), dimensions, cancelled);
   }
 
   composeResolvedLatest(
@@ -485,9 +471,7 @@ export class Compositor {
    */
   composeGroupStickerArtworkDataUrl(input: GroupStickerArtworkInput): Promise<string> {
     return this.enqueue(async () => {
-      const size = Number.isFinite(input.size)
-        ? Math.max(64, Math.min(1024, Math.floor(input.size!)))
-        : 512;
+      const size = 512;
       const maskKey = this.textures.keyFor(input.mask);
       const unpin = this.textures.pin([maskKey]);
       let target: THREE.WebGLRenderTarget | null = null;
@@ -501,14 +485,7 @@ export class Compositor {
         u.uSrgb1.value = 1;
         u.uSrgb2.value = 1;
         u.uSrgb3.value = 1;
-        (u.uAdjust0.value as THREE.Vector3).set(0, 1, 1);
-        (u.uAdjust1.value as THREE.Vector3).set(0, 1, 1);
-        (u.uAdjust2.value as THREE.Vector3).set(0, 1, 1);
         (u.uAdjust3.value as THREE.Vector3).fromArray(input.levels);
-        (u.uUv0.value as THREE.Matrix3).copy(IDENTITY3);
-        (u.uUv1.value as THREE.Matrix3).copy(IDENTITY3);
-        (u.uUv2.value as THREE.Matrix3).copy(IDENTITY3);
-        (u.uUv3.value as THREE.Matrix3).copy(IDENTITY3);
         const dest = stickerCoverageQuad({ tl: input.destTl, tr: input.destTr, bl: input.destBl });
         (u.uDestTl.value as THREE.Vector2).fromArray(dest.tl);
         (u.uDestTr.value as THREE.Vector2).fromArray(dest.tr);
@@ -520,10 +497,6 @@ export class Compositor {
         unpin();
       }
     });
-  }
-
-  private async composeNow(recipe: RecipeNode, seed: PaintSeed, dimensions?: ComposeDimensions): Promise<ComposeResult> {
-    return this.composeResolvedNow(resolveRecipe(recipe, seed), dimensions);
   }
 
   private prefetchTiers(recipe: ResolvedNode, size: number): void {
@@ -601,28 +574,12 @@ export class Compositor {
     this.renderTargets.release(result.target);
   }
 
-  // Read back a composed target as linear [0..1] floats, through a fresh RGBA8 target.
+  // Read back a composed target as linear [0..1] floats.
   readPixels(target: THREE.WebGLRenderTarget): Float32Array {
     const width = target.width;
     const height = target.height;
-    const byteTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.UnsignedByteType,
-      format: THREE.RGBAFormat,
-      colorSpace: THREE.NoColorSpace,
-      depthBuffer: false,
-      stencilBuffer: false,
-      generateMipmaps: false,
-    });
-    const u = this.material.uniforms;
-    u.uMode.value = MODE_TEXTURE;
-    this.setTextures(target.texture, null, null, null);
-    u.uSrgb0.value = 1;
-    (u.uAdjust0.value as THREE.Vector3).set(0, 1, 1);
-    (u.uUv0.value as THREE.Matrix3).copy(IDENTITY3);
-    this.renderInto(byteTarget);
     const bytes = new Uint8Array(width * height * 4);
-    this.renderer.readRenderTargetPixels(byteTarget, 0, 0, width, height, bytes);
-    byteTarget.dispose();
+    this.renderer.readRenderTargetPixels(target, 0, 0, width, height, bytes);
     const out = new Float32Array(bytes.length);
     for (let i = 0; i < bytes.length; i += 4) {
       for (let c = 0; c < 3; c++) {
@@ -643,23 +600,18 @@ export class Compositor {
   private toPreviewCanvas(target: THREE.WebGLRenderTarget, maxDimension = 1024, forceOpaque = true): HTMLCanvasElement {
     const width = target.width;
     const height = target.height;
-    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
-      throw new Error('The composed surface has invalid dimensions.');
-    }
-    const limit = Number.isFinite(maxDimension) ? Math.max(1, Math.floor(maxDimension)) : 1024;
-    const scale = Math.min(1, limit / Math.max(width, height));
+    const scale = Math.min(1, maxDimension / Math.max(width, height));
     const previewWidth = Math.max(1, Math.round(width * scale));
     const previewHeight = Math.max(1, Math.round(height * scale));
     let readTarget = target;
     let scaledTarget: THREE.WebGLRenderTarget | null = null;
     if (scale < 1) {
       scaledTarget = this.renderTargets.makeTarget(previewWidth, previewHeight);
-      const u = this.material.uniforms;
-      u.uMode.value = MODE_TEXTURE;
-      this.setTextures(target.texture, null, null, null);
-      u.uSrgb0.value = 1;
-      (u.uAdjust0.value as THREE.Vector3).set(0, 1, 1);
-      (u.uUv0.value as THREE.Matrix3).copy(IDENTITY3);
+      this.material.uniforms.uMode.value = MODE_TEXTURE;
+      this.configureInputs(
+        [{ texture: target.texture, transform: IDENTITY_TRANSFORM, target: null }],
+        this.constantTextures.constWhite(),
+      );
       this.renderInto(scaledTarget);
       readTarget = scaledTarget;
     }
@@ -702,9 +654,6 @@ export class Compositor {
   toTransferTexture(target: THREE.WebGLRenderTarget): THREE.DataTexture {
     const width = target.width;
     const height = target.height;
-    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
-      throw new Error('The composed surface has invalid dimensions.');
-    }
     const bytes = new Uint8Array(width * height * 4);
     this.renderer.readRenderTargetPixels(target, 0, 0, width, height, bytes);
     const texture = new THREE.DataTexture(bytes, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
@@ -719,10 +668,6 @@ export class Compositor {
     return texture;
   }
 
-  getSize() {
-    return this.renderTargets.width;
-  }
-
   /** Drop package-owned uploads when the Source filesystem is replaced. */
   invalidateTextures() {
     this.textures.dispose();
@@ -733,7 +678,7 @@ export class Compositor {
     this.renderTargets.dispose();
     this.textures.dispose();
     this.material.dispose();
-    (this.quad.geometry as THREE.BufferGeometry).dispose();
+    this.quad.geometry.dispose();
     this.constantTextures.dispose();
     if (this.ownsRenderer) this.renderer.dispose();
   }

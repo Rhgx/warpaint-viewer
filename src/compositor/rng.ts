@@ -9,25 +9,19 @@ const IA = 16807;
 const IM = 2147483647;
 const IQ = 127773;
 const IR = 2836;
-const NDIV = 1 + (IM - 1) / NTAB;
+const NDIV = 1 + Math.trunc((IM - 1) / NTAB); // integer division in Valve's macro
 const AM = 1 / IM;
 const RNMX = 1 - 1.2e-7;
 const MAX_RANDOM_RANGE = 0x7fffffff;
 
 export class UniformRandomStream {
-  private idum = 0;
+  private idum: number;
   private iy = 0;
   private iv = new Array<number>(NTAB).fill(0);
 
   constructor(seed: number) {
-    this.setSeed(seed);
-  }
-
-  setSeed(seed: number) {
     const signed = seed | 0;
     this.idum = signed < 0 ? signed : -signed;
-    this.iy = 0;
-    this.iv.fill(0);
   }
 
   private generate(): number {
@@ -52,7 +46,7 @@ export class UniformRandomStream {
     return this.iy;
   }
 
-  randomFloat(low = 0, high = 1): number {
+  randomFloat(low: number, high: number): number {
     const value = Math.min(AM * this.generate(), RNMX);
     return value * (high - low) + low;
   }
@@ -73,7 +67,7 @@ export interface PaintkitRandomState {
 }
 
 export function createPaintkitRandomState(seed: PaintSeed): PaintkitRandomState {
-  const source = BigInt.asUintN(64, BigInt(seed || '0'));
+  const source = BigInt.asUintN(64, BigInt(seed));
   const split = [0n, 0n];
   for (let i = 0n; i < 32n; i++) {
     const sourceBit = 2n * i;

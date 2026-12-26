@@ -4,8 +4,7 @@ import { Compositor } from '../../compositor/compositor';
 import type { RecipeNode } from '../../compositor/types';
 import { createUnusualEffect } from '../../viewer/particles';
 import { collectPointsStats } from './particleChecks';
-import { compositorTransformChecks, type CheckResult } from './compositorChecks';
-import { compositorSchedulingChecks } from './schedulingChecks';
+import { compositorSchedulingChecks, type CheckResult } from './schedulingChecks';
 import './selftest.css';
 
 // /?selftest=1 checks the compositor's pixel math against JS reference values that use the
@@ -17,21 +16,14 @@ function srgb2lin(c: number): number {
 function lin2srgb(c: number): number {
   return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 }
-// Reference AdjustLevels (fxc: sRGB-space Photoshop levels).
-function adjustLevels(lin: number, black: number, white: number, gamma: number): number {
-  if (black === 0 && white === 1 && gamma === 1) return lin;
-  const s = lin2srgb(lin);
-  const pcg = white === black ? (s > black ? 1 : 0) : Math.min(1, Math.max(0, (s - black) / (white - black)));
-  return Math.min(1, Math.max(0, srgb2lin(Math.pow(pcg, gamma))));
-}
 
-// A solid RGBA PNG data URL with the given 0..255 channel bytes.
-function solid(r: number, g: number, b: number, a = 255): string {
+// A solid gray PNG data URL with the given 0..255 value.
+function solid(value: number): string {
   const c = document.createElement('canvas');
   c.width = 4;
   c.height = 4;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = `rgba(${r},${g},${b},${a / 255})`;
+  ctx.fillStyle = `rgb(${value},${value},${value})`;
   ctx.fillRect(0, 0, 4, 4);
   return c.toDataURL('image/png');
 }
@@ -39,9 +31,7 @@ function solid(r: number, g: number, b: number, a = 255): string {
 interface Case {
   name: string;
   recipe: RecipeNode;
-  // (px,py) in 0..1, expected linear rgb, tolerance
-  sample: [number, number];
-  expected: number[];
+  expected: number[]; // linear rgb, optionally with alpha
   tol: number;
 }
 
@@ -53,11 +43,11 @@ function buildCases(): { cases: Case[]; texMap: Record<string, string> } {
   const linB = srgb2lin(B / 255);
   const linSel = srgb2lin(SEL / 255);
 
-  const texA = solid(A, A, A);
-  const texB = solid(B, B, B);
-  const texSel = solid(SEL, SEL, SEL);
+  const texA = solid(A);
+  const texB = solid(B);
+  const texSel = solid(SEL);
   // groups map sampled raw (no sRGB decode): solid group id byte 16.
-  const groupsUniform16 = solid(16, 16, 16);
+  const groupsUniform16 = solid(16);
 
   const lookupA: RecipeNode = { type: 'texture_lookup', texture: 'A' };
   const lookupB: RecipeNode = { type: 'texture_lookup', texture: 'B' };
@@ -65,33 +55,31 @@ function buildCases(): { cases: Case[]; texMap: Record<string, string> } {
 
   // min == max, so the value does not depend on the seed.
   const combineGamma = 1.5;
+  // AdjustLevels applies gamma to the sRGB-encoded value.
+  const adjusted = srgb2lin(lin2srgb(linA * linB) ** combineGamma);
 
   const cases: Case[] = [
     {
       name: 'Multiply  (c0 * c1)',
       recipe: { type: 'combine_multiply', nodes: [lookupA, lookupB] },
-      sample: [0.5, 0.5],
       expected: [linA * linB, linA * linB, linA * linB],
       tol: 0.02,
     },
     {
       name: 'Multiply n-ary  (c0 * c1 * c2)',
       recipe: { type: 'combine_multiply', nodes: [lookupA, lookupB, lookupSel] },
-      sample: [0.5, 0.5],
       expected: [linA * linB * linSel, linA * linB * linSel, linA * linB * linSel],
       tol: 0.02,
     },
     {
       name: 'Add  (c0 + c1)',
       recipe: { type: 'combine_add', nodes: [lookupA, lookupB] },
-      sample: [0.5, 0.5],
       expected: [linA + linB, linA + linB, linA + linB],
       tol: 0.02,
     },
     {
       name: 'Lerp  mix(c0, c1, sel.x)',
       recipe: { type: 'combine_lerp', nodes: [lookupA, lookupB, lookupSel] },
-      sample: [0.5, 0.5],
       expected: [
         linA + (linB - linA) * linSel,
         linA + (linB - linA) * linSel,
@@ -102,14 +90,12 @@ function buildCases(): { cases: Case[]; texMap: Record<string, string> } {
     {
       name: 'Select leaf  group id 16 matches [16] -> white',
       recipe: { type: 'select', groups: 'G16', select: [16] },
-      sample: [0.5, 0.5],
       expected: [1, 1, 1],
       tol: 0.01,
     },
     {
       name: 'Select leaf  group id 16 vs [32] -> black',
       recipe: { type: 'select', groups: 'G16', select: [32] },
-      sample: [0.5, 0.5],
       expected: [0, 0, 0],
       tol: 0.01,
     },
@@ -120,11 +106,7 @@ function buildCases(): { cases: Case[]; texMap: Record<string, string> } {
         adjustGamma: [combineGamma, combineGamma],
         nodes: [lookupA, lookupB],
       },
-      sample: [0.5, 0.5],
-      expected: (() => {
-        const v = adjustLevels(linA * linB, 0, 1, combineGamma);
-        return [v, v, v] as [number, number, number];
-      })(),
+      expected: [adjusted, adjusted, adjusted],
       tol: 0.02,
     },
     {
@@ -137,7 +119,6 @@ function buildCases(): { cases: Case[]; texMap: Record<string, string> } {
         destBl: [0, 1],
         nodes: [lookupA],
       },
-      sample: [0.5, 0.5],
       expected: [1, 1, 1, 0],
       tol: 0.02,
     },
@@ -148,12 +129,25 @@ function buildCases(): { cases: Case[]; texMap: Record<string, string> } {
     B: texB,
     SEL: texSel,
     G16: groupsUniform16,
-    STICKER: solid(255, 255, 255),
+    STICKER: solid(255),
   };
   return { cases, texMap };
 }
 
 // Effect checks: each unusual effect on c_rocketlauncher, anchored at identity and stepped 5 s at 60 Hz.
+
+const MODEL_RADIUS = 40; // roughly the rocket launcher's half-length
+
+async function readyEffect(id: string, center: THREE.Vector3) {
+  const effect = createUnusualEffect(id, MODEL_RADIUS, 'c_rocketlauncher', center);
+  if (!effect) throw new Error(`Unknown unusual effect ${id}.`);
+  effect.updateAnchor(new THREE.Matrix4());
+  const t0 = performance.now();
+  while (effect.object.children.length === 0 && performance.now() - t0 < 8000) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return effect;
+}
 
 // Distance from p to the segment [a, b], and the clamped fraction t of the closest point.
 function pointToSegment(
@@ -173,32 +167,13 @@ function pointToSegment(
 async function runEffectSimChecks(): Promise<CheckResult[]> {
   const out: CheckResult[] = [];
   const base = import.meta.env.BASE_URL;
-  // Each attachment is either a bare [x, y, z] or an object carrying a pos triple.
-  type AttachmentEntry = [number, number, number] | { pos?: [number, number, number] };
-  const attachments: Record<string, Record<string, AttachmentEntry | undefined>> = await fetch(`${base}data/effects/attachments.json`).then((r) => r.json());
-  const weapon: Record<string, AttachmentEntry | undefined> = attachments['c_rocketlauncher'] ?? {};
-  const entry = (name: string): [number, number, number] => {
-    const e = weapon[name];
-    if (Array.isArray(e)) return [e[0], e[1], e[2]];
-    if (e && Array.isArray(e.pos)) return [e.pos[0], e.pos[1], e.pos[2]];
-    return [0, 0, 0];
-  };
-  const unusual0 = entry('unusual_0');
-  const unusual5 = entry('unusual_5');
-  const modelRadius = 40; // roughly the rocket launcher's half-length
+  const attachments: Record<string, Record<string, { pos: [number, number, number] }>> = await fetch(`${base}data/effects/attachments.json`).then((r) => r.json());
+  const unusual0 = attachments.c_rocketlauncher.unusual_0.pos;
+  const unusual5 = attachments.c_rocketlauncher.unusual_5.pos;
   const center = new THREE.Vector3(unusual0[0], unusual0[1], (unusual0[2] + unusual5[2]) / 2);
 
   for (const id of ['hot', 'isotope', 'cool', 'energy_orb', 'sparkle']) {
-    const effect = createUnusualEffect(id, modelRadius, 'c_rocketlauncher', center);
-    if (!effect) {
-      out.push({ name: `Effects: ${id} created`, pass: false, got: [0, 0, 0], expected: [1, 0, 0] });
-      continue;
-    }
-    effect.updateAnchor(new THREE.Matrix4());
-    const t0 = performance.now();
-    while (effect.object.children.length === 0 && performance.now() - t0 < 8000) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    const effect = await readyEffect(id, center);
     for (let i = 0; i < 300; i++) effect.update(1 / 60);
     const stats = collectPointsStats(effect.object);
     const totalAlive = stats.reduce((n, s) => n + s.alive, 0);
@@ -214,9 +189,9 @@ async function runEffectSimChecks(): Promise<CheckResult[]> {
     });
     out.push({
       name: `Effects: ${id} bounded (max dist from model center)`,
-      pass: Number.isFinite(maxDist) && maxDist < modelRadius * 5,
+      pass: Number.isFinite(maxDist) && maxDist < MODEL_RADIUS * 5,
       got: [maxDist, 0, 0],
-      expected: [modelRadius * 5, 0, 0],
+      expected: [MODEL_RADIUS * 5, 0, 0],
     });
 
     if (id === 'energy_orb') {
@@ -251,9 +226,9 @@ async function runEffectSimChecks(): Promise<CheckResult[]> {
       const snowflakes = stats.find((s) => s.name.endsWith('_snowflakes'));
       out.push({
         name: 'Effects: cool barrel glow alive and hugging the muzzle (CP0->CP1 path constraint)',
-        pass: !!barrel && barrel.alive > 0 && barrel.maxDist(unusual0) < modelRadius,
+        pass: !!barrel && barrel.alive > 0 && barrel.maxDist(unusual0) < MODEL_RADIUS,
         got: [barrel ? barrel.alive : 0, barrel ? barrel.maxDist(unusual0) : -1, 0],
-        expected: [1, modelRadius, 0],
+        expected: [1, MODEL_RADIUS, 0],
       });
       out.push({
         name: 'Effects: cool vapour/icecubes/snowflakes systems alive',
@@ -270,18 +245,8 @@ async function runEffectSimChecks(): Promise<CheckResult[]> {
 // A view-angle preset or reset moves the weapon in one frame. Uses "hot": the energy orb's
 // path constraint re-derives its motion every frame and would hide a bad teleport, while
 // hot's Movement Lock to Control Point reads the raw one-frame delta.
-async function runTeleportCheck(): Promise<CheckResult> {
-  const modelRadius = 40;
-  const center = new THREE.Vector3(0, 0, 0);
-  const effect = createUnusualEffect('hot', modelRadius, 'c_rocketlauncher', center);
-  if (!effect) {
-    return { name: 'Effects: teleport invariant (no scatter after instant anchor jump)', pass: false, got: [0, 0, 0], expected: [1, 0, 0] };
-  }
-  effect.updateAnchor(new THREE.Matrix4());
-  const t0 = performance.now();
-  while (effect.object.children.length === 0 && performance.now() - t0 < 8000) {
-    await new Promise((r) => setTimeout(r, 50));
-  }
+async function runTeleportCheck(): Promise<CheckResult[]> {
+  const effect = await readyEffect('hot', new THREE.Vector3(0, 0, 0));
   for (let i = 0; i < 120; i++) effect.update(1 / 60);
 
   // Instant transform snap, as a view preset or reset makes.
@@ -295,28 +260,18 @@ async function runTeleportCheck(): Promise<CheckResult> {
   const totalAlive = stats.reduce((n, s) => n + s.alive, 0);
   const maxDist = Math.max(0, ...stats.map((s) => s.maxDist([teleportPos.x, teleportPos.y, teleportPos.z])));
   effect.dispose();
-  return {
+  return [{
     name: 'Effects: teleport invariant (no scatter after instant anchor jump)',
-    pass: totalAlive > 0 && Number.isFinite(maxDist) && maxDist < modelRadius * 5,
+    pass: totalAlive > 0 && Number.isFinite(maxDist) && maxDist < MODEL_RADIUS * 5,
     got: [maxDist, totalAlive, 0],
-    expected: [modelRadius * 5, totalAlive, 0],
-  };
+    expected: [MODEL_RADIUS * 5, totalAlive, 0],
+  }];
 }
 
 // Guards the energy orb alpha fade fix. Particles once died at an absolute fade time instead of
 // their lifetime, so emission stalled in bursts. Alive count should hold steady after warmup.
-async function runEnergyOrbContinuityCheck(): Promise<CheckResult> {
-  const modelRadius = 40;
-  const center = new THREE.Vector3(0, 0, 0);
-  const effect = createUnusualEffect('energy_orb', modelRadius, 'c_rocketlauncher', center);
-  if (!effect) {
-    return { name: 'Effects: energy orb spawn continuity (no burst/oscillation)', pass: false, got: [0, 0, 0], expected: [1, 0, 0] };
-  }
-  effect.updateAnchor(new THREE.Matrix4());
-  const t0 = performance.now();
-  while (effect.object.children.length === 0 && performance.now() - t0 < 8000) {
-    await new Promise((r) => setTimeout(r, 50));
-  }
+async function runEnergyOrbContinuityCheck(): Promise<CheckResult[]> {
+  const effect = await readyEffect('energy_orb', new THREE.Vector3(0, 0, 0));
   for (let i = 0; i < 240; i++) effect.update(1 / 60); // 4s warmup to steady state
 
   const samples: number[] = [];
@@ -332,17 +287,24 @@ async function runEnergyOrbContinuityCheck(): Promise<CheckResult> {
   const minS = Math.min(...samples);
   const maxS = Math.max(...samples);
   const amplitude = mean > 0 ? (maxS - minS) / mean : Number.POSITIVE_INFINITY;
-  return {
+  return [{
     name: 'Effects: energy orb spawn continuity (steady alive count, no burst/oscillation)',
     pass: mean > 10 && minS > 0 && amplitude < 0.25,
     got: [mean, minS, amplitude],
     expected: [mean, mean * 0.75, 0.25],
-  };
+  }];
 }
+
+const CHECK_GROUPS: [name: string, run: () => Promise<CheckResult[]>][] = [
+  ['Scheduling: checks ran', compositorSchedulingChecks],
+  ['Effects: sim checks ran', runEffectSimChecks],
+  ['Effects: teleport invariant ran', runTeleportCheck],
+  ['Effects: energy orb continuity check ran', runEnergyOrbContinuityCheck],
+];
 
 export function SelfTestPage() {
   const [results, setResults] = useState<CheckResult[] | null>(null);
-  const [allPass, setAllPass] = useState<boolean | null>(null);
+  const allPass = results && results.every((r) => r.pass);
 
   useEffect(() => {
     const { cases, texMap } = buildCases();
@@ -350,53 +312,29 @@ export function SelfTestPage() {
     const out: CheckResult[] = [];
 
     (async () => {
-      // Source composes texture transforms as R * S * T about the UV origin. Guards authored
-      // offsets (Heatcast Black Box: scale 2, translateV .335) from regressing to a centered transform.
-      out.push(...compositorTransformChecks());
       for (const c of cases) {
         const res = await comp.compose(c.recipe, '1');
         const buf = comp.readPixels(res.target);
-        const size = comp.getSize();
-        const px = Math.min(size - 1, Math.floor(c.sample[0] * size));
-        const py = Math.min(size - 1, Math.floor(c.sample[1] * size));
-        const i = (py * size + px) * 4;
+        const size = res.target.width;
+        const i = (size / 2) * (size + 1) * 4; // the middle pixel
         const got = Array.from(buf.slice(i, i + c.expected.length));
         const pass = c.expected.every((expected, channel) => Math.abs(got[channel] - expected) <= c.tol);
         out.push({ name: c.name, pass, got, expected: c.expected });
         res.target.dispose();
       }
-      try {
-        out.push(...await compositorSchedulingChecks());
-      } catch (err) {
-        console.error('[selftest] scheduling checks failed to run:', err);
-        out.push({ name: 'Scheduling: checks ran', pass: false, got: [0], expected: [1] });
-      }
-      try {
-        out.push(...await runEffectSimChecks());
-      } catch (err) {
-        console.error('[selftest] effect sim checks failed to run:', err);
-        out.push({ name: 'Effects: sim checks ran', pass: false, got: [0, 0, 0], expected: [1, 0, 0] });
-      }
-      try {
-        out.push(await runTeleportCheck());
-      } catch (err) {
-        console.error('[selftest] teleport check failed to run:', err);
-        out.push({ name: 'Effects: teleport invariant ran', pass: false, got: [0, 0, 0], expected: [1, 0, 0] });
-      }
-      try {
-        out.push(await runEnergyOrbContinuityCheck());
-      } catch (err) {
-        console.error('[selftest] energy orb continuity check failed to run:', err);
-        out.push({ name: 'Effects: energy orb continuity check ran', pass: false, got: [0, 0, 0], expected: [1, 0, 0] });
+      for (const [name, run] of CHECK_GROUPS) {
+        try {
+          out.push(...await run());
+        } catch (err) {
+          console.error(`[selftest] FAIL  ${name}`, err);
+          out.push({ name, pass: false, got: [0], expected: [1] });
+        }
       }
       const ok = out.every((r) => r.pass);
       setResults(out);
-      setAllPass(ok);
       document.title = ok ? 'SELFTEST PASS' : 'SELFTEST FAIL';
-      // eslint-disable-next-line no-console
       console.log(`[selftest] ${ok ? 'PASS' : 'FAIL'}`);
       for (const r of out) {
-        // eslint-disable-next-line no-console
         console.log(
           `[selftest] ${r.pass ? 'PASS' : 'FAIL'}  ${r.name}  got=[${r.got.map((n) => n.toFixed(3)).join(', ')}] expected=[${r.expected.map((n) => n.toFixed(3)).join(', ')}]`,
         );

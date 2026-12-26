@@ -1,6 +1,5 @@
 import type { ComposeDimensions, ComposeResult } from './compositor';
-import { resolveRecipe, type ResolvedNode } from './resolve';
-import type { PaintSeed, RecipeNode } from './types';
+import type { ResolvedNode } from './resolve';
 
 /** What the latest-compose scheduler reads and writes on the Compositor that owns it. */
 export interface LatestComposeHost {
@@ -37,34 +36,21 @@ export class LatestComposeScheduler {
   }
 
   /** Keep at most one pending composition per channel; a newer request replaces it. */
-  composeLatest(
-    channel: string,
-    recipe: RecipeNode,
-    seed: PaintSeed,
-    dimensions?: ComposeDimensions,
-    cancelled?: () => boolean,
-  ): Promise<ComposeResult | null> {
-    return this.composeResolvedLatest(channel, resolveRecipe(recipe, seed), dimensions, cancelled);
-  }
-
   composeResolvedLatest(
     channel: string,
     recipe: ResolvedNode,
     dimensions?: ComposeDimensions,
     cancelled?: () => boolean,
   ): Promise<ComposeResult | null> {
-    let state = this.latestComposeChannels.get(channel);
-    if (!state) {
-      state = { running: false, pending: null };
-      this.latestComposeChannels.set(channel, state);
-    }
+    const state = this.latestComposeChannels.get(channel) ?? { running: false, pending: null };
+    this.latestComposeChannels.set(channel, state);
     // Source fetch and decode need not wait for the queue, so by its turn the
     // compose is GPU work alone.
     if (dimensions?.sourceLimit) this.host.prefetchTiers(recipe, dimensions.sourceLimit);
     return new Promise<ComposeResult | null>((resolve, reject) => {
-      state!.pending?.resolve(null);
-      state!.pending = { recipe, dimensions, resolve, reject, cancelled };
-      if (!state!.running) void this.runLatestComposeChannel(channel, state!);
+      state.pending?.resolve(null);
+      state.pending = { recipe, dimensions, resolve, reject, cancelled };
+      if (!state.running) void this.runLatestComposeChannel(channel, state);
     });
   }
 
@@ -89,6 +75,6 @@ export class LatestComposeScheduler {
       }
     }
     state.running = false;
-    if (!state.pending) this.latestComposeChannels.delete(channel);
+    this.latestComposeChannels.delete(channel);
   }
 }

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { ControlsState } from '../../viewer/controls';
 import type { WearRecipe } from '../../workbench/types';
 import { discoverGroupSelectTargets } from './groupTargets';
-import { collectRecipeLayerNodes, collectResolvedGroupSelects, findRecipeTextureNode } from './recipeLayers';
+import { collectLayerTextureNodes, collectResolvedGroupSelects, findRecipeTextureNode } from './recipeLayers';
 import { discoverLayerTransforms } from '../transform/transformTargets';
 import { preferredLayerOccurrenceIndex } from '../transform/transformIsolation';
 import type { EditorCore } from '../useEditorCore';
@@ -57,15 +57,13 @@ export function useEditorLayers({
     : -1;
   // The RecipeNode counterpart of activeTransformTargetInfo, for compositing preview tiles.
   const recipeLayerNodes = useMemo(
-    () => provenanceRecipe ? collectRecipeLayerNodes(provenanceRecipe.tree) : [],
+    () => provenanceRecipe ? collectLayerTextureNodes(provenanceRecipe.tree) : [],
     [provenanceRecipe],
   );
   const baseRecipeLayerNode = baseTextureTransform && provenanceRecipe
     ? findRecipeTextureNode(provenanceRecipe.tree, baseTextureTransform.textureRef)
     : null;
-  const baseLayerTextureRef = baseRecipeLayerNode?.type === 'texture_lookup'
-    ? baseRecipeLayerNode.texture
-    : baseTextureTransform?.textureRef;
+  const baseLayerTextureRef = baseRecipeLayerNode?.texture ?? baseTextureTransform?.textureRef;
   const resolvedGroupSelects = useMemo(() => {
     const recipe = editorRecipes.find((entry) => entry.wearIndex === state.wearIndex)?.recipe
       ?? editorRecipes[0]?.recipe;
@@ -76,13 +74,9 @@ export function useEditorLayers({
     : undefined;
   const activeGroupRef = activeResolvedGroupSelect?.groups ?? activeGroupTarget?.groupsRef;
   const groupAssignmentTargets = useMemo(() => editableGroupTargets.map((target) => {
-    const matchingOperationIndexes = groupDiscovery?.targets.flatMap((candidate, operationIndex) => (
-      candidate.sourceKey === target.sourceKey ? [operationIndex] : []
-    )) ?? [];
-    const resolvedMatches = matchingOperationIndexes.flatMap((operationIndex) => (
-      resolvedGroupSelects[operationIndex] ? [resolvedGroupSelects[operationIndex]] : []
+    const resolved = resolvedGroupSelects.findLast((_, operationIndex) => (
+      groupDiscovery?.targets[operationIndex]?.sourceKey === target.sourceKey
     ));
-    const resolved = resolvedMatches.at(-1);
     const selectedGroupIds = target.hasInheritedVariableValues ? resolved?.select : target.selectedGroupIds;
     return {
       label: target.label,

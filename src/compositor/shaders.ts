@@ -132,20 +132,12 @@ void main() {
     writeLinear(matched ? vec4(1.0) : vec4(0.0));
     return;
   }
-  if (uMode == ${MODE_MULTIPLY}) {
+  if (uMode == ${MODE_MULTIPLY} || uMode == ${MODE_ADD}) {
     vec4 c0 = adjustLevels(samp(uTex0, (uUv0 * vec3(vUv, 1.0)).xy, uSrgb0), uAdjust0);
     vec4 c1 = adjustLevels(samp(uTex1, (uUv1 * vec3(vUv, 1.0)).xy, uSrgb1), uAdjust1);
     vec4 c2 = adjustLevels(samp(uTex2, (uUv2 * vec3(vUv, 1.0)).xy, uSrgb2), uAdjust2);
     vec4 c3 = adjustLevels(samp(uTex3, (uUv3 * vec3(vUv, 1.0)).xy, uSrgb3), uAdjust3);
-    writeLinear(c0 * c1 * c2 * c3);
-    return;
-  }
-  if (uMode == ${MODE_ADD}) {
-    vec4 c0 = adjustLevels(samp(uTex0, (uUv0 * vec3(vUv, 1.0)).xy, uSrgb0), uAdjust0);
-    vec4 c1 = adjustLevels(samp(uTex1, (uUv1 * vec3(vUv, 1.0)).xy, uSrgb1), uAdjust1);
-    vec4 c2 = adjustLevels(samp(uTex2, (uUv2 * vec3(vUv, 1.0)).xy, uSrgb2), uAdjust2);
-    vec4 c3 = adjustLevels(samp(uTex3, (uUv3 * vec3(vUv, 1.0)).xy, uSrgb3), uAdjust3);
-    writeLinear(c0 + c1 + c2 + c3);
+    writeLinear(uMode == ${MODE_MULTIPLY} ? c0 * c1 * c2 * c3 : c0 + c1 + c2 + c3);
     return;
   }
   if (uMode == ${MODE_LERP}) {

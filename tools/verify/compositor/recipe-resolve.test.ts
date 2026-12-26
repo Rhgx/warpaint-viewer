@@ -1,12 +1,11 @@
-// resolveRecipe rules that are easy to break: which stages draw from the paint
-// RNG, which transforms apply, and where sticker levels land.
-
 import assert from 'node:assert/strict';
+import { Vector2 } from 'three';
 import { test } from 'vitest';
 import { resolveRecipe } from '../../../src/compositor/resolve';
 import { advancePaintkitStream, createPaintkitRandomState, resolveRange } from '../../../src/compositor/rng';
 import { textureUvMatrix } from '../../../src/compositor/transforms';
 import type { RecipeNode } from '../../../src/compositor/types';
+import { collectResolvedGroupSelects } from '../../../src/editor/layers/recipeLayers';
 import { close } from '../fixtures';
 
 test('combine-stage UV fields are not applied', () => {
@@ -26,6 +25,20 @@ test('fixed flips consume no draw and use pre-rotation column signs', () => {
   assert.equal(fixed.rotationDeg, unflipped.rotationDeg);
   const elements = textureUvMatrix(45, 0, 0, 1, true, false).elements;
   close([elements[0], elements[1], elements[3], elements[4]], [-Math.SQRT1_2, -Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT1_2], 'flipped UV matrix');
+});
+
+// A centered transform would displace authored offsets, such as the Heatcast Black Box's scale 2 with translateV .335.
+test('texture transforms compose as R * S * T about the UV origin', () => {
+  const { x, y } = new Vector2(0.1, 0.2).applyMatrix3(textureUvMatrix(90, 0.25, 0.5, 2, false, false));
+  close([x, y], [-1.4, 0.7], 'transformed UV');
+});
+
+test('the editor reads junk-suffixed group ids as the compositor does', () => {
+  const select: RecipeNode = { type: 'select', groups: 'patterns/groups', select: ['96```', 16, 'junk'] };
+  const resolved = resolveRecipe(select, '123');
+  assert.equal(resolved.type, 'select');
+  assert.deepEqual(resolved.select, [96, 16, 0]);
+  assert.deepEqual(collectResolvedGroupSelects({ type: 'combine_lerp', nodes: [select] })[0].select, resolved.select);
 });
 
 test('sticker levels stay on the stage output', () => {

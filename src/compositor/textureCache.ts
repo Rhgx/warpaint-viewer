@@ -253,7 +253,6 @@ export class TextureCache {
   private fallbackLoader = new THREE.TextureLoader();
   private resolve: TextureResolver;
   private budget: number;
-  private totalBytes = 0;
   private pinned = new Map<string, number>();
   private metadata: Record<string, TextureMetadata>;
   private metadataResolver: ((ref: string) => Partial<TextureMetadata> | undefined) | undefined;
@@ -293,7 +292,10 @@ export class TextureCache {
 
   // Pin a set of cache keys for the duration of a compose; returns unpin.
   pin(keys: string[]): () => void {
-    for (const k of keys) this.pinned.set(k, (this.pinned.get(k) ?? 0) + 1);
+    for (const k of keys) {
+      this.dropTransientFailure(k);
+      this.pinned.set(k, (this.pinned.get(k) ?? 0) + 1);
+    }
     return () => {
       for (const k of keys) {
         const count = this.pinned.get(k) ?? 0;
@@ -304,14 +306,24 @@ export class TextureCache {
     };
   }
 
+  /** Forgets a failed download so the next load retries it, unless a compose is already drawing its white stand-in. */
+  private dropTransientFailure(key: string) {
+    const entry = this.cache.get(key);
+    if (!entry?.transientFailure || this.pinned.has(key)) return;
+    this.cache.delete(key);
+    this.discard(entry, true);
+  }
+
   private evictIfNeeded() {
-    if (this.totalBytes <= this.budget) return;
+    // Summed here, as a running total would keep the bytes of loads that finish after their entry was dropped.
+    let total = 0;
+    for (const entry of this.cache.values()) total += entry.bytes;
     for (const [k, entry] of this.cache) {
-      if (this.totalBytes <= this.budget) break;
-      // Skip entries still loading a full texture; a copy-only entry has no in-flight work.
-      if (this.pinned.has(k) || (entry.fullStarted && !entry.settled) || (entry.failed && !entry.transientFailure)) continue;
+      if (total <= this.budget) break;
+      // Skip entries still loading a full texture, and ones with nothing decoded yet to free.
+      if (this.pinned.has(k) || !entry.bytes || (entry.fullStarted && !entry.settled) || (entry.failed && !entry.transientFailure)) continue;
       this.cache.delete(k);
-      this.totalBytes -= entry.bytes;
+      total -= entry.bytes;
       this.discard(entry, true);
     }
   }
@@ -366,9 +378,7 @@ export class TextureCache {
       entry.tierBitmaps.push(small);
       const texture = new THREE.Texture(small);
       this.configure(texture, ref, opts);
-      const bytes = textureBytes(texture);
-      entry.bytes += bytes;
-      this.totalBytes += bytes;
+      entry.bytes += textureBytes(texture);
       if (Math.max(small.width, small.height) > STREAM_MIN_SIZE) return streamTexture(renderer, texture, small);
       // Small copies upload at once; queueing them behind other work costs far more.
       renderer.initTexture(texture);
@@ -409,18 +419,13 @@ export class TextureCache {
   /** The cache entry for a source; LRU-touched. */
   private entryFor(ref: string, opts: LoadOpts): Entry {
     const key = this.keyFor(ref, opts);
+    this.dropTransientFailure(key);
     const existing = this.cache.get(key);
     if (existing) {
-      if (existing.transientFailure && !this.pinned.has(key)) {
-        this.cache.delete(key);
-        this.totalBytes -= existing.bytes;
-        this.discard(existing, true);
-      } else {
-        // LRU touch: move to the end of the Map's insertion order.
-        this.cache.delete(key);
-        this.cache.set(key, existing);
-        return existing;
-      }
+      // LRU touch: move to the end of the Map's insertion order.
+      this.cache.delete(key);
+      this.cache.set(key, existing);
+      return existing;
     }
     const entry: Entry = {
       fullStarted: false,
@@ -446,7 +451,7 @@ export class TextureCache {
     entry.fullStarted = true;
     entry.promise = opts.parts
       ? this.loadGameTexture(entry, ref, opts, opts.parts).catch((cause) => {
-        // A missing file is expected: a few textures are not DXT in the game.
+        // Expected for a few textures that are not DXT in the game, and for imported ones that replace the game's.
         if (!(cause instanceof TextureFetchError)) console.warn(`[warpaint-viewer] could not use the game texture for ${ref}`, cause);
         return this.loadImage(entry, ref, opts);
       })
@@ -457,7 +462,7 @@ export class TextureCache {
   private async loadGameTexture(entry: Entry, ref: string, opts: LoadOpts, parts: string): Promise<THREE.Texture> {
     const renderer = this.renderer;
     const base = this.gameUrl?.(await this.resolve(ref));
-    if (!renderer || !base) throw new Error('No game texture.');
+    if (!renderer || !base) throw new TextureFetchError('No game texture.', false);
     // One attempt each: the shipped image is the retry.
     const files = await Promise.all([...parts].map(async (part) => (await fetchTextureBlob(`${base}.${part}.dxt`, [])).arrayBuffer()));
     const { dxt, levels } = await unpackGameTexture(files);
@@ -467,10 +472,7 @@ export class TextureCache {
     texture.generateMipmaps = false;
     await queueUpload(() => renderer.initTexture(texture), Math.max(width, height));
     entry.settled = true;
-    for (const { data } of levels) {
-      entry.bytes += data.byteLength;
-      this.totalBytes += data.byteLength;
-    }
+    for (const { data } of levels) entry.bytes += data.byteLength;
     this.evictIfNeeded();
     return texture;
   }
@@ -482,9 +484,7 @@ export class TextureCache {
     const decoded = resolvedUrl.then((url) => new Promise<THREE.Texture>((resolve) => {
       const onLoad = (tex: THREE.Texture) => {
         this.configure(tex, ref, opts);
-        const bytes = textureBytes(tex);
-        entry.bytes += bytes;
-        this.totalBytes += bytes;
+        entry.bytes += textureBytes(tex);
         resolve(tex);
       };
       const onError = (cause?: unknown) => {
@@ -505,7 +505,6 @@ export class TextureCache {
         placeholder.colorSpace = THREE.NoColorSpace;
         placeholder.needsUpdate = true;
         entry.bytes += 4;
-        this.totalBytes += 4;
         resolve(placeholder);
       };
       if (!ref) {
@@ -543,7 +542,6 @@ export class TextureCache {
   dispose() {
     for (const [k, e] of this.cache) this.discard(e, !this.pinned.has(k));
     this.cache.clear();
-    this.totalBytes = 0;
     this.pinned.clear();
   }
 }

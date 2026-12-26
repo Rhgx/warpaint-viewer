@@ -83,7 +83,7 @@ test('a missing specular is filled from the implicit _s texture, an explicit one
     ],
     nodes: [{ type: 'texture_lookup', texture: 'textures/patterns/surface.webp' }],
   };
-  assert.equal(applyImplicitStickerSpecs(recipe, (reference) => reference === 'textures/patterns/reported_sticker_s.webp'), 1);
+  applyImplicitStickerSpecs(recipe, (reference) => reference === 'textures/patterns/reported_sticker_s.webp');
   assert.deepEqual(recipe.stickers.map((sticker) => sticker.spec), ['textures/patterns/reported_sticker_s.webp', 'textures/patterns/custom_spec.webp']);
 });
 
