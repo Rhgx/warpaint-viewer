@@ -74,13 +74,13 @@ interface SelectorBranch {
  */
 export function resolvedGroupStickerContext(
   root: ResolvedNode,
-  target: ResolvedSticker | readonly ResolvedSticker[],
+  targets: readonly ResolvedSticker[],
 ): ResolvedGroupStickerContext | null {
-  const targets = new Set<ResolvedNode>(Array.isArray(target) ? target : [target]);
+  const targetSet = new Set<ResolvedNode>(targets);
   const matches: { target: ResolvedSticker; targetPath: number[]; selector: SelectorBranch }[] = [];
 
   const visit = (node: ResolvedNode, path: number[], selector: SelectorBranch | null): void => {
-    if (selector && node.type === 'apply_sticker' && targets.has(node)) {
+    if (selector && node.type === 'apply_sticker' && targetSet.has(node)) {
       matches.push({ target: node, targetPath: path, selector });
       return;
     }
@@ -121,14 +121,7 @@ export function resolvedGroupStickerContext(
  * Convert a compositor readback to 2D canvas rows. Rows stay in compositor order, where the first row is
  * UV v=0 and the visual top, so the 2D editor, compositor and mesh share one UV convention.
  */
-export function compositorReadbackToEditorPixels(
-  readback: Uint8ClampedArray,
-  width: number,
-  height: number,
-  forceOpaque = true,
-): Uint8ClampedArray {
-  const expectedLength = width * height * 4;
-  if (readback.length !== expectedLength) throw new Error('The composed surface readback has an invalid size.');
+export function compositorReadbackToEditorPixels(readback: Uint8ClampedArray, forceOpaque = true): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(readback);
   // Compositor alpha is a material mask, not transparency; isolated group-sticker artwork uses alpha to mark its block.
   if (forceOpaque) {

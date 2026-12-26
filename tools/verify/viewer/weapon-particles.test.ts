@@ -13,7 +13,7 @@ vi.mock('../../../src/viewer/particles/util', async (importOriginal) => {
   return {
     ...util,
     dotTexture: () => texture,
-    resolveParticleTexture: () => Promise.resolve({ texture, frames: 1, additive: true, sheet: null }),
+    resolveParticleTexture: () => Promise.resolve({ texture, frames: 1, additive: true }),
   };
 });
 
@@ -38,7 +38,7 @@ function system(lists: { inits?: Functions; ops?: Functions; forces?: Functions;
 }
 
 function instantiate(def: UnusualSystemDef, cp = new ControlPoint(null)) {
-  return new SystemInstance('test', def, 100, () => cp, () => new ControlPoint(null), {}, [], (point) => point);
+  return new SystemInstance('test', def, 100, () => cp, () => new ControlPoint(null), [], (point) => point);
 }
 
 function attribute(instance: SystemInstance, name: string): number[] {

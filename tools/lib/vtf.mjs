@@ -1,13 +1,12 @@
-// Node facade over vtf-core.mjs that returns Buffer results, for callers that use Buffer#copy.
+// Node facade over vtf-core.mjs that returns Buffer results.
 import {
   decodeVTF as decodeCoreVTF,
   decodeVTFAllFrames as decodeCoreVTFAllFrames,
   decodeVTFCubemap as decodeCoreVTFCubemap,
   parseVTFHeader,
-  parseVTFSpriteSheet,
 } from './vtf-core.mjs';
 
-export { parseVTFHeader, parseVTFSpriteSheet };
+export { parseVTFHeader };
 
 function nodeResult(decoded) {
   return {

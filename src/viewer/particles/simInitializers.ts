@@ -113,26 +113,6 @@ export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemI
       // C_INIT_RandomYawFlip turns the sprite about its up axis, which mirrors it left to right.
       if (Math.random() < init.flipPercent) p.yawDeg += 180;
       break;
-    case 'sequence': {
-      // C_INIT_RandomSequence: pick a random index in [sequence_min, sequence_max] and wrap it
-      // modulo the sheet's sequence count (some defs ask past it, e.g. 0..4 on smoke1's 16).
-      // Every known sheet has one frame per sequence, so the rect stays fixed over a lifetime.
-      const sheet = host.sheet;
-      if (sheet && sheet.sequences.length > 0) {
-        const r = init.sequenceRange;
-        const lo = Math.round(Math.min(r.min, r.max));
-        const hi = Math.round(Math.max(r.min, r.max));
-        const idx = lo + Math.floor(Math.random() * (hi - lo + 1));
-        const seq = sheet.sequences[((idx % sheet.sequences.length) + sheet.sequences.length) % sheet.sequences.length];
-        const uv = seq.frames[0];
-        if (uv) {
-          // The VTF sheet rect is top-left origin, but the texture uploads with
-          // flipY, so flip y here to match the GL v that the fragment shader samples.
-          p.uvRect[0] = uv[0]; p.uvRect[1] = 1 - uv[3]; p.uvRect[2] = uv[2]; p.uvRect[3] = 1 - uv[1];
-        }
-      }
-      break;
-    }
     case 'remapScalar': {
       const r = init.remap;
       const span = Math.max(1e-6, r.inMax - r.inMin);

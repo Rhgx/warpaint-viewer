@@ -116,7 +116,7 @@ export class Compositor {
     }
     this.textures = new TextureCache(
       resolver,
-      textureCacheBudgetBytes({ maxTextureSize: this.renderer.capabilities.maxTextureSize }),
+      textureCacheBudgetBytes(this.renderer.capabilities.maxTextureSize),
       opts.textureMetadata,
       opts.textureMetadataResolver,
       this.renderer.capabilities.getMaxAnisotropy(),
@@ -300,9 +300,9 @@ export class Compositor {
   private setTextures(t0: THREE.Texture, t1: THREE.Texture | null, t2: THREE.Texture | null, t3: THREE.Texture | null = null) {
     const u = this.material.uniforms;
     u.uTex0.value = t0;
-    u.uTex1.value = t1 ?? this.constantTextures.dummyTex();
-    u.uTex2.value = t2 ?? this.constantTextures.dummyTex();
-    u.uTex3.value = t3 ?? this.constantTextures.dummyTex();
+    u.uTex1.value = t1 ?? this.constantTextures.dummy;
+    u.uTex2.value = t2 ?? this.constantTextures.dummy;
+    u.uTex3.value = t3 ?? this.constantTextures.dummy;
   }
 
   private configureInputs(inputs: EvaluatedInput[], safe: THREE.Texture) {
@@ -346,14 +346,14 @@ export class Compositor {
           const lerpInputs = [
             children[0],
             children[1] ?? children[0],
-            children[2] ?? { texture: this.constantTextures.constHalf(), transform: IDENTITY_TRANSFORM, target: null },
+            children[2] ?? { texture: this.constantTextures.half, transform: IDENTITY_TRANSFORM, target: null },
           ];
-          this.configureInputs(lerpInputs, this.constantTextures.constWhite());
+          this.configureInputs(lerpInputs, this.constantTextures.white);
           this.renderInto(out);
           result = out;
         } else {
           const mode = node.type === 'combine_multiply' ? MODE_MULTIPLY : MODE_ADD;
-          const safe = node.type === 'combine_multiply' ? this.constantTextures.constWhite() : this.constantTextures.constZero();
+          const safe = node.type === 'combine_multiply' ? this.constantTextures.white : this.constantTextures.zero;
           let pending = [...children];
           let previous: EvaluatedInput | null = null;
           do {
@@ -374,7 +374,7 @@ export class Compositor {
       }
       case 'select': {
         if (!selectHasActiveGroup(node.select)) {
-          return { texture: this.constantTextures.constZero(), transform: IDENTITY_TRANSFORM, target: null };
+          return { texture: this.constantTextures.zero, transform: IDENTITY_TRANSFORM, target: null };
         }
         const groups = await this.input(node.groups, ONE_REPEAT);
         const out = this.renderTargets.acquire();
@@ -557,7 +557,7 @@ export class Compositor {
       target = this.renderTargets.acquire();
       const u = this.material.uniforms;
       u.uMode.value = MODE_TEXTURE;
-      this.configureInputs([result], this.constantTextures.constWhite());
+      this.configureInputs([result], this.constantTextures.white);
       this.renderInto(target);
       if (result.target) this.renderTargets.release(result.target);
     }
@@ -610,7 +610,7 @@ export class Compositor {
       this.material.uniforms.uMode.value = MODE_TEXTURE;
       this.configureInputs(
         [{ texture: target.texture, transform: IDENTITY_TRANSFORM, target: null }],
-        this.constantTextures.constWhite(),
+        this.constantTextures.white,
       );
       this.renderInto(scaledTarget);
       readTarget = scaledTarget;
@@ -629,7 +629,7 @@ export class Compositor {
     const sourceContext = source.getContext('2d');
     if (!sourceContext) throw new Error('The browser could not create a 2D preview canvas.');
     const image = sourceContext.createImageData(previewWidth, previewHeight);
-    image.data.set(compositorReadbackToEditorPixels(bytes, previewWidth, previewHeight, forceOpaque));
+    image.data.set(compositorReadbackToEditorPixels(bytes, forceOpaque));
     sourceContext.putImageData(image, 0, 0);
     return source;
   }

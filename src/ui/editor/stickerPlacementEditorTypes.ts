@@ -1,9 +1,10 @@
 import { Expand, Move, RotateCw } from 'lucide-react';
 
 import type { StickerCorner, StickerEdge, StickerPlacement, StickerPoint } from '../../editor/sticker/stickerGeometry';
+import type { StickerGizmoTool } from '../../editor/sticker/stickerGizmo';
 import type { StickerViewport } from '../../editor/sticker/stickerViewport';
 
-export type StickerTransformTool = 'move' | 'scale' | 'turn';
+export type { StickerGizmoTool as StickerTransformTool };
 
 export interface StickerSelectionTarget {
   readonly id: string;
@@ -19,12 +20,12 @@ export type PointerInteraction =
 
 export const CORNERS: readonly StickerCorner[] = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
 export const EDGES: readonly StickerEdge[] = ['top', 'right', 'bottom', 'left'];
-export const TOOLS: readonly { readonly id: StickerTransformTool; readonly label: string; readonly Icon: typeof Move }[] = [
+export const TOOLS: readonly { readonly id: StickerGizmoTool; readonly label: string; readonly Icon: typeof Move }[] = [
   { id: 'move', label: 'Move', Icon: Move },
   { id: 'scale', label: 'Scale', Icon: Expand },
   { id: 'turn', label: 'Turn', Icon: RotateCw },
 ];
-export const TOOL_SHORTCUTS: Partial<Record<string, StickerTransformTool>> = { '1': 'move', '2': 'scale', '3': 'turn' };
+export const TOOL_SHORTCUTS: Partial<Record<string, StickerGizmoTool>> = { '1': 'move', '2': 'scale', '3': 'turn' };
 
 export const CORNER_ROWS = [
   { corner: 'tl' as const, label: 'Top Left', short: 'TL', x: 'tlX' as const, y: 'tlY' as const, field: 'dest_tl' },

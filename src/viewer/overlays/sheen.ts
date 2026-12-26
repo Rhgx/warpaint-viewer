@@ -31,7 +31,7 @@ export async function loadSheenAssets(): Promise<SheenAssets> {
   const base = import.meta.env.BASE_URL;
   const [maskTexture, cubeTexture] = await Promise.all([
     new THREE.TextureLoader().loadAsync(`${base}data/effects/sheen/mask_strip.png`),
-    new THREE.CubeTextureLoader().setPath(`${base}data/effects/sheen/cubemap/`).loadAsync([
+    new THREE.CubeTextureLoader().setPath(`${base}data/effects/material-cubemaps/cubemap_sheen001/`).loadAsync([
       'px.png', 'nx.png', 'py.png', 'ny.png', 'pz.png', 'nz.png',
     ]),
   ]);
@@ -129,10 +129,7 @@ export function createSheenMaterial(assets: SheenAssets, side: THREE.Side): THRE
     vertexShader: SHEEN_VERTEX,
     fragmentShader: SHEEN_FRAGMENT,
     transparent: true,
-    depthTest: true,
     depthWrite: false,
-    depthFunc: THREE.LessEqualDepth,
-    blending: THREE.NormalBlending,
     side,
   });
 }

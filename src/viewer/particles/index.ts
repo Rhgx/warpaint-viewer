@@ -100,8 +100,9 @@ export function createUnusualEffect(
   const TELEPORT_ANGLE = THREE.MathUtils.degToRad(45);
 
   const hitboxesPromise: Promise<HitboxesJson> = id === 'sparkle' ? loadEffectJson('hitboxes.json') : Promise.resolve({});
-  Promise.all([loadUnusualBundle(id, weaponKey), loadEffectJson<AttachmentsJson>('attachments.json'), loadParticleIndex(), hitboxesPromise])
-    .then(([bundle, attachments, particleIndex, hitboxes]) => {
+  // The index loads here so that a failure skips the effect instead of drawing dots.
+  Promise.all([loadUnusualBundle(id, weaponKey), loadEffectJson<AttachmentsJson>('attachments.json'), hitboxesPromise, loadParticleIndex()])
+    .then(([bundle, attachments, hitboxes]) => {
       if (disposed) return;
       const weaponAttachments = attachments[weaponKey] ?? {};
 
@@ -136,7 +137,7 @@ export function createUnusualEffect(
         const sysDef = bundle.systems[name];
         if (!sysDef) return null;
         const instance = new SystemInstance(
-          name, sysDef, radius, anchoredCp, createDynamicCp, particleIndex,
+          name, sysDef, radius, anchoredCp, createDynamicCp,
           hitboxes[weaponKey] ?? [],
           (point) => point.applyMatrix4(anchorMatrix),
         );

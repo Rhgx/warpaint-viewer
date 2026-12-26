@@ -180,9 +180,9 @@ test('sticker viewport UV zoom/pan and 2D/compositor alignment', () => {
     255, 0, 0, 17, 0, 255, 0, 18,
     0, 0, 255, 19, 255, 255, 0, 20,
   ]);
-  assert.deepEqual([...rows.compositorReadbackToEditorPixels(readback, 2, 2)], [
+  assert.deepEqual([...rows.compositorReadbackToEditorPixels(readback)], [
     255, 0, 0, 255, 0, 255, 0, 255,
     0, 0, 255, 255, 255, 255, 0, 255,
   ]);
-  assert.deepEqual([...rows.compositorReadbackToEditorPixels(readback, 2, 2, false)], [...readback]);
+  assert.deepEqual([...rows.compositorReadbackToEditorPixels(readback, false)], [...readback]);
 });

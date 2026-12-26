@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 
 import type { EmitterConfig, ParsedConstraint, ParsedForce, ParsedInit, ParsedOp, UnusualSystemDef } from './parse';
-import type { HitboxJson } from './util';
 import { parseConstraints, parseEmitters, parseFixedOrientation, parseForces, parseInitializers, parseOperators } from './parse';
-import type { ParticleIndex, ParticleSheet } from './util';
+import type { HitboxJson } from './util';
 import { colorFromArray, numOr, resolveParticleTexture, warnOnce } from './util';
 import type { ControlPoint } from './controlPoint';
 import { applyParticleConstraints } from './constraints';
@@ -26,7 +25,6 @@ interface ParticleAttributes {
   readonly frame: THREE.BufferAttribute;
   readonly rotation: THREE.BufferAttribute;
   readonly yaw: THREE.BufferAttribute;
-  readonly uvRect: THREE.BufferAttribute;
 }
 
 export class SystemInstance {
@@ -43,10 +41,6 @@ export class SystemInstance {
   // Handles to the geometry's per-particle attributes, flagged for upload each frame.
   private attributes: ParticleAttributes | null = null;
 
-  // Set once the material's index entry resolves; null for materials without an embedded
-  // sprite sheet (only particle/smoke1/smoke1_additive.vmt has one among the extracted VTFs).
-  sheet: ParticleSheet | null = null;
-
   // The control point (-1 for world axes) a fixed orientation follows, null when facing the camera.
   private readonly orientationCp: number | null;
   private readonly vertsPerParticle: number;
@@ -59,7 +53,6 @@ export class SystemInstance {
   private hasKillOp: boolean;
   private particles: SimParticle[];
   private slotCount: number;
-  private uvRectsDirty = false;
 
   private defaultRadius: number;
   private defaultColor: THREE.Color;
@@ -82,7 +75,6 @@ export class SystemInstance {
     modelRadius: number,
     anchoredCp: (index: number) => ControlPoint,
     createDynamicCp: (index: number) => ControlPoint,
-    particleIndex: ParticleIndex,
     hitboxes: HitboxJson[],
     geometryToWorld: (point: THREE.Vector3) => THREE.Vector3,
   ) {
@@ -130,14 +122,9 @@ export class SystemInstance {
       rndLockStart: 0,
       rndLockEnd: 0,
       rndPhase: 0,
-      uvRect: [0, 0, 1, 1],
     }));
 
-    // Missing materials (index.json `missing`) draw nothing.
-    const materialRef = def.attributes.material;
-    const materialMissing = typeof materialRef === 'string' && particleIndex[materialRef]?.missing === true;
-
-    if (def.renderers.length > 0 && this.slotCount > 0 && !materialMissing) {
+    if (def.renderers.length > 0 && this.slotCount > 0) {
       const n = this.slotCount * this.vertsPerParticle;
       const attributes: ParticleAttributes = {
         position: new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage),
@@ -147,11 +134,7 @@ export class SystemInstance {
         frame: new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage),
         rotation: new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage),
         yaw: new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage),
-        uvRect: new THREE.BufferAttribute(new Float32Array(n * 4), 4),
       };
-      // Default every slot to the full-texture rect so particles on
-      // materials without a sheet (or before one resolves) sample normally.
-      for (let i = 0; i < n; i++) attributes.uvRect.setXYZW(i, 0, 0, 1, 1);
       this.geometry = new THREE.BufferGeometry();
       this.geometry.setAttribute('position', attributes.position);
       this.geometry.setAttribute('aSize', attributes.size);
@@ -159,7 +142,6 @@ export class SystemInstance {
       this.geometry.setAttribute('aColor', attributes.color);
       this.geometry.setAttribute('aFrame', attributes.frame);
       this.geometry.setAttribute('aRotation', attributes.rotation);
-      this.geometry.setAttribute('aUvRect', attributes.uvRect);
       this.attributes = attributes;
 
       if (this.orientationCp === null) {
@@ -175,14 +157,11 @@ export class SystemInstance {
       this.object.frustumCulled = false;
       this.object.renderOrder = 2;
 
-      void resolveParticleTexture(def.attributes.material).then(({ texture, frames, additive, sheet }) => {
+      void resolveParticleTexture(def.attributes.material).then(({ texture, frames, additive }) => {
         if (this.disposed || !this.material) return;
         this.material.uniforms.uMap.value = texture;
         this.material.uniforms.uFrames.value = frames;
         if (!additive) this.material.blending = THREE.NormalBlending;
-        // Sheets and strip animation never co-occur in the extracted data, so one
-        // `sheet` field on the system is unambiguous.
-        this.sheet = sheet;
       });
     }
   }
@@ -220,7 +199,7 @@ export class SystemInstance {
     return -1;
   }
 
-  private spawnParticle(p: SimParticle, slotIndex: number) {
+  private spawnParticle(p: SimParticle) {
     p.alive = true;
     p.age = 0;
     p.lifetime = 1;
@@ -237,7 +216,6 @@ export class SystemInstance {
     p.rndLockStart = Math.random();
     p.rndLockEnd = Math.random();
     p.rndPhase = Math.random();
-    p.uvRect[0] = 0; p.uvRect[1] = 0; p.uvRect[2] = 1; p.uvRect[3] = 1;
 
     let anchorCp: ControlPoint | null = null;
 
@@ -267,11 +245,6 @@ export class SystemInstance {
     // Apply the path constraint once at spawn so the particle snaps onto the path instead of
     // flashing at its initializer's spawn point for a frame.
     applyParticleConstraints(p, this.constraints, this.getCp);
-
-    if (this.attributes) {
-      for (let k = 0; k < this.vertsPerParticle; k++) this.attributes.uvRect.set(p.uvRect, (slotIndex * this.vertsPerParticle + k) * 4);
-      this.uvRectsDirty = true;
-    }
   }
 
   // Carries every alive particle (and children) through a teleport: pos through the full
@@ -297,7 +270,7 @@ export class SystemInstance {
         this.emitAccumulators[e] -= 1;
         const idx = this.findDeadSlot();
         if (idx < 0) { this.emitAccumulators[e] %= 1; break; }
-        this.spawnParticle(this.particles[idx], idx);
+        this.spawnParticle(this.particles[idx]);
       }
     }
 
@@ -476,10 +449,6 @@ export class SystemInstance {
       this.attributes.frame.needsUpdate = true;
       this.attributes.rotation.needsUpdate = true;
       this.attributes.yaw.needsUpdate = true;
-      if (this.uvRectsDirty) {
-        this.attributes.uvRect.needsUpdate = true;
-        this.uvRectsDirty = false;
-      }
     }
 
     for (const child of this.children) child.update(dt);

@@ -73,8 +73,7 @@ export type ParsedInit =
   | { kind: 'yawFlip'; flipPercent: number }
   | { kind: 'remapScalar'; remap: { inMin: number; inMax: number; outMin: number; outMax: number; scalar: boolean } }
   | { kind: 'velocityNoise'; noise: { min: [number, number, number]; max: [number, number, number]; local: boolean; cp: number; timeScale: number; timeOffset: number; spatialScale: number; spatialOffset: [number, number, number] } }
-  | { kind: 'velocityInherit'; inherit: { cp: number; scale: number } }
-  | { kind: 'sequence'; sequenceRange: { min: number; max: number } };
+  | { kind: 'velocityInherit'; inherit: { cp: number; scale: number } };
 
 export interface ParsedConstraint {
   startCp: number;
@@ -180,12 +179,6 @@ export function parseInitializers(list: UnusualFunctionEntry[]): ParsedInit[] {
         break;
       case 'rotationyawfliprandom':
         out.push({ kind: 'yawFlip', flipPercent: numOr(p.flip_percentage, 0.5) });
-        break;
-      case 'sequencerandom':
-        out.push({
-          kind: 'sequence',
-          sequenceRange: { min: numOr(p.sequence_min, 0), max: numOr(p.sequence_max, numOr(p.sequence_min, 0)) },
-        });
         break;
       case 'remapinitialscalar': {
         const inField = numOr(p.input_field, -1);

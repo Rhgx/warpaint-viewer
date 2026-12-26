@@ -1,7 +1,7 @@
 // TF2 Warpaint Viewer unusual/killstreak effect asset extraction.
 //   node tools/extract/effects.mjs
 //
-// Writes public/data/effects/: sheen/ (mask_strip.png, sheen.json, cubemap/), unusuals/<effectId>/
+// Writes public/data/effects/: sheen/mask_strip.png, material-cubemaps/, unusuals/<effectId>/
 // <weaponKey>.json (pre-resolved { root, systems } bundles, see lib/unusual-pack.mjs), and
 // particles/ (sprite PNGs and index.json).
 
@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { listVPK, extractBatch, TEXTURES_VPK, MISC_VPK, HL2_TEXTURES_VPK, HL2_MISC_VPK } from '../lib/vpk.mjs';
-import { decodeVTFAllFrames, decodeVTFCubemap, parseVTFSpriteSheet } from '../lib/vtf.mjs';
+import { decodeVTFAllFrames, decodeVTFCubemap } from '../lib/vtf-core.mjs';
 import { encodePNG } from '../lib/png.mjs';
 import { parseKV, kvGet } from '../lib/kv.mjs';
 import { parsePCF } from '../lib/pcf.mjs';
@@ -32,14 +32,12 @@ function extractSheenMask(texList) {
   const buf = fs.readFileSync(path.join(STAGING, rel));
   const frames = decodeVTFAllFrames(buf);
   const { width, height } = frames[0];
-  const strip = Buffer.alloc(width * height * 4 * frames.length);
-  frames.forEach((f, i) => f.rgba.copy(strip, i * width * height * 4));
+  if (frames.length !== 60) console.warn(`[effects] sheen mask has ${frames.length} frames; update SHEEN_MASK_FRAMES in src/viewer/overlays/sheen.ts`);
+  const strip = Buffer.concat(frames.map((f) => f.rgba));
 
   const outDir = path.join(OUT, 'sheen');
   ensureDir(outDir);
   fs.writeFileSync(path.join(outDir, 'mask_strip.png'), encodePNG(strip, width, height * frames.length));
-  const meta = { maskFrames: frames.length, maskWidth: width, maskHeight: height };
-  fs.writeFileSync(path.join(outDir, 'sheen.json'), JSON.stringify(meta, null, 1));
   log(`sheen mask: ${frames.length} frames, ${width}x${height} -> sheen/mask_strip.png`);
 }
 
@@ -58,13 +56,6 @@ function extractMaterialCubemaps(texList) {
     faces.forEach((face, i) => {
       fs.writeFileSync(path.join(materialDir, `${names[i]}.png`), encodePNG(face.rgba, face.width, face.height));
     });
-    if (ref === 'cubemap_sheen001') {
-      const sheenDir = path.join(OUT, 'sheen', 'cubemap');
-      ensureDir(sheenDir);
-      faces.forEach((face, i) => {
-        fs.writeFileSync(path.join(sheenDir, `${names[i]}.png`), encodePNG(face.rgba, face.width, face.height));
-      });
-    }
     manifest[`cubemaps/${ref}`] = ref;
     log(`${ref}: 6 faces, ${faces[0].width}x${faces[0].height}`);
   }
@@ -108,7 +99,7 @@ function buildSystems(elements) {
   return systems;
 }
 
-const UNUSUAL_PCFS = ['weapon_unusual_hot', 'weapon_unusual_isotope', 'weapon_unusual_cool', 'weapon_unusual_energyorb', 'item_fx'];
+const UNUSUAL_PCFS = Object.values(EFFECT_PCF_KEY);
 
 // Every weapon in the manifest: the same set the viewer can request an unusual effect for.
 function loadManifestWeaponKeys() {
@@ -143,7 +134,6 @@ function extractUnusuals(miscList) {
   const unusualsOutDir = path.join(OUT, 'unusuals');
   let bundleCount = 0;
   let fallbackCount = 0;
-  let missingChildCount = 0;
   for (const [effectId, pcfKey] of Object.entries(EFFECT_PCF_KEY)) {
     const systems = unusuals[pcfKey];
     if (effectId === 'sparkle') {
@@ -154,10 +144,7 @@ function extractUnusuals(miscList) {
       bundleCount++;
       continue;
     }
-    const bundles = buildBundlesForEffect(systems, effectId, weaponKeys, (eId, wKey, root, missingName) => {
-      missingChildCount++;
-      log(`  ${eId}/${wKey}: child "${missingName}" referenced from ${root} is missing from ${pcfKey}'s systems map`);
-    });
+    const bundles = buildBundlesForEffect(systems, effectId, weaponKeys);
     const effectDir = path.join(unusualsOutDir, effectId);
     ensureDir(effectDir);
     for (const b of bundles) {
@@ -167,7 +154,7 @@ function extractUnusuals(miscList) {
     }
   }
   log(`unusual bundles: ${bundleCount} written across ${Object.keys(EFFECT_PCF_KEY).length} effects (${weaponKeys.length} weapon variants plus shared effects) `
-    + `(${fallbackCount} used the alphabetical fallback, ${missingChildCount} missing child references)`);
+    + `(${fallbackCount} used the alphabetical fallback)`);
 
   return materials;
 }
@@ -176,9 +163,6 @@ function flattenMaterialName(materialRef) {
   return materialRef.replace(/\\/g, '/').replace(/^materials\//i, '').replace(/\.vmt$/i, '')
     .replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '').toLowerCase();
 }
-
-// Materials verified absent from the whole TF2+HL2 install; recorded as { missing: true } in index.json.
-const KNOWN_MISSING_MATERIALS = new Set([]);
 
 // Search order for material and texture lookup. The HL2 VPKs are needed: several particle
 // materials (vgui/white, smokesprites, fleck_glass3) exist only there.
@@ -228,11 +212,6 @@ function resolveMaterialToVtf(materialRef, sources) {
   const directSrc = findInSources(directRel, sources);
   if (directSrc) return { vtfRel: directRel, src: directSrc.vpk, shader, additive, srcLabel: directSrc.label };
   return null;
-}
-
-// Reduce a vtf.mjs sheet to the index.json shape: clamp and per-frame uv.
-function sheetToIndexShape(sheet) {
-  return { sequences: sheet.sequences.map((s) => ({ clamp: s.clamp, frames: s.frames.map((f) => f.uv) })) };
 }
 
 // Additive VTFs can have a near-black border (fire_embers1 is RGB(10,2,0)) that shows as a faint
@@ -287,21 +266,14 @@ function extractParticleTextures(materials, sources) {
   const index = {};
   for (const materialRef of materials) {
     const resolved = resolveMaterialToVtf(materialRef, sources);
-    if (!resolved) {
-      if (!KNOWN_MISSING_MATERIALS.has(materialRef)) throw new Error(`no VMT or texture found for particle material "${materialRef}"`);
-      // Explicit entry so the viewer can skip only the render step; the game cannot render this either.
-      index[materialRef] = { missing: true };
-      log(`  material "${materialRef}" confirmed missing from the TF2 install - recording index.json entry as { missing: true } (no substitute texture, matches Source's own broken reference)`);
-      continue;
-    }
+    if (!resolved) throw new Error(`no VMT or texture found for particle material "${materialRef}"`);
     if (resolved.srcLabel.startsWith('hl2')) {
       log(`  "${materialRef}" resolved from ${resolved.srcLabel}${resolved.viaNormalMap ? ' (via $normalmap, no $basetexture)' : ''}`);
     } else if (resolved.viaNormalMap) {
       log(`  "${materialRef}" resolved via $normalmap (no $basetexture)`);
     }
     extractBatch(resolved.src, [resolved.vtfRel], STAGING);
-    const buf = fs.readFileSync(path.join(STAGING, resolved.vtfRel));
-    const frames = decodeVTFAllFrames(buf);
+    const frames = decodeVTFAllFrames(fs.readFileSync(path.join(STAGING, resolved.vtfRel)));
     const { additive, shader } = resolved;
     if (!additive) log(`  additive=false for "${materialRef}" (shader=${shader})`);
 
@@ -321,17 +293,7 @@ function extractParticleTextures(materials, sources) {
     const strip = Buffer.concat(outFrames.map((f) => f.rgba));
     const file = `${flattenMaterialName(materialRef)}.png`;
     fs.writeFileSync(path.join(outDir, file), encodePNG(strip, width, height * outFrames.length));
-    const entry = { file, frames: outFrames.length, width, height, additive, shader };
-
-    // VTF 7.3+ sprite-sheet resource (0x10); parseVTFSpriteSheet returns null on any failure.
-    const sheet = parseVTFSpriteSheet(buf);
-    if (sheet) {
-      entry.sheet = sheetToIndexShape(sheet);
-      const frameCount = sheet.sequences.reduce((n, s) => n + s.frames.length, 0);
-      log(`  sheet for "${materialRef}": ${sheet.sequences.length} sequence(s), ${frameCount} frame(s) total`);
-    }
-
-    index[materialRef] = entry;
+    index[materialRef] = { file, frames: outFrames.length, width, height, additive, shader };
   }
   fs.writeFileSync(path.join(outDir, 'index.json'), JSON.stringify(index, null, 1));
   log(`particle sprites: ${Object.keys(index).length} written`);

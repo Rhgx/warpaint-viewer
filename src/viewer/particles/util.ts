@@ -1,25 +1,15 @@
 import * as THREE from 'three';
 
-// Embedded VTF 7.3+ sprite sheet, converted at extraction time to a clamp and uv rect
-// per frame. Every extracted sheet has one frame per sequence, so a frame is [x0,y0,x1,y1].
-export interface ParticleSheet {
-  sequences: Array<{ clamp: boolean; frames: Array<[number, number, number, number]> }>;
-}
-
 interface ParticleIndexEntry {
-  file?: string;
+  file: string;
   frames?: number;
   width?: number;
   height?: number;
   additive?: boolean;
   shader?: string | null;
-  sheet?: ParticleSheet;
-  // Set for materials confirmed absent from the TF2 install. These have no `file`, so
-  // SystemInstance simulates their particles but skips the render side, as the game does.
-  missing?: boolean;
 }
 
-export type ParticleIndex = Record<string, ParticleIndexEntry>;
+type ParticleIndex = Record<string, ParticleIndexEntry>;
 
 // Per-weapon attachment control points in geometry space (raw, uncentered, like the glb
 // vertices).
@@ -65,9 +55,6 @@ function loadParticleTexture(file: string): Promise<THREE.Texture> {
     const base = import.meta.env.BASE_URL;
     promise = new THREE.TextureLoader().loadAsync(`${base}data/effects/particles/${file}`).then((t) => {
       t.colorSpace = THREE.SRGBColorSpace;
-      t.wrapS = THREE.ClampToEdgeWrapping;
-      t.wrapT = THREE.ClampToEdgeWrapping;
-      t.needsUpdate = true;
       return t;
     }).catch((cause: unknown) => {
       particleTextureCache.delete(file);
@@ -99,22 +86,21 @@ export function dotTexture(): THREE.Texture {
 
 export async function resolveParticleTexture(
   materialRef: unknown,
-): Promise<{ texture: THREE.Texture; frames: number; additive: boolean; sheet: ParticleSheet | null }> {
+): Promise<{ texture: THREE.Texture; frames: number; additive: boolean }> {
   if (typeof materialRef === 'string') {
     try {
       const index = await loadParticleIndex();
       const entry = index[materialRef];
-      // Missing entries are resolved in SystemInstance's constructor, so this is defensive only.
-      if (entry && !entry.missing && entry.file) {
+      if (entry) {
         const texture = await loadParticleTexture(entry.file);
         const additive = typeof entry.additive === 'boolean' ? entry.additive : true;
-        return { texture, frames: Math.max(1, entry.frames ?? 1), additive, sheet: entry.sheet ?? null };
+        return { texture, frames: Math.max(1, entry.frames ?? 1), additive };
       }
     } catch {
       warnOnce(`sprite-${materialRef}`, `particle sprite ${materialRef} failed to load, drawing a dot instead`);
     }
   }
-  return { texture: dotTexture(), frames: 1, additive: true, sheet: null };
+  return { texture: dotTexture(), frames: 1, additive: true };
 }
 
 export function numOr(v: unknown, def: number): number {

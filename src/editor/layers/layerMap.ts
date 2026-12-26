@@ -34,7 +34,8 @@ interface Oklab {
   readonly b: number;
 }
 
-const OVERLAY_OPACITY = 0.16;
+/** Low on purpose: the all-layer cue must not hide the paint. */
+export const OVERLAY_OPACITY = 0.16;
 const MIN_VISIBLE_ALPHA = 16;
 const MAX_TEXTURE_SAMPLES = 256;
 const MIN_LAYER_COLOR_DISTANCE = 0.14;

@@ -83,8 +83,6 @@ export function createEmissiveMaterial(side: THREE.Side): THREE.ShaderMaterial {
     blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor,
     blendDst: THREE.OneFactor,
-    blendEquation: THREE.AddEquation,
-    depthTest: true,
     depthWrite: false,
     side,
   });

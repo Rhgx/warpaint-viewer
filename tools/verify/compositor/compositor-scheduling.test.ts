@@ -20,7 +20,15 @@ vi.mock('three', async (importOriginal) => ({
   ...await importOriginal<typeof import('three')>(),
   WebGLRenderer: class { constructor() { return gpu; } },
 }));
-afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+
+function stubTextureDownloads(downloaded: () => Promise<void> = async () => undefined) {
+  vi.stubGlobal('fetch', async () => {
+    await downloaded();
+    return { ok: true, blob: async () => new Blob() };
+  });
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 4, height: 4, close: vi.fn() }));
+}
 
 const recipe: RecipeNode = { type: 'combine_multiply', nodes: [] };
 
@@ -57,11 +65,7 @@ test('cancelled queued paint does not render, and the channel accepts subsequent
 const SIZE = { width: 1024, height: 1024 };
 
 test('warmup yields before each decode and upload and stops after cancellation', async () => {
-  vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
-    const texture = new THREE.Texture<HTMLImageElement>();
-    queueMicrotask(() => onLoad?.(texture));
-    return texture;
-  });
+  stubTextureDownloads();
   const resolve = vi.fn((ref: string) => ref);
   const comp = new Compositor(resolve);
   let idleCount = 0;
@@ -82,11 +86,9 @@ test('superseding a paint during texture loading skips its GPU evaluation', asyn
   const loading = new Promise<void>((resolve) => { notifyLoading = resolve; });
   let finishLoad!: () => void;
   const loaded = new Promise<void>((resolve) => { finishLoad = resolve; });
-  vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
-    const texture = new THREE.Texture<HTMLImageElement>();
+  stubTextureDownloads(() => {
     notifyLoading();
-    void loaded.then(() => onLoad?.(texture));
-    return texture;
+    return loaded;
   });
   const comp = new Compositor((ref) => ref);
   try {
@@ -118,11 +120,7 @@ test('released 2048px targets retain at most 32 MiB and never dispose live resul
 });
 
 test('intent warmup loads only the seed-selected sticker, while idle warmup retains alternatives', async () => {
-  vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
-    const texture = new THREE.Texture<HTMLImageElement>();
-    queueMicrotask(() => onLoad?.(texture));
-    return texture;
-  });
+  stubTextureDownloads();
   const resolve = vi.fn((ref: string) => ref);
   const comp = new Compositor(resolve);
   const stickerRecipe: RecipeNode = {

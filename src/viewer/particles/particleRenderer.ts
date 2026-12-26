@@ -16,40 +16,35 @@ attribute vec3 aColor;
 attribute float aFrame;
 attribute float aRotation;
 attribute float aYaw;
-attribute vec4 aUvRect;
 uniform float uPointScale;
 varying float vAlpha;
 varying vec3 vColor;
 varying float vFrame;
 varying float vRotation;
 varying float vYawScale;
-varying vec4 vUvRect;
 void main() {
   vAlpha = aAlpha;
   vColor = aColor;
   vFrame = aFrame;
   vRotation = aRotation;
   vYawScale = cos( aYaw );
-  vUvRect = aUvRect;
   vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );
   gl_Position = projectionMatrix * mvPosition;
   gl_PointSize = 1.41421356 * aSize * uPointScale * projectionMatrix[1][1] / gl_Position.w;
 }
 `;
 
-// Draws the sprite at pc (0..1, y down), from a strip frame or a sheet rect.
+// Draws the sprite at pc (0..1, y down), from a strip frame.
 const DRAW_SPRITE = /* glsl */ `
 uniform sampler2D uMap;
 uniform float uFrames;
 varying float vAlpha;
 varying vec3 vColor;
 varying float vFrame;
-varying vec4 vUvRect;
 void drawSprite( vec2 pc ) {
   float raw = 1.0 - pc.y;
   float frame = clamp( floor( vFrame + 0.5 ), 0.0, uFrames - 1.0 );
   vec2 uv = vec2( pc.x, ( raw + ( uFrames - 1.0 - frame ) ) / uFrames );
-  uv = mix( vUvRect.xy, vUvRect.zw, uv );
   vec4 tex = texture2D( uMap, uv );
   float a = tex.a * vAlpha;
   if ( a < 0.004 ) discard;
@@ -83,19 +78,16 @@ attribute float aAlpha;
 attribute vec3 aColor;
 attribute float aFrame;
 attribute float aRotation;
-attribute vec4 aUvRect;
 uniform vec3 uAxisX;
 uniform vec3 uAxisY;
 varying float vAlpha;
 varying vec3 vColor;
 varying float vFrame;
-varying vec4 vUvRect;
 varying vec2 vCoord;
 void main() {
   vAlpha = aAlpha;
   vColor = aColor;
   vFrame = aFrame;
-  vUvRect = aUvRect;
   vCoord = vec2( aCorner.x * 0.5 + 0.5, 0.5 - aCorner.y * 0.5 );
   vec4 world = modelMatrix * vec4( position, 1.0 );
   float c = cos( aRotation );

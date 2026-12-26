@@ -17,7 +17,6 @@ const FLAG_ANISOTROPIC = 0x0010;
 const FLAG_NOMIP = 0x0100;
 const FLAG_NOLOD = 0x0200;
 const RESOURCE_HIGH_RES = 0x30;
-const RESOURCE_SHEET = 0x10;
 
 function viewOf(bytes) {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -32,8 +31,6 @@ function requireRange(bytes, offset, length, label = 'VTF data') {
 function u8(bytes, offset) { requireRange(bytes, offset, 1); return bytes[offset]; }
 function u16(bytes, offset) { requireRange(bytes, offset, 2); return viewOf(bytes).getUint16(offset, true); }
 function u32(bytes, offset) { requireRange(bytes, offset, 4); return viewOf(bytes).getUint32(offset, true); }
-function i32(bytes, offset) { requireRange(bytes, offset, 4); return viewOf(bytes).getInt32(offset, true); }
-function f32(bytes, offset) { requireRange(bytes, offset, 4); return viewOf(bytes).getFloat32(offset, true); }
 
 function formatBlockSize(format) {
   switch (format) {
@@ -280,44 +277,6 @@ function largestMipFrameOffset(header, frameIndex) {
 export function decodeVTFAllFrames(bytes) {
   const header = parseVTFHeader(bytes); assertDimensions(header);
   return Array.from({ length: header.frames }, (_, frame) => decodeLargestMipAt(bytes, header, largestMipFrameOffset(header, frame)));
-}
-
-function findSheetResourceOffset(bytes) {
-  const header = parseVTFHeader(bytes);
-  if (!(header.verMajor > 7 || (header.verMajor === 7 && header.verMinor >= 3))) return null;
-  const resources = u32(bytes, 68);
-  for (let resource = 0, offset = 80; resource < resources; resource += 1, offset += 8) {
-    if (u8(bytes, offset) === RESOURCE_SHEET && u8(bytes, offset + 1) === 0 && u8(bytes, offset + 2) === 0) return u32(bytes, offset + 4);
-  }
-  return null;
-}
-
-function parseSheetBlob(bytes, offset) {
-  let position = offset;
-  const readI32 = () => { const value = i32(bytes, position); position += 4; return value; };
-  const readF32 = () => { const value = f32(bytes, position); position += 4; return value; };
-  const version = readI32(); const sequenceCount = readI32();
-  if (sequenceCount < 1 || sequenceCount > 64 || (version !== 0 && version !== 1)) return null;
-  const sequences = [];
-  for (let sequence = 0; sequence < sequenceCount; sequence += 1) {
-    const sequenceNumber = readI32(); const clamp = readI32(); const frameCount = readI32(); const totalTime = readF32();
-    if (frameCount < 0 || frameCount > 4096 || !Number.isFinite(totalTime)) return null;
-    const frames = [];
-    for (let frame = 0; frame < frameCount; frame += 1) {
-      const displayTime = readF32(); const uv = [readF32(), readF32(), readF32(), readF32()];
-      if (version === 1) { requireRange(bytes, position, 48, 'VTF sprite-sheet samples'); position += 48; }
-      if (!Number.isFinite(displayTime) || uv.some((coordinate) => !Number.isFinite(coordinate) || coordinate < 0 || coordinate > 1)) return null;
-      frames.push({ displayTime, uv });
-    }
-    sequences.push({ sequenceNumber, clamp: Boolean(clamp), totalTime, frames });
-  }
-  return { version, sequences };
-}
-
-export function parseVTFSpriteSheet(bytes) {
-  const offset = findSheetResourceOffset(bytes);
-  if (offset == null) return null;
-  try { requireRange(bytes, offset, 4, 'VTF sprite-sheet resource'); return parseSheetBlob(bytes, offset + 4); } catch { return null; }
 }
 
 export function decodeVTFCubemap(bytes) {

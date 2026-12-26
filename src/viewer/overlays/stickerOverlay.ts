@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Tf2Uniforms } from '../materialConfig';
 import {
+  moveStickerQuadByUvDelta,
   moveStickerQuadToUv,
   stickerQuadCenter,
   type StickerPlacementQuad,
@@ -9,15 +10,12 @@ import { applyStickerPlacementToQuad, stickerCoverageQuad, stickerPlacementFromQ
 import {
   deriveStickerGizmoScreenCentre,
   hasUsableStickerGizmoScaleDirection,
-  moveStickerQuadByUvDelta,
   rotateStickerQuadByDegrees,
   scaleStickerQuadAxisAroundCentre,
   scaleStickerQuadAroundCentre,
   stickerGizmoScreenAxisRatio,
   stickerGizmoFallbackHandles,
-  stickerGizmoIntentForHandle,
   type StickerGizmoHandleKind,
-  type StickerGizmoIntent,
   type StickerGizmoScreenPoint,
   type StickerGizmoTool,
   stickerGizmoTurnHandle,
@@ -56,7 +54,6 @@ interface StickerGizmoState {
 
 export interface StickerGizmoDrag {
   readonly handle: StickerGizmoHandleKind;
-  readonly intent: StickerGizmoIntent;
   readonly baseQuad: StickerPlacementQuad;
   readonly startClientX: number;
   readonly startClientY: number;
@@ -69,10 +66,7 @@ export interface StickerGizmoDrag {
   readonly startAngleRadians: number;
 }
 
-export interface StickerGizmoDragResult {
-  readonly intent: StickerGizmoIntent;
-  readonly quad: StickerPlacementQuad;
-}
+export type StickerGizmoDragResult = StickerPlacementQuad;
 
 function configureStickerTexture(texture: THREE.Texture, colorSpace: THREE.ColorSpace): void {
   texture.colorSpace = colorSpace;
@@ -136,7 +130,7 @@ export class StickerOverlay {
 
   constructor(host: StickerOverlayHost) {
     this.host = host;
-    this.chartResolver = new StickerGizmoChartResolver({ getPaintableMeshes: () => this.host.getPaintableMeshes() });
+    this.chartResolver = new StickerGizmoChartResolver(host.getPaintableMeshes);
     this.host.canvas.addEventListener('pointermove', this.onStickerGizmoPointerMove);
     this.host.canvas.addEventListener('pointerdown', this.onStickerGizmoPointerDown);
     // React captures editor drags on the canvas wrapper, so the matching up/cancel may miss the canvas.
@@ -290,7 +284,6 @@ export class StickerOverlay {
     if (handle.kind === 'move' && !startUv) return null;
     return {
       handle: handle.kind,
-      intent: stickerGizmoIntentForHandle(handle.kind),
       baseQuad: quad,
       startClientX: clientX,
       startClientY: clientY,
@@ -312,20 +305,20 @@ export class StickerOverlay {
     clientX: number,
     clientY: number,
     preserveAspect: boolean,
-  ): StickerGizmoDragResult | null {
-    if (drag.intent === 'rotate') {
+  ): StickerPlacementQuad | null {
+    if (drag.handle === 'rotate') {
       const nextAngle = Math.atan2(clientY - drag.centreClientY, clientX - drag.centreClientX);
       const delta = THREE.MathUtils.radToDeg(nextAngle - drag.startAngleRadians);
-      return { intent: 'rotate', quad: editPaintedSticker(drag.baseQuad, (painted) => rotateStickerQuadByDegrees(painted, delta)) };
+      return editPaintedSticker(drag.baseQuad, (painted) => rotateStickerQuadByDegrees(painted, delta));
     }
-    if (drag.intent === 'move') {
+    if (drag.handle === 'move') {
       const hit = this.pickWeaponUv(clientX, clientY);
       const { startUv } = drag;
       if (!hit || !startUv) return null;
       // A direct 3D move explicitly picks a physical surface. Carry that into the controls so they
       // follow across disconnected UV charts rather than staying on the starting island.
       this.setStickerGizmoAnchorChart(hit.chartId);
-      return { intent: 'move', quad: editPaintedSticker(drag.baseQuad, (painted) => moveStickerQuadByUvDelta(painted, startUv, hit.uv)) };
+      return editPaintedSticker(drag.baseQuad, (painted) => moveStickerQuadByUvDelta(painted, startUv, hit.uv));
     }
     const ratio = stickerGizmoScreenAxisRatio(
       { x: drag.centreClientX, y: drag.centreClientY },
@@ -336,12 +329,9 @@ export class StickerOverlay {
     const axis = preserveAspect ? null
       : drag.handle === 'scale-left' || drag.handle === 'scale-right' ? 'x'
         : drag.handle === 'scale-top' || drag.handle === 'scale-bottom' ? 'y' : null;
-    return {
-      intent: 'scale',
-      quad: editPaintedSticker(drag.baseQuad, (painted) => axis
-        ? scaleStickerQuadAxisAroundCentre(painted, axis, ratio)
-        : scaleStickerQuadAroundCentre(painted, ratio)),
-    };
+    return editPaintedSticker(drag.baseQuad, (painted) => axis
+      ? scaleStickerQuadAxisAroundCentre(painted, axis, ratio)
+      : scaleStickerQuadAroundCentre(painted, ratio));
   }
 
   /**
@@ -532,6 +522,7 @@ export class StickerOverlay {
   resetStickerUvTopology() {
     this.chartResolver.reset();
     this.stickerGizmoProjectionKey = '';
+    this.stickerGizmoState = null;
   }
 
   private setStickerGizmoAnchorChart(chartId: number | null) {
@@ -675,8 +666,7 @@ export class StickerOverlay {
       : this.stickerGizmoTool === 'scale'
         ? ['scale-top-left', 'scale-top', 'scale-top-right', 'scale-right', 'scale-bottom-right', 'scale-bottom', 'scale-bottom-left', 'scale-left']
         : ['rotate'];
-    const topPoint = boundaryByKind.get('scale-top');
-    const rotatePoint = topPoint ? stickerGizmoTurnHandle(gripPoint, topPoint) : fallbackHandles.turn;
+    const rotatePoint = stickerGizmoTurnHandle(gripPoint, boundaryByKind.get('scale-top'));
     const activeHandles = activeHandleKinds.flatMap((kind) => {
       if (kind === 'move') return [handle(kind, gripPoint)];
       if (kind === 'rotate') return [handle(kind, rotatePoint)];
@@ -747,11 +737,6 @@ export class StickerOverlay {
   shouldExcludeCameraPointer(event: PointerEvent): boolean {
     return this.stickerGizmoQuad !== null
       && this.hitTestStickerGizmo(event.clientX, event.clientY) !== null;
-  }
-
-  /** Drop the last projected controls, for example after a part was hidden or restored. */
-  clearStickerGizmoState(): void {
-    this.stickerGizmoState = null;
   }
 
   /** Re-attach a loaded group preview to the meshes of a newly loaded model. */

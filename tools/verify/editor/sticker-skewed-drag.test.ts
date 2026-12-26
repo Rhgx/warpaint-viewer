@@ -21,13 +21,13 @@ test('on-model edits of a skewed sticker pivot on its painted centre and keep th
   close([moved.tr[0] - moved.tl[0], moved.tr[1] - moved.tl[1]], [0.2, 0.1], 'a move keeps the authored edge');
 
   const drag: StickerGizmoDrag = {
-    handle: 'scale-right', intent: 'scale', baseQuad: quad, startClientX: 10, startClientY: 0,
+    handle: 'scale-right', baseQuad: quad, startClientX: 10, startClientY: 0,
     centreClientX: 0, centreClientY: 0, handleClientX: 10, handleClientY: 0, startAngleRadians: 0,
   };
   const scaled = overlay.updateStickerGizmoDrag(drag, 20, 0, false);
-  const turned = overlay.updateStickerGizmoDrag({ ...drag, handle: 'rotate', intent: 'rotate' }, 0, 10, false);
+  const turned = overlay.updateStickerGizmoDrag({ ...drag, handle: 'rotate' }, 0, 10, false);
   assert.ok(scaled && turned);
-  close(stickerQuadCenter(stickerCoverageQuad(scaled.quad)), paintedCentre(quad), 'scaling');
-  close(stickerQuadCenter(stickerCoverageQuad(turned.quad)), paintedCentre(quad), 'turning');
-  close([scaled.quad.tr[0] - scaled.quad.tl[0], scaled.quad.tr[1] - scaled.quad.tl[1]], [0.4, 0.2], 'one-axis scale');
+  close(stickerQuadCenter(stickerCoverageQuad(scaled)), paintedCentre(quad), 'scaling');
+  close(stickerQuadCenter(stickerCoverageQuad(turned)), paintedCentre(quad), 'turning');
+  close([scaled.tr[0] - scaled.tl[0], scaled.tr[1] - scaled.tl[1]], [0.4, 0.2], 'one-axis scale');
 });

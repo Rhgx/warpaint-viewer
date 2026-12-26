@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OVERLAY_OPACITY } from '../../editor/layers/layerMap';
 
 /** A single, subtle tint assigned to one compositor group bucket. */
 interface GroupLayerOverlayLayer {
@@ -16,9 +17,6 @@ export interface GroupLayerOverlayMap {
   readonly height: number;
   readonly layers: readonly GroupLayerOverlayLayer[];
 }
-
-/** The deliberately low-strength opacity used for the all-layer surface cue. */
-const GROUP_LAYER_OVERLAY_OPACITY = 0.16;
 
 /** Both group overlay materials sample the group map at the mesh UVs. */
 const GROUP_OVERLAY_VERTEX_SHADER = `
@@ -95,13 +93,6 @@ export class GroupOverlays {
     const data = new Uint8Array(width * height * 4);
     data.set(pixels.subarray(0, data.length));
     const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
-    texture.colorSpace = THREE.NoColorSpace;
-    texture.flipY = false;
-    texture.generateMipmaps = false;
-    texture.magFilter = THREE.NearestFilter;
-    texture.minFilter = THREE.NearestFilter;
-    texture.wrapS = THREE.ClampToEdgeWrapping;
-    texture.wrapT = THREE.ClampToEdgeWrapping;
     texture.needsUpdate = true;
     return texture;
   }
@@ -128,7 +119,7 @@ export class GroupOverlays {
           float groupBucket = floor(rawGroup / 16.0 + 0.5);
           for (int i = 0; i < 16; i++) {
             if (uLayerActive[i] > 0.5 && abs(groupBucket - float(i + 1)) < 0.1) {
-              gl_FragColor = vec4(uLayerColors[i], ${GROUP_LAYER_OVERLAY_OPACITY.toFixed(2)});
+              gl_FragColor = vec4(uLayerColors[i], ${OVERLAY_OPACITY.toFixed(2)});
               return;
             }
           }
@@ -136,7 +127,6 @@ export class GroupOverlays {
         }
       `,
       transparent: true,
-      depthTest: true,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -202,7 +192,7 @@ export class GroupOverlays {
     if (this.groupHighlightMaterial) return this.groupHighlightMaterial;
     this.groupHighlightMaterial = new THREE.ShaderMaterial({
       uniforms: {
-        uGroupMap: { value: null as THREE.Texture | null },
+        uGroupMap: { value: null },
         uBucket: { value: -1 },
         uColor: { value: new THREE.Vector3() },
       },
@@ -220,7 +210,6 @@ export class GroupOverlays {
         }
       `,
       transparent: true,
-      depthTest: true,
       depthWrite: false,
       polygonOffset: true,
       // Draw just in front of the source mesh, preventing coplanar flicker

@@ -51,7 +51,7 @@ export interface ModelPartPickingHost {
   readonly getFramedRadius: () => number;
   /** The camera the canvas renders with, already synced for the current projection. */
   readonly getActiveProjectionCamera: () => THREE.Camera;
-  readonly stickers: Pick<StickerOverlay, 'resetStickerUvTopology' | 'clearStickerGizmoState'>;
+  readonly stickers: Pick<StickerOverlay, 'resetStickerUvTopology'>;
   readonly invalidate: () => void;
   readonly isDisposed: () => boolean;
 }
@@ -69,7 +69,6 @@ export class ModelPartPicking {
     color: 0x8fb6ff,
     transparent: true,
     opacity: 0.2,
-    depthTest: true,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -83,7 +82,7 @@ export class ModelPartPicking {
   }
 
   pickModelPartAt(clientX: number, clientY: number): ModelPartPick | null {
-    if (this.host.isDisposed() || this.host.getMeshes().length === 0 || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+    if (this.host.isDisposed() || this.host.getMeshes().length === 0) return null;
     const rect = this.host.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0
       || clientX < rect.left || clientX > rect.right
@@ -156,7 +155,6 @@ export class ModelPartPicking {
     if (hidden) this.removeModelPartOutline(pick.meshIndex, pick.componentIndex);
     else this.addModelPartOutline(pick.meshIndex, pick.componentIndex);
     this.host.stickers.resetStickerUvTopology();
-    this.host.stickers.clearStickerGizmoState();
     if (!hidden) this.setModelPartHover(pick);
     this.host.invalidate();
     return this.host.getCullableGeometries().reduce((count, geometry) => count + geometry.hiddenCount, 0);
@@ -184,7 +182,6 @@ export class ModelPartPicking {
     this.teardownModelPartOutlines();
     this.clearModelPartHover();
     this.host.stickers.resetStickerUvTopology();
-    this.host.stickers.clearStickerGizmoState();
     this.host.invalidate();
   }
 

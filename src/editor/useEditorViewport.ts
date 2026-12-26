@@ -250,16 +250,16 @@ export function useEditorViewport({
     }
     const gizmoGesture = stickerGizmoGestureRef.current;
     if (gizmoGesture && gizmoGesture.pointerId === event.pointerId) {
-      const result = viewerRef.current?.updateStickerGizmoDrag(
+      const dragged = viewerRef.current?.updateStickerGizmoDrag(
         gizmoGesture.drag,
         event.clientX,
         event.clientY,
         gizmoGesture.preserveAspect,
       );
-      if (result) {
-        let nextQuad = result.quad;
-        if (result.intent === 'rotate' && !event.shiftKey) {
-          const read = stickerPlacementFromQuad(result.quad);
+      if (dragged) {
+        let nextQuad = dragged;
+        if (gizmoGesture.drag.handle === 'rotate' && !event.shiftKey) {
+          const read = stickerPlacementFromQuad(dragged);
           if (read.editable && read.placement) {
             nextQuad = stickerPlacementToQuad({
               ...read.placement,

@@ -155,7 +155,7 @@ const reportedMissing = new Set<string>();
  * and their browsers drop WebGL once a tab grows too large, so touch-only devices
  * are capped at 128 MiB.
  */
-export function textureCacheBudgetBytes({ maxTextureSize }: { maxTextureSize?: number } = {}): number {
+export function textureCacheBudgetBytes(maxTextureSize?: number): number {
   // Only soft hints: Safari and test runners leave some of them out.
   const nav = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
   const memory = nav?.deviceMemory;
@@ -207,11 +207,6 @@ export class TextureCache {
   // Map preserves insertion order; entries are re-inserted on hit, so iteration
   // order is least-recently-used first.
   private cache = new Map<string, Entry>();
-  // Decoded off the main thread and raw (no premultiply, no color management), matching
-  // how the textures are sampled. An <img> decodes premultiplied and would re-decode
-  // 2048px patterns synchronously on upload: 100-300 ms hitches per paint switch.
-  private decodesBitmaps = typeof createImageBitmap === 'function';
-  private fallbackLoader = new THREE.TextureLoader();
   private resolve: TextureResolver;
   private budget: number;
   private pinned = new Map<string, number>();
@@ -315,7 +310,7 @@ export class TextureCache {
   loadTier(ref: string, size: number): Promise<THREE.Texture> {
     const entry = this.entryFor(ref);
     const renderer = this.renderer;
-    if (!renderer || !ref || !this.decodesBitmaps || entry.settled) return this.load(ref);
+    if (!renderer || !ref || entry.settled) return this.load(ref);
     const existing = entry.tiers.get(size);
     if (existing) return existing;
     const tier = (async () => {
@@ -455,14 +450,12 @@ export class TextureCache {
     if (ref) {
       const url = await this.resolve(ref);
       try {
-        let texture: THREE.Texture;
-        if (this.decodesBitmaps) {
-          const file = await this.fileFor(entry, url);
-          entry.bitmap = await createImageBitmap(file, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-          texture = new THREE.Texture(entry.bitmap);
-        } else {
-          texture = await this.fallbackLoader.loadAsync(url);
-        }
+        const file = await this.fileFor(entry, url);
+        // Decoded off the main thread and raw (no premultiply, no color management), matching
+        // how the textures are sampled. An <img> decodes premultiplied and would re-decode
+        // 2048px patterns synchronously on upload: 100-300 ms hitches per paint switch.
+        entry.bitmap = await createImageBitmap(file, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        const texture = new THREE.Texture(entry.bitmap);
         this.configure(texture, ref);
         return texture;
       } catch (cause) {

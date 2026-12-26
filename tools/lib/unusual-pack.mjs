@@ -15,7 +15,7 @@ export const EFFECT_PCF_KEY = {
 // the container holds both world and viewmodel subtrees, so instancing it whole renders doubled.
 // A fallback to the first matching name is reported via `fallback`.
 function selectSystemName(systems, effectId, weaponKey) {
-  const base = `weapon_unusual_${effectId === 'energy_orb' ? 'energyorb' : effectId}`;
+  const base = EFFECT_PCF_KEY[effectId];
   const weapon = weaponKey.replace(/^c_/, '');
   const worldName = `${base}_${weapon}`;
   if (systems[worldName]) return { name: worldName, fallback: false };
@@ -29,17 +29,13 @@ function selectSystemName(systems, effectId, weaponKey) {
   return { name: pool[0], fallback: true };
 }
 
-// Collect rootName and every system reachable through children, copied verbatim. Unknown children
-// are skipped and reported via onMissingChild. Cycles stop because each name is visited once.
-export function transitiveClosure(systems, rootName, onMissingChild) {
+// Collect rootName and every system reachable through children, copied verbatim. Cycles stop
+// because each name is visited once.
+export function transitiveClosure(systems, rootName) {
   const out = {};
   const visit = (name) => {
     if (Object.prototype.hasOwnProperty.call(out, name)) return;
     const def = systems[name];
-    if (!def) {
-      if (onMissingChild) onMissingChild(name);
-      return;
-    }
     out[name] = def;
     for (const childName of def.children) visit(childName);
   };
@@ -47,19 +43,15 @@ export function transitiveClosure(systems, rootName, onMissingChild) {
   return out;
 }
 
-// One { effectId, weaponKey, root, systems, fallback } entry per weapon. onMissingChild is passed
-// through to transitiveClosure.
-export function buildBundlesForEffect(systems, effectId, weaponKeys, onMissingChild) {
+// One { effectId, weaponKey, root, systems, fallback } entry per weapon.
+export function buildBundlesForEffect(systems, effectId, weaponKeys) {
   const out = [];
   for (const weaponKey of weaponKeys) {
     const selected = selectSystemName(systems, effectId, weaponKey);
     if (!selected.name) {
       throw new Error(`no candidate system for ${effectId}/${weaponKey} in the "${effectId}" prefix - the fallback pool was empty, which should be impossible`);
     }
-    const closureSystems = transitiveClosure(systems, selected.name, (missingName) => {
-      if (onMissingChild) onMissingChild(effectId, weaponKey, selected.name, missingName);
-    });
-    out.push({ effectId, weaponKey, root: selected.name, systems: closureSystems, fallback: selected.fallback });
+    out.push({ effectId, weaponKey, root: selected.name, systems: transitiveClosure(systems, selected.name), fallback: selected.fallback });
   }
   return out;
 }

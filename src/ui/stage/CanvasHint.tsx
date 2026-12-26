@@ -1,6 +1,6 @@
 import { TOUCH_ONLY_DEVICE } from '../../device';
 import { cn } from '../primitives/cn';
-import type { StickerTransformTool } from '../editor/stickerPlacementEditorTypes';
+import type { StickerGizmoTool } from '../../editor/sticker/stickerGizmo';
 
 interface CanvasHintProps {
   dismissed: boolean;
@@ -8,7 +8,7 @@ interface CanvasHintProps {
   stickerEditorPreparing: boolean;
   stickerPartPickingActive: boolean;
   stickerPlacementActive: boolean;
-  stickerTransformTool: StickerTransformTool;
+  stickerTransformTool: StickerGizmoTool;
   groupAssignActive: boolean;
 }
 

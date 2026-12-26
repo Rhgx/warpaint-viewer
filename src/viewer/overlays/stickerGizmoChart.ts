@@ -37,22 +37,16 @@ function compareStickerGizmoChartScores(left: StickerGizmoChartScore, right: Sti
     || left.depth - right.depth;
 }
 
-/** What the chart resolver reads from the overlay that owns it. */
-export interface StickerGizmoChartHost {
-  /** The array is replaced on every model load, so read it on each use. */
-  readonly getPaintableMeshes: () => THREE.Mesh[];
-}
-
 export class StickerGizmoChartResolver {
-  private readonly host: StickerGizmoChartHost;
+  private readonly getPaintableMeshes: () => THREE.Mesh[];
   private stickerGizmoRaycaster = new THREE.Raycaster();
   // A decal must stay on one physical UV chart. Built on first use after a geometry change, so live
   // frames query it instead of rediscovering overlapping UV instances.
   private cachedStickerUvTopology: StickerUvTopology | null = null;
   private stickerGizmoAnchorChartId: number | null = null;
 
-  constructor(host: StickerGizmoChartHost) {
-    this.host = host;
+  constructor(getPaintableMeshes: () => THREE.Mesh[]) {
+    this.getPaintableMeshes = getPaintableMeshes;
   }
 
   /** Forget the anchor and topology cache after the mesh geometry changes. */
@@ -67,14 +61,14 @@ export class StickerGizmoChartResolver {
 
   private get stickerUvTopology(): StickerUvTopology | null {
     if (this.cachedStickerUvTopology) return this.cachedStickerUvTopology;
-    this.cachedStickerUvTopology = this.host.getPaintableMeshes().length > 0
-      ? buildStickerUvTopology(this.host.getPaintableMeshes().map((mesh) => mesh.geometry))
+    this.cachedStickerUvTopology = this.getPaintableMeshes().length > 0
+      ? buildStickerUvTopology(this.getPaintableMeshes().map((mesh) => mesh.geometry))
       : null;
     return this.cachedStickerUvTopology;
   }
 
   chartIdForRaycastHit(hit: THREE.Intersection<THREE.Mesh>): number | null {
-    const meshIndex = this.host.getPaintableMeshes().indexOf(hit.object);
+    const meshIndex = this.getPaintableMeshes().indexOf(hit.object);
     return this.stickerUvTopology?.chartIdForFace(meshIndex, hit.faceIndex ?? -1) ?? null;
   }
 
@@ -92,7 +86,7 @@ export class StickerGizmoChartResolver {
       .multiplyScalar(weightA)
       .addScaledVector(new THREE.Vector3(...b), weightB)
       .addScaledVector(new THREE.Vector3(...c), weightC)
-      .applyMatrix4(this.host.getPaintableMeshes()[candidate.meshIndex].matrixWorld);
+      .applyMatrix4(this.getPaintableMeshes()[candidate.meshIndex].matrixWorld);
   }
 
   /**
@@ -124,7 +118,7 @@ export class StickerGizmoChartResolver {
           if (!Number.isFinite(ndc.x) || !Number.isFinite(ndc.y) || !Number.isFinite(ndc.z)
             || ndc.x < -1 || ndc.x > 1 || ndc.y < -1 || ndc.y > 1 || ndc.z < -1 || ndc.z > 1) continue;
           this.stickerGizmoRaycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
-          const visibleHit = this.stickerGizmoRaycaster.intersectObjects<THREE.Mesh>(this.host.getPaintableMeshes(), false)[0];
+          const visibleHit = this.stickerGizmoRaycaster.intersectObjects<THREE.Mesh>(this.getPaintableMeshes(), false)[0];
           // Equal depth is not identity: overlapping UV islands can share a ray. The hit must belong to
           // this physical chart before it can show a control.
           if (visibleHit

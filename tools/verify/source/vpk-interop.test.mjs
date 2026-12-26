@@ -7,7 +7,7 @@ import { test } from 'vitest';
 import { writeVpk } from '../../../src/export/vpkWrite';
 import { encodeVtf } from '../../../src/export/vtfEncode';
 import { VPK_EXE as INSTALLED_VPK_EXE } from '../../lib/vpk.mjs';
-import { decodeVTF } from '../../lib/vtf.mjs';
+import { decodeVTF } from '../../lib/vtf-core.mjs';
 import { ROOT } from '../fixtures';
 
 const STAGING = path.join(ROOT, 'staging');

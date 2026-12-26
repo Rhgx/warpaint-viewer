@@ -106,7 +106,7 @@ test('sticker surface preview source contract', () => {
       movingGroup,
     ],
   };
-  const groupContext = resolvedGroupStickerContext(groupRoot, movingGroup);
+  const groupContext = resolvedGroupStickerContext(groupRoot, [movingGroup]);
   assert.ok(groupContext);
   assert.equal(dig(groupContext.base, 'nodes', 2), siblingGroup);
   assert.equal(groupContext.selectorBase, siblingGroup);
@@ -125,5 +125,5 @@ test('sticker surface preview source contract', () => {
     assert.match(String(dig(logicalGroupContext.endpointZero, 'nodes', wear, 'nodes', 2, 'texture')), SVG);
   }
   const ordinarySticker: ResolvedSticker = { ...movingGroup, base: 'stickers/logo', nodes: [groupRoot] };
-  assert.equal(resolvedGroupStickerContext(ordinarySticker, ordinarySticker), null);
+  assert.equal(resolvedGroupStickerContext(ordinarySticker, [ordinarySticker]), null);
 });

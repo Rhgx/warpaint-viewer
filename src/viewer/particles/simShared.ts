@@ -20,9 +20,6 @@ export interface SimParticle {
   rndLockStart: number;
   rndLockEnd: number;
   rndPhase: number;
-  // Sprite-sheet UV rect [x0,y0,x1,y1] picked at spawn by Sequence Random, or the full
-  // texture when the material has no sheet.
-  uvRect: [number, number, number, number];
 }
 
 export const tmpV1 = new THREE.Vector3();

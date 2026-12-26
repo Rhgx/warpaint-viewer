@@ -1,6 +1,6 @@
 import type { ComposeResult } from '../../compositor/compositor';
-import type { StickerTransformTool } from '../../ui/editor/stickerPlacementEditorTypes';
 import type { Viewer } from '../../viewer/Viewer';
+import type { StickerGizmoTool } from './stickerGizmo';
 import type { StickerPlacementQuad } from './viewerStickerPlacement';
 
 interface StickerPreviewOptions {
@@ -14,7 +14,7 @@ interface StickerPreviewOptions {
   } | null;
   textureUrl: string;
   specularUrl: string | null;
-  tool: StickerTransformTool;
+  tool: StickerGizmoTool;
 }
 
 /** Draws the live sticker decal on the model: a group sticker from its cached resources, an ordinary one from its texture. */

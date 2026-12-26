@@ -62,7 +62,7 @@ function buildCullMap(source: THREE.BufferGeometry): CullMap | null {
   for (let face = 0; face < faceCount; face += 1) {
     const firstIndex = face * 3;
     for (let corner = 0; corner < 3; corner += 1) {
-      const weldedVertex = vertexConnectivity.find(originalIndices[firstIndex + corner]!);
+      const weldedVertex = vertexConnectivity.find(originalIndices[firstIndex + corner]);
       const firstFace = firstFaceByVertex.get(weldedVertex);
       if (firstFace === undefined) firstFaceByVertex.set(weldedVertex, face);
       else faceConnectivity.union(face, firstFace);
@@ -82,12 +82,12 @@ function buildCullMap(source: THREE.BufferGeometry): CullMap | null {
   }
   const componentIndices = Array.from({ length: componentIds.size }, () => [] as number[]);
   for (let face = 0; face < faceCount; face += 1) {
-    const component = faceComponents[face]!;
+    const component = faceComponents[face];
     const offset = face * 3;
-    componentIndices[component]!.push(
-      originalIndices[offset]!,
-      originalIndices[offset + 1]!,
-      originalIndices[offset + 2]!,
+    componentIndices[component].push(
+      originalIndices[offset],
+      originalIndices[offset + 1],
+      originalIndices[offset + 2],
     );
   }
   return { originalIndices, faceComponents, componentIndices };
@@ -192,7 +192,7 @@ export class CullableGeometry {
     if (!this.#cullMap) return;
     this.#activeFaces.length = 0;
     for (let face = 0; face < this.#cullMap.faceComponents.length; face += 1) {
-      if (!this.#hiddenComponents.has(this.#cullMap.faceComponents[face]!)) this.#activeFaces.push(face);
+      if (!this.#hiddenComponents.has(this.#cullMap.faceComponents[face])) this.#activeFaces.push(face);
     }
 
     if (this.#hiddenComponents.size === 0) {
@@ -204,9 +204,9 @@ export class CullableGeometry {
     for (const activeFace of this.#activeFaces) {
       const offset = activeFace * 3;
       filteredIndices.push(
-        this.#cullMap.originalIndices[offset]!,
-        this.#cullMap.originalIndices[offset + 1]!,
-        this.#cullMap.originalIndices[offset + 2]!,
+        this.#cullMap.originalIndices[offset],
+        this.#cullMap.originalIndices[offset + 1],
+        this.#cullMap.originalIndices[offset + 2],
       );
     }
     this.geometry.setIndex(filteredIndices);

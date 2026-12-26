@@ -59,13 +59,6 @@ export class TransformIsolation {
       maskData[pixel] = selectedBuckets.has(bucket) ? 255 : 0;
     }
     const mask = new THREE.DataTexture(maskData, width, height, THREE.RedFormat, THREE.UnsignedByteType);
-    mask.colorSpace = THREE.NoColorSpace;
-    mask.flipY = false;
-    mask.generateMipmaps = false;
-    mask.magFilter = THREE.NearestFilter;
-    mask.minFilter = THREE.NearestFilter;
-    mask.wrapS = THREE.ClampToEdgeWrapping;
-    mask.wrapT = THREE.ClampToEdgeWrapping;
     mask.needsUpdate = true;
 
     this.applyTransformIsolation(texture, mask);

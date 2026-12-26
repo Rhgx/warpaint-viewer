@@ -9,8 +9,6 @@ import {
   type StickerUv,
 } from './viewerStickerPlacement';
 
-export { moveStickerQuadByUvDelta } from './viewerStickerPlacement';
-
 export type StickerGizmoHandleKind =
   | 'move'
   | 'rotate'
@@ -25,8 +23,6 @@ export type StickerGizmoHandleKind =
 
 /** The one direct-manipulation affordance currently shown on the model. */
 export type StickerGizmoTool = 'move' | 'scale' | 'turn';
-
-export type StickerGizmoIntent = 'move' | 'scale' | 'rotate';
 
 export interface StickerGizmoScreenPoint {
   readonly x: number;
@@ -44,7 +40,6 @@ export function stickerGizmoFallbackHandles(anchor: StickerGizmoScreenPoint) {
     x: { x: anchor.x + 30, y: anchor.y },
     y: { x: anchor.x, y: anchor.y + 30 },
     uniform: { x: anchor.x + 22, y: anchor.y + 22 },
-    turn: { x: anchor.x, y: anchor.y - 30 },
   } as const;
 }
 
@@ -104,11 +99,6 @@ export function hasUsableStickerGizmoScaleDirection(
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 20;
-
-export function stickerGizmoIntentForHandle(handle: StickerGizmoHandleKind): StickerGizmoIntent {
-  if (handle === 'move') return 'move';
-  return handle === 'rotate' ? 'rotate' : 'scale';
-}
 
 /** Uniformly scale an authored destination around its centre from a screen ratio. */
 export function scaleStickerQuadAroundCentre(

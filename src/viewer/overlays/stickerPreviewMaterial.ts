@@ -75,7 +75,6 @@ export function createStickerPreviewMaterial(side: THREE.Side, tf2Uniforms: Tf2U
       }
     `,
     transparent: true,
-    depthTest: true,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
