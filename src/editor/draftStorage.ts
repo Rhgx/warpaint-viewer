@@ -56,7 +56,8 @@ function parseKitBundle(value: unknown): ProtoDefKitBundle | null {
   const itemDefinitions = recordList(value.itemDefinitions);
   const scopes = operations && parseScopes(value.scopes, operations.length);
   if (!operations || operations.length === 0 || !itemDefinitions || !scopes) return null;
-  return { definition: value.definition, operations, itemDefinitions, scopes };
+  const slotItemDefinitions = recordList(value.slotItemDefinitions);
+  return { definition: value.definition, operations, itemDefinitions, scopes, ...(slotItemDefinitions ? { slotItemDefinitions } : {}) };
 }
 
 function parseLegacyMessages(value: unknown): ProtoDefKitBundle | null {

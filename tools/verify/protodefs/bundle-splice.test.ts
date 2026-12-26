@@ -4,7 +4,7 @@ import { spliceProtoDefBundle, usedDefindexes } from '../../../src/export/protoW
 import { parseProtoDefGroups } from '../../../src/protodefs/container';
 import { decodeProtoDefs } from '../../../src/protodefs/decoder';
 import { resolveKitRecipe } from '../../../src/protodefs/kitQueries';
-import { shippedProtoDefs } from '../fixtures';
+import { dig, shippedProtoDefs } from '../fixtures';
 
 // Highest stock defindexes in the shipped snapshot; appended ids must sit above them.
 const STOCK_MAX_OPERATION = 931;
@@ -99,4 +99,34 @@ test('overwriting a top-level paint adds its operation and leaves every other pa
     const expected = resolveKitRecipe(full, kit.defindex === TARGET ? SOURCE : kit.defindex, kit.weapons[0], 'red', 0);
     assert.deepStrictEqual(resolveKitRecipe(decoded, kit.defindex, kit.weapons[0], 'red', 0), expected, `kit ${kit.defindex}`);
   }
+}, 120000);
+
+for (const mode of ['append', 'overwrite'] as const) {
+  test(`${mode} brings the weapon definitions a top-level paint has of its own`, () => {
+    const bundle = structuredClone(bundleOf(109));
+    const own = bundle.slotItemDefinitions?.[0];
+    assert.ok(own && dig(own, 'header') instanceof Object, 'a top-level bundle carries its weapon definitions');
+    Object.assign(own, { header: { ...(own.header as object), name: 'authors_own_weapon' } });
+    const spliced = spliceProtoDefBundle({ baseBytes: BASE, bundle, mode, targetDefindex: 300 });
+
+    assert.deepEqual(spliced.droppedSlots, []);
+    const decoded = decodeProtoDefs(spliced.bytes, OPTIONS);
+    const slots = decoded.kitsByDefindex.get(spliced.paintkitDefindex)?.slots ?? [];
+    assert.equal(slots.length, full.kitsByDefindex.get(109)?.slots.length);
+    const names = slots.map((slot) => [dig(slot.itemDef, 'header', 'name'), Number(dig(slot.itemDef, 'header', 'defindex'))]);
+    const [added, ...others] = names.sort((a, b) => Number(b[1]) - Number(a[1]));
+    assert.deepEqual(added, ['authors_own_weapon', STOCK_MAX_ITEM_DEFINITION + 1]);
+    assert.ok(others.every(([, defindex]) => Number(defindex) <= STOCK_MAX_ITEM_DEFINITION), 'stock definitions are reused');
+  }, 120000);
+}
+
+test('a weapon slot whose definition exists nowhere is left out', () => {
+  const bundle = structuredClone(bundleOf(109));
+  const [slot, value] = Object.entries(bundle.definition).find(([, entry]) => dig(entry, 'item_definition_template') !== undefined) ?? [];
+  assert.ok(slot);
+  Object.assign(dig(value, 'item_definition_template') as object, { defindex: 8000 });
+  const spliced = spliceProtoDefBundle({ baseBytes: BASE, bundle, mode: 'append' });
+  assert.deepEqual(spliced.droppedSlots, [slot]);
+  const decoded = decodeProtoDefs(spliced.bytes, OPTIONS);
+  assert.equal(decoded.kitsByDefindex.get(spliced.paintkitDefindex)?.slots.length, full.kitsByDefindex.get(109)!.slots.length - 1);
 }, 120000);

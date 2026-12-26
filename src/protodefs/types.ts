@@ -153,6 +153,8 @@ export interface ProtoDefKitBundle {
   operations: Record<string, unknown>[];
   itemDefinitions: Record<string, unknown>[];
   scopes: ProtoDefOperationScope[];
+  /** The item definitions a top-level paint's weapon slots point at. An author can bring their own. */
+  slotItemDefinitions?: Record<string, unknown>[];
 }
 
 /**

@@ -51,6 +51,13 @@ export function buildDefinitionFiles(options: DefinitionsBuildOptions): Definiti
   const files: VpkFileEntry[] = [{ path: PACKAGE_PROTO_DEFS_PATH, data: spliced.bytes }];
   const warnings: string[] = [];
 
+  if (spliced.droppedSlots.length) {
+    warnings.push(
+      `Left out ${spliced.droppedSlots.join(', ')}: the paint's files have no weapon definition for `
+      + `${spliced.droppedSlots.length === 1 ? 'it' : 'them'}, and TF2 crashes without one.`,
+    );
+  }
+
   const name = options.name?.trim();
   if (name && options.localization) {
     for (const [language, bytes] of options.localization) {

@@ -188,6 +188,8 @@ export interface SpliceProtoDefBundleResult {
   operationDefindexes: number[];
   /** Defindex each bundle item definition was written at, in bundle.itemDefinitions order. */
   itemDefinitionDefindexes: number[];
+  /** Weapon slots left out because no item definition exists for them. The game crashes on such a slot. */
+  droppedSlots: string[];
 }
 
 interface SpliceIds {
@@ -252,12 +254,68 @@ function pairWithTarget(
   return { paintkitDefindex: target.defindex, operationMap, itemDefinitionMap };
 }
 
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+/**
+ * Gives a top-level paint's weapon slots item definitions that exist in the container. The author's
+ * own ones are added under fresh ids, and a slot whose definition is nowhere to be found is removed.
+ */
+function placeSlotItemDefinitions(
+  definition: Record<string, unknown>,
+  bundle: ProtoDefKitBundle,
+  groups: readonly ProtoDefGroup[],
+): { payloads: Map<number, Uint8Array>; droppedSlots: string[] } {
+  const encode = (item: Record<string, unknown>) => encodeProtoDefMessage(DEF_TYPE.PAINTKIT_ITEM_DEFINITION, item);
+  const supplied = new Map((bundle.slotItemDefinitions ?? []).map((item) => [messageDefindex(item), item]));
+  const existing = decodeGroup(groups, DEF_TYPE.PAINTKIT_ITEM_DEFINITION);
+  let nextItem = nextFreeDefindex(new Set(existing.keys()));
+  const payloads = new Map<number, Uint8Array>();
+  const placedAt = new Map<number, number>();
+  const droppedSlots: string[] = [];
+
+  const place = (template: Record<string, unknown>): boolean => {
+    const from = refDefindex(template);
+    const item = supplied.get(from);
+    const stock = existing.get(from);
+    if (!item) return stock !== undefined;
+    if (!placedAt.has(from)) {
+      const bytes = encode(item);
+      if (stock && sameBytes(encode(stock), bytes)) {
+        placedAt.set(from, from);
+      } else {
+        const copy = structuredClone(item);
+        setHeaderDefindex(copy, nextItem);
+        payloads.set(nextItem, encode(copy));
+        placedAt.set(from, nextItem);
+        nextItem += 1;
+      }
+    }
+    template.defindex = mappedDefindex(placedAt, from);
+    return true;
+  };
+
+  for (const [slot, value] of Object.entries(definition)) {
+    const entries = entriesOf(value);
+    const kept = entries.filter((entry) => {
+      const template = entry.item_definition_template;
+      return !isRecord(template) || place(template);
+    });
+    if (kept.length === entries.length) continue;
+    droppedSlots.push(slot);
+    if (kept.length > 0) definition[slot] = kept;
+    else delete definition[slot];
+  }
+  return { payloads, droppedSlots };
+}
+
 /**
  * Splices a paint into a container. A top-level paint has one operation, which its
  * definition names; a per-wear paint's weapon slots point at item definitions, and each
  * of those points at one operation per wear. Append allocates fresh ids. Overwrite reuses
- * the target's own, except that a top-level paint adds its operation under a fresh id,
- * since other paints may share the target's.
+ * the target's own, except that a top-level paint adds its operation and its own item
+ * definitions under fresh ids, since other paints may share the target's.
  */
 export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): SpliceProtoDefBundleResult {
   const { bundle } = options;
@@ -299,9 +357,13 @@ export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): Spli
   const definition = structuredClone(bundle.definition);
   setHeaderDefindex(definition, paintkitDefindex);
   retargetLocToken(definition, paintkitDefindex);
+  let droppedSlots: string[] = [];
   const operationReference = definition.operation_template;
   if (isRecord(operationReference)) {
     operationReference.defindex = mappedDefindex(operationMap, refDefindex(operationReference));
+    const slots = placeSlotItemDefinitions(definition, bundle, groups);
+    for (const [defindex, payload] of slots.payloads) itemPayloads.set(defindex, payload);
+    droppedSlots = slots.droppedSlots;
   } else {
     for (const template of slotTemplates(definition)) {
       template.defindex = mappedDefindex(itemDefinitionMap, refDefindex(template));
@@ -321,7 +383,7 @@ export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): Spli
   const spliced = groups.map((group) => {
     const payloadsByDefindex = placed.get(group.defType);
     if (!payloadsByDefindex) return group;
-    if (!target || (topLevel && group.defType === DEF_TYPE.PAINTKIT_OPERATION)) {
+    if (!target || (topLevel && group.defType !== DEF_TYPE.PAINTKIT_DEFINITION)) {
       written += payloadsByDefindex.size;
       return { defType: group.defType, payloads: [...group.payloads, ...payloadsByDefindex.values()] };
     }
@@ -347,6 +409,7 @@ export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): Spli
     replaced: target !== undefined,
     operationDefindexes: bundle.operations.map((operation) => mappedDefindex(operationMap, messageDefindex(operation))),
     itemDefinitionDefindexes: bundle.itemDefinitions.map((item) => mappedDefindex(itemDefinitionMap, messageDefindex(item))),
+    droppedSlots,
   };
 }
 

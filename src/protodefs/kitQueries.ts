@@ -35,9 +35,12 @@ export function extractKitMessages(
  */
 export function extractKitBundle(decoded: DecodedContainer, defindex: number): ProtoDefKitBundle | null {
   const top = extractKitMessages(decoded, defindex);
-  if (top) return { definition: top.definition, operations: [top.operation], itemDefinitions: [], scopes: [] };
-
   const kit = decoded.kitsByDefindex.get(defindex);
+  if (top) {
+    const slotItemDefinitions = [...new Set(kit?.slots.map((slot) => slot.itemDef))] as unknown as Record<string, unknown>[];
+    return { definition: top.definition, operations: [top.operation], itemDefinitions: [], scopes: [], slotItemDefinitions };
+  }
+
   // A top-level reference that extractKitMessages could not resolve is a dangling pointer, not a per-wear paint.
   if (!kit || kit.def.operation_template || kit.slots.length === 0) return null;
 
