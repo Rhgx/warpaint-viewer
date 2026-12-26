@@ -11,17 +11,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { Matrix4, Quaternion } from 'three';
 
 import { readItemsGameKV } from '../lib/items-game.mjs';
 import { kvGet } from '../lib/kv.mjs';
 import { decodeVTFAllFrames } from '../lib/vtf.mjs';
 import { extractBatch, MISC_VPK, TEXTURES_VPK } from '../lib/vpk.mjs';
 import { invertAffine3x4, multiplyAffine3x4, parseMDL } from '../models/lib/mdl.mjs';
+import { ensureMdl, round } from './attachments.mjs';
 import { parseMaterialBody, readVmtBody } from './materials.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const STAGING = path.join(ROOT, 'staging', 'stat-clock');
-const MODELS_STAGING = path.join(ROOT, 'staging', 'models');
 const MANIFEST = path.join(ROOT, 'staging', 'weapon_models.json');
 const OUT = path.join(ROOT, 'public', 'data', 'stat-clock');
 
@@ -34,7 +35,6 @@ const LIGHTWARP = 'materials/models/buildables/sentry1/sentry1_lightwarp';
 const DATA_PREFIX = 'stat-clock/';
 
 const log = (...args) => console.log('[stat-clock]', ...args);
-const round = (values) => values.map((value) => Math.round(value * 1e5) / 1e5);
 
 function stringList(value) {
   return typeof value === 'string' ? value.split(/\s+/).filter(Boolean) : [];
@@ -78,40 +78,14 @@ function clockScales() {
   return scales;
 }
 
-/** Row-major rotation to [x, y, z, w], which the bind pose keeps free of scale. */
-function quaternionOf(m) {
-  const [m00, m01, m02, , m10, m11, m12, , m20, m21, m22] = m;
-  const trace = m00 + m11 + m22;
-  let quaternion;
-  if (trace > 0) {
-    const s = Math.sqrt(trace + 1) * 2;
-    quaternion = [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, s / 4];
-  } else if (m00 > m11 && m00 > m22) {
-    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
-    quaternion = [s / 4, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s];
-  } else if (m11 > m22) {
-    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
-    quaternion = [(m01 + m10) / s, s / 4, (m12 + m21) / s, (m02 - m20) / s];
-  } else {
-    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
-    quaternion = [(m02 + m20) / s, (m12 + m21) / s, s / 4, (m10 - m01) / s];
-  }
-  const length = Math.hypot(...quaternion);
-  return quaternion.map((value) => value / length);
-}
-
 /** The clock's bone in the published GLB's frame, which is the root bone's frame (see rootFrameTransforms). */
 function placementsByWeapon() {
   const weaponModels = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
   const scales = clockScales();
   const placements = {};
   const without = [];
-  for (const [weaponKey, paths] of Object.entries(weaponModels)) {
-    const vpkPath = (Array.isArray(paths) ? paths[0] : paths)?.replaceAll(String.fromCharCode(92), '/');
-    if (!vpkPath) throw new Error(`no model for ${weaponKey}`);
-    const mdlPath = path.join(MODELS_STAGING, vpkPath);
-    if (!fs.existsSync(mdlPath)) extractBatch(MISC_VPK, [vpkPath], MODELS_STAGING);
-    const mdl = parseMDL(mdlPath);
+  for (const [weaponKey, [vpkPath]] of Object.entries(weaponModels)) {
+    const mdl = parseMDL(ensureMdl(vpkPath));
     const bone = mdl.bones.find((entry) => entry.name === CLOCK_BONE);
     const sizes = scales.get(vpkPath.toLowerCase());
     if (!bone || !sizes) {
@@ -122,7 +96,7 @@ function placementsByWeapon() {
     const matrix = multiplyAffine3x4(mdl.bones[0].poseToBone, invertAffine3x4(bone.poseToBone));
     placements[weaponKey] = {
       pos: round([matrix[3], matrix[7], matrix[11]]),
-      quat: round(quaternionOf(matrix)),
+      quat: round(new Quaternion().setFromRotationMatrix(new Matrix4().set(...matrix, 0, 0, 0, 1)).toArray()),
       scale: [...sizes][0],
     };
   }

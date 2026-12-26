@@ -4,9 +4,11 @@ import path from 'node:path';
 import { kvGet, parseKV } from '../lib/kv.mjs';
 import { texturePublicPath } from '../lib/resolve.mjs';
 import { extractBatch, listVPK, MISC_VPK } from '../lib/vpk.mjs';
+import { parseMDL, resolveMaterialName } from '../models/lib/mdl.mjs';
+import { ensureMdl } from './attachments.mjs';
 
 export function resolveWeaponMaterials({
-  weaponRegistry, allTextureRefs, weaponModels, manifestPaintkits, stagingPath, log = console.log,
+  weaponRegistry, allTextureRefs, weaponModels, manifestPaintkits, stagingPath,
 }) {
   const misc = listVPK(MISC_VPK);
   const vmtDirectory = path.join(stagingPath, 'vmt');
@@ -16,32 +18,12 @@ export function resolveWeaponMaterials({
   const overrideVmts = new Map();
 
   for (const weapon of weaponRegistry.values()) {
-    weaponModels[weapon.key] = [weapon.modelPath ? weapon.modelPath.replace(/\\/g, '/') : null].filter(Boolean);
-    if (!weapon.modelPath) continue;
-    // The paint tool's material is nested one level down and never takes a paint kit override.
-    const authoredMaterial = weapon.key === 'paintkit_tool'
-      ? 'materials/models/items/paintkit_tool/paintkit_tool.vmt'
-      : null;
-    if (authoredMaterial && misc.has(authoredMaterial)) {
-      weaponVmts.set(weapon.key, authoredMaterial);
-      toExtract.push(authoredMaterial);
-      continue;
-    }
-    const modelMaterial = `materials/${weapon.modelPath.replace(/\\/g, '/').replace(/\.mdl$/i, '.vmt')}`.toLowerCase();
-    if (misc.has(modelMaterial)) {
-      weaponVmts.set(weapon.key, modelMaterial);
-      toExtract.push(modelMaterial);
-      continue;
-    }
-    const fallback = [
-      `materials/models/weapons/c_models/${weapon.key}/${weapon.key}.vmt`,
-      `materials/models/weapons/c_models/${weapon.key}.vmt`,
-      `materials/models/weapons/c_items/${weapon.key}.vmt`,
-    ].map((candidate) => candidate.toLowerCase()).find((candidate) => misc.has(candidate));
-    if (fallback) {
-      weaponVmts.set(weapon.key, fallback);
-      toExtract.push(fallback);
-    }
+    weaponModels[weapon.key] = [weapon.modelPath.replace(/\\/g, '/')];
+    // Read from the model, because some name their material differently (c_degreaser uses c_degreaser_red).
+    const vmtPath = `materials/${resolveMaterialName(parseMDL(ensureMdl(weapon.modelPath)), 0)}.vmt`.toLowerCase();
+    if (!misc.has(vmtPath)) throw new Error(`${weapon.key}: ${vmtPath} is not in ${MISC_VPK}`);
+    weaponVmts.set(weapon.key, vmtPath);
+    toExtract.push(vmtPath);
   }
 
   for (const paintkit of manifestPaintkits) {
@@ -56,29 +38,14 @@ export function resolveWeaponMaterials({
   extractBatch(MISC_VPK, toExtract, vmtDirectory);
 
   for (const weapon of weaponRegistry.values()) {
-    let material = defaultMaterial();
-    const vmtPath = weaponVmts.get(weapon.key);
-    const fullPath = vmtPath && path.join(vmtDirectory, vmtPath);
-    if (fullPath && fs.existsSync(fullPath)) {
-      try {
-        const body = readVmtBody(fullPath);
-        const baseTexture = kvGet(body, '$basetexture');
-        if (baseTexture) weapon.compositeTexture = texturePublicPath(baseTexture);
-        material = parseMaterialBody(body, allTextureRefs);
-      } catch (error) {
-        log(`[weapons] failed to parse VMT ${vmtPath}: ${error.message}`);
-      }
-    }
-    weapon.material = material;
+    const body = readVmtBody(path.join(vmtDirectory, weaponVmts.get(weapon.key)));
+    weapon.compositeTexture = publicTexture(body, '$basetexture');
+    weapon.material = parseMaterialBody(body, allTextureRefs);
   }
 
   const overrides = {};
   for (const [materialId, vmtPath] of overrideVmts) {
-    try {
-      overrides[materialId] = parseMaterialBody(readVmtBody(path.join(vmtDirectory, vmtPath)), allTextureRefs);
-    } catch (error) {
-      log(`[weapons] failed to parse override VMT ${vmtPath}: ${error.message}`);
-    }
+    overrides[materialId] = parseMaterialBody(readVmtBody(path.join(vmtDirectory, vmtPath)), allTextureRefs);
   }
   return overrides;
 }
@@ -158,16 +125,4 @@ export function parseMaterialBody(body, textureRefs) {
 function publicTexture(body, key) {
   const value = kvGet(body, key);
   return value ? texturePublicPath(value) : null;
-}
-
-function defaultMaterial() {
-  return {
-    phongExponent: null, phongBoost: 1, envmapTint: [0, 0, 0], normalMap: null,
-    phong: false, phongExponentFactor: null, phongExponentTexture: null,
-    lightwarpTexture: null, baseMapAlphaPhongMask: false,
-    baseMapAlphaEnvmapMask: false, halfLambert: false,
-    normalMapAlphaEnvmapMask: false, phongAlbedoTint: false, phongTint: null,
-    phongFresnelRanges: [0, 0.5, 1], rimLight: false, rimLightExponent: 4,
-    rimLightBoost: 1, rimMask: false,
-  };
 }

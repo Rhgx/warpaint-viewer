@@ -4,28 +4,19 @@
 //   node tools/extract/grades.mjs
 //
 // items_game's item_collections nest each collection's war paint items under a rarity tier key
-// (common ... ancient). Those keys map to the war paint grades (Civilian ... Elite). Names resolve
-// as in warpaints.mjs, so keys match manifest.json.
+// (common ... ancient). Those keys map to the war paint grades (Civilian ... Elite). Names come
+// from manifest.json, so run warpaints.mjs first.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { loadRoot, parseContainer, decodeType, DEF_TYPE } from '../lib/proto.mjs';
 import { kvGet } from '../lib/kv.mjs';
-import { loadLocalization } from '../lib/localization.mjs';
-import {
-  readItemsGameKV, indexItemsByName, paintkitIndexOf, paintkitDisplayName,
-} from '../lib/items-game.mjs';
-import { TF_DIR } from '../lib/vpk.mjs';
+import { readItemsGameKV, indexItemsByName, paintkitIndexOf } from '../lib/items-game.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..', '..');
 const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
-
-const TF = `${TF_DIR}/tf`;
-const VPD = `${TF}/scripts/protodefs/proto_defs.vpd`;
-const LOC_PROTO = `${TF}/resource/tf_proto_obj_defs_english.txt`;
 
 // items_game rarity tier name -> war paint grade (see Rarity_*_Weapon loc tokens).
 const TIER_TO_GRADE = {
@@ -37,25 +28,11 @@ const TIER_TO_GRADE = {
   ancient: 'elite',
 };
 
-function log(...a) { console.log(...a); }
-
 function main() {
-  log('[grades] decoding paintkit definitions ...');
-  const root = loadRoot();
-  const c = parseContainer(VPD);
-  const defs = decodeType(root, c.byType, DEF_TYPE.PAINTKIT_DEFINITION);
+  const { paintkits } = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'manifest.json'), 'utf8'));
+  const nameById = new Map(paintkits.map((p) => [p.id, p.name]));
 
-  log('[grades] loading localization ...');
-  const locProto = loadLocalization(LOC_PROTO);
-
-  // paintkit id -> display name, resolved as in warpaints.mjs.
-  const nameById = new Map();
-  for (const def of defs) {
-    nameById.set(def.header.defindex, paintkitDisplayName(locProto, def));
-  }
-  log(`[grades] resolved ${nameById.size} paintkit names`);
-
-  log('[grades] parsing items_game.txt ...');
+  console.log('[grades] parsing items_game.txt ...');
   const kv = readItemsGameKV();
   const gameRoot = kvGet(kv, 'items_game');
   const itemsGame = {
@@ -81,7 +58,7 @@ function main() {
         const pk = paintkitIndexOf(item);
         if (pk == null || !Number.isFinite(pk)) continue;
         if (gradeById.has(pk) && gradeById.get(pk) !== grade) {
-          log(`[grades] paintkit ${pk} has conflicting grades: keeping "${gradeById.get(pk)}", ignoring "${grade}"`);
+          console.log(`[grades] paintkit ${pk} has conflicting grades: keeping "${gradeById.get(pk)}", ignoring "${grade}"`);
           conflicts++;
           continue;
         }
@@ -89,7 +66,7 @@ function main() {
       }
     }
   }
-  log(`[grades] mapped ${gradeById.size} paintkits to a grade (${conflicts} conflicts skipped)`);
+  console.log(`[grades] mapped ${gradeById.size} paintkits to a grade (${conflicts} conflicts skipped)`);
 
   // Build the name -> grade output, checking for name collisions across ids.
   const gradeByName = {};
@@ -98,31 +75,23 @@ function main() {
     const name = nameById.get(id);
     if (!name) continue;
     if (gradeByName[name] !== undefined && gradeByName[name] !== grade) {
-      log(`[grades] name "${name}" (paintkit ${id}) already mapped to "${gradeByName[name]}", now sees "${grade}"`);
+      console.log(`[grades] name "${name}" (paintkit ${id}) already mapped to "${gradeByName[name]}", now sees "${grade}"`);
       nameConflicts++;
       continue;
     }
     gradeByName[name] = grade;
   }
-  log(`[grades] ${Object.keys(gradeByName).length} unique names mapped (${nameConflicts} name conflicts skipped)`);
+  console.log(`[grades] ${Object.keys(gradeByName).length} unique names mapped (${nameConflicts} name conflicts skipped)`);
 
   const sorted = Object.fromEntries(Object.keys(gradeByName).sort().map((k) => [k, gradeByName[k]]));
-  fs.mkdirSync(PUBLIC_DATA, { recursive: true });
   const outPath = path.join(PUBLIC_DATA, 'grades.json');
   fs.writeFileSync(outPath, JSON.stringify(sorted, null, 1));
-  log(`[grades] wrote ${outPath}`);
+  console.log(`[grades] wrote ${outPath}`);
 
-  // Report manifest coverage when a manifest exists.
-  const manifestPath = path.join(PUBLIC_DATA, 'manifest.json');
-  if (fs.existsSync(manifestPath)) {
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    const total = manifest.paintkits.length;
-    const matched = manifest.paintkits.filter((p) => sorted[p.name] !== undefined).length;
-    log(`[grades] manifest coverage: ${matched}/${total} paintkits matched`);
-    const unmatched = manifest.paintkits.filter((p) => sorted[p.name] === undefined);
-    if (unmatched.length) {
-      log(`[grades] unmatched paintkit names: ${unmatched.map((p) => p.name).join(', ')}`);
-    }
+  const unmatched = paintkits.filter((p) => sorted[p.name] === undefined);
+  console.log(`[grades] manifest coverage: ${paintkits.length - unmatched.length}/${paintkits.length} paintkits matched`);
+  if (unmatched.length) {
+    console.log(`[grades] unmatched paintkit names: ${unmatched.map((p) => p.name).join(', ')}`);
   }
 }
 

@@ -184,8 +184,7 @@ function main() {
   const names = {}; // operation defindex -> header name, so a nested template reads as more than its id
   for (const id of [...usage.keys()].sort((a, b) => a - b)) {
     usageOut[id] = [...usage.get(id)].sort((a, b) => a - b);
-    const name = opByIdx.get(id)?.header.name;
-    if (name) names[id] = name;
+    names[id] = opByIdx.get(id).header.name;
   }
 
   const out = { usage: usageOut, names, slots, templates };

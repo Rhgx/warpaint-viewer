@@ -8,13 +8,12 @@
 // Writes LOD0 geometry with one primitive per material, bodygroup 0 and skin 0. No textures.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseMDL, resolveMaterialName, rootFrameTransforms } from './lib/mdl.mjs';
 import { parseVVD } from './lib/vvd.mjs';
 import { parseVTX } from './lib/vtx.mjs';
 import { buildGLB } from './lib/glb.mjs';
-import { VPK_EXE, MISC_VPK } from '../lib/vpk.mjs';
+import { extractBatch, MISC_VPK } from '../lib/vpk.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '..', '..');
@@ -39,13 +38,7 @@ function ensureExtracted(vpkRel) {
   const stem = vpkRel.replace(/\.mdl$/i, '');
   const needed = [`${stem}.mdl`, `${stem}.vvd`, `${stem}.dx90.vtx`];
   const missing = needed.filter((rel) => !fs.existsSync(path.join(STAGING, rel)));
-  if (missing.length) {
-    // vpk.exe does not create intermediate dirs; pre-create them.
-    for (const rel of missing) {
-      fs.mkdirSync(path.join(STAGING, path.dirname(rel)), { recursive: true });
-    }
-    execFileSync(VPK_EXE, ['x', MISC_VPK, ...missing], { cwd: STAGING, stdio: 'pipe' });
-  }
+  extractBatch(MISC_VPK, missing, STAGING);
   return {
     mdl: path.join(STAGING, `${stem}.mdl`),
     vvd: path.join(STAGING, `${stem}.vvd`),
@@ -75,14 +68,12 @@ function convert(vpkRel) {
 
   // One primitive per material. Bodygroup 0 (submodel 0) and skin family 0 only.
   const groups = new Map(); // materialName -> { positions:[], normals:[], uvs:[], indices:[], vmap:Map }
-  const materialOrder = [];
 
   function groupFor(name) {
     let g = groups.get(name);
     if (!g) {
       g = { positions: [], normals: [], uvs: [], indices: [], vmap: new Map() };
       groups.set(name, g);
-      materialOrder.push(name);
     }
     return g;
   }
@@ -92,13 +83,11 @@ function convert(vpkRel) {
     const modelIdx = 0; // bodygroup 0
     const model = bodypart.models[modelIdx];
     if (!model || model.numvertices === 0) continue;
-    const vtxModel = vtx.bodyparts[bp]?.models[modelIdx];
-    if (!vtxModel) continue;
+    const vtxModel = vtx.bodyparts[bp].models[modelIdx];
 
     for (let mi = 0; mi < model.meshes.length; mi++) {
       const mesh = model.meshes[mi];
       const vtxMesh = vtxModel.meshes[mi];
-      if (!vtxMesh) continue;
       const matName = resolveMaterialName(mdl, mesh.material, 0);
       const g = groupFor(matName);
 
@@ -139,39 +128,30 @@ function convert(vpkRel) {
   for (const [, g] of groups) fixWinding(g);
 
   // Build GLB primitives.
-  const materials = materialOrder.map((name) => ({ name }));
-  const primitives = materialOrder.map((name, i) => {
-    const g = groups.get(name);
-    return {
-      material: i,
-      positions: new Float32Array(g.positions),
-      normals: new Float32Array(g.normals),
-      uvs: new Float32Array(g.uvs),
-      indices: new Uint32Array(g.indices),
-    };
-  });
+  const materialNames = [...groups.keys()];
+  const primitives = [...groups.values()].map((g, i) => ({
+    material: i,
+    positions: new Float32Array(g.positions),
+    normals: new Float32Array(g.normals),
+    uvs: new Float32Array(g.uvs),
+    indices: new Uint32Array(g.indices),
+  }));
 
   const stem = path.basename(vpkRel).replace(/\.mdl$/i, '');
   const glb = buildGLB({
     primitives,
-    materials,
-    meta: { name: stem, extras: { sourceModel: mdl.name, materials: materialOrder } },
+    materials: materialNames.map((name) => ({ name })),
+    meta: { name: stem, extras: { sourceModel: mdl.name, materials: materialNames } },
   });
 
   const stats = {
-    materials: materialOrder,
+    materials: materialNames,
     vertexCount: primitives.reduce((s, p) => s + p.positions.length / 3, 0),
     triangleCount: primitives.reduce((s, p) => s + p.indices.length / 3, 0),
     bones: mdl.bones.length,
-    multiBoneWeighted: countMultiBone(vvd),
+    multiBoneWeighted: vvd.verts.filter((v) => v.numbones > 1).length,
   };
   return { glb, stats };
-}
-
-function countMultiBone(vvd) {
-  let n = 0;
-  for (const v of vvd.verts) if (v.numbones > 1) n++;
-  return n;
 }
 
 function fixWinding(g) {
@@ -199,9 +179,7 @@ function fixWinding(g) {
     for (let t = 0; t + 2 < I.length; t += 3) {
       const tmp = I[t + 1]; I[t + 1] = I[t + 2]; I[t + 2] = tmp;
     }
-    return true;
   }
-  return false;
 }
 
 function main() {
@@ -216,11 +194,7 @@ function main() {
       process.exit(1);
     }
     const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
-    for (const [key, paths] of Object.entries(manifest)) {
-      const first = Array.isArray(paths) ? paths[0] : paths;
-      if (!first) { console.warn(`skip ${key}: no mdl path`); continue; }
-      jobs.push({ outName: key, mdlPath: first });
-    }
+    for (const [key, [mdlPath]] of Object.entries(manifest)) jobs.push({ outName: key, mdlPath });
   } else {
     if (args.mdlPaths.length === 0) {
       console.error('No MDL paths given. Use <mdlPath...> or --from-manifest.');

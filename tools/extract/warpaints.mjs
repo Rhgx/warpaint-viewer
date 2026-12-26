@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
 import { loadRoot, parseContainer, decodeType, DEF_TYPE } from '../lib/proto.mjs';
 import { kvGet } from '../lib/kv.mjs';
@@ -21,7 +22,6 @@ import {
 import { listVPK, TEXTURES_VPK, MISC_VPK, TF_DIR } from '../lib/vpk.mjs';
 import { buildBundle } from '../lib/recipe-pack.mjs';
 import { extractInventoryIcons, generatePaintIcons, pickPaintIconRef } from './icons.mjs';
-import { readImageDimensions } from './image-dimensions.mjs';
 import { resolveWeaponMaterials } from './materials.mjs';
 import {
   computeVpkFingerprint, loadExtractState, saveExtractState, vpkFingerprintMatches,
@@ -42,7 +42,7 @@ const LOC_ENGLISH = `${TF}/resource/tf_english.txt`;
 
 const WEAR_LEVELS = [0.2, 0.4, 0.6, 0.8, 1.0];
 const WEAR_NAMES = ['Factory New', 'Minimal Wear', 'Field-Tested', 'Well-Worn', 'Battle Scarred'];
-const COMPOSITE_1024_WEAPONS = new Set(['c_flameball', 'c_holymackerel', 'c_lochnload', 'c_quadball']);
+const COMPOSITE_1024_WEAPONS = new Set(['c_flameball', 'c_holymackerel', 'c_lochnload', 'c_powerjack', 'c_quadball']);
 // Community proto definitions can reference stock textures that no shipped recipe uses;
 // ship them so imported paints fall back to TF2 like built-in recipe inputs.
 const CUSTOM_DEFINITION_TEXTURE_REFS = [
@@ -57,7 +57,7 @@ function log(...a) { console.log(...a); }
 function ensureDir(d) { fs.mkdirSync(d, { recursive: true }); }
 
 function collectLayerPreviewRefs(node, refs) {
-  if (!node?.nodes) return;
+  if (!node.nodes) return;
   node.nodes.forEach((child, index) => {
     // Skip the leftmost (unmasked base) texture: its layer row uses the full-size texture.
     if (child.type === 'select' && index > 0) {
@@ -110,7 +110,7 @@ function buildCollectionMap(itemsGame, locEnglish, locProto) {
       const item = byName.get(itemName);
       if (!item) continue;
       const pk = paintkitIndexOf(item);
-      if (pk == null || !Number.isFinite(pk)) continue;
+      if (!Number.isFinite(pk)) continue;
       if (map.has(pk)) {
         if (map.get(pk) !== displayName) log(`[collections] paintkit ${pk} in multiple collections: keeping "${map.get(pk)}", ignoring "${displayName}"`);
         continue;
@@ -163,17 +163,8 @@ function stepProtodefs() {
   const defs = decodeType(root, c.byType, DEF_TYPE.PAINTKIT_DEFINITION);
   const itemDefs = decodeType(root, c.byType, DEF_TYPE.PAINTKIT_ITEM_DEFINITION);
   const operations = decodeType(root, c.byType, DEF_TYPE.PAINTKIT_OPERATION);
-  const variables = decodeType(root, c.byType, DEF_TYPE.PAINTKIT_VARIABLES);
-  const dir = path.join(STAGING, 'protodefs');
-  ensureDir(dir);
-  fs.writeFileSync(path.join(dir, 'paintkit_definitions.json'), JSON.stringify(defs, null, 1));
-  fs.writeFileSync(path.join(dir, 'paintkit_item_definitions.json'), JSON.stringify(itemDefs, null, 1));
-  fs.writeFileSync(path.join(dir, 'paintkit_operations.json'), JSON.stringify(operations, null, 1));
-  fs.writeFileSync(path.join(dir, 'paintkit_variables.json'), JSON.stringify(variables, null, 1));
-  log(`[protodefs] defs=${defs.length} itemDefs=${itemDefs.length} ops=${operations.length} vars=${variables.length}`);
-  return {
-    defs, itemDefs, operations, variables, byType: c.byType,
-  };
+  log(`[protodefs] defs=${defs.length} itemDefs=${itemDefs.length} ops=${operations.length}`);
+  return { defs, itemDefs, operations, byType: c.byType };
 }
 
 // Non-paintkit defTypes shipped as raw protobuf blocks in protodefs-base.bin. Community JSON
@@ -208,16 +199,8 @@ function stepProtodefsBase(byType) {
 
 // Named weapon slots plus the old-style repeated item[] of a paintkit definition.
 function collectSlots(def) {
-  const slots = [];
-  for (const name of WEAPON_SLOTS) {
-    const s = def[name];
-    if (s && s.item_definition_template) slots.push({ slotName: name, slot: s });
-  }
-  if (def.item) {
-    const arr = Array.isArray(def.item) ? def.item : [def.item];
-    for (const it of arr) if (it && it.item_definition_template) slots.push({ slotName: 'item', slot: it });
-  }
-  return slots;
+  return [...WEAPON_SLOTS.map((name) => def[name]), ...(def.item ?? [])]
+    .filter((slot) => slot?.item_definition_template);
 }
 
 // Export builder snapshot. A pack splices a paintkit into a complete proto_defs container and
@@ -227,12 +210,8 @@ const LOC_PROTO_PATTERN = /^tf_proto_obj_defs_([a-z]+)\.txt$/i;
 
 // TF2 build of these files (steam.inf PatchVersion). A pack from a stale snapshot removes newer paints.
 function readGameBuild() {
-  try {
-    const inf = fs.readFileSync(`${TF}/steam.inf`, 'utf8');
-    return /^PatchVersion=(.+)$/m.exec(inf)?.[1].trim() ?? null;
-  } catch {
-    return null;
-  }
+  const inf = fs.readFileSync(`${TF}/steam.inf`, 'utf8');
+  return /^PatchVersion=(.+)$/m.exec(inf)?.[1].trim() ?? null;
 }
 
 function stepExportSnapshot() {
@@ -253,21 +232,23 @@ function stepExportSnapshot() {
 }
 
 async function main() {
-  const args = process.argv.slice(2);
-  const onlyIdx = args.indexOf('--only');
-  const only = onlyIdx >= 0 ? args[onlyIdx + 1] : null;
+  const { values: { only, force } } = parseArgs({
+    options: { only: { type: 'string' }, force: { type: 'boolean', default: false } },
+  });
   const run = (name) => !only || only === name;
-  const FORCE = args.includes('--force');
 
   ensureDir(PUBLIC_DATA);
   ensureDir(STAGING);
 
   const extractState = loadExtractState(EXTRACT_STATE_PATH);
   const currentVpkFingerprint = computeVpkFingerprint();
-  const vpkChanged = FORCE || !vpkFingerprintMatches(extractState.vpkFingerprint, currentVpkFingerprint);
-  if (FORCE) log('[extract] --force: rebuilding textures and icons from scratch');
-  else if (vpkChanged) log('[extract] source vpks changed since last run; re-checking every texture and icon');
-  else log('[extract] source vpks unchanged; skipping textures and icons whose output already exists');
+  // One fingerprint per step, so running only one of them does not mark the other as up to date.
+  const vpkChangedSince = (step) => {
+    const changed = force || !vpkFingerprintMatches(extractState.vpkFingerprint?.[step], currentVpkFingerprint);
+    log(`[${step}] ${changed ? 're-checking every output' : 'source vpks unchanged; skipping existing outputs'}`);
+    return changed;
+  };
+  if (force) log('[extract] --force: rebuilding textures and icons from scratch');
 
   const { defs, itemDefs, operations, byType } = stepProtodefs();
   const ctx = buildIndex(operations, itemDefs);
@@ -305,7 +286,6 @@ async function main() {
   for (const ref of CUSTOM_DEFINITION_TEXTURE_REFS) allTextureRefs.add(ref);
   const recipesToWrite = []; // { kitId, key, tree }
   const skipped = [];
-  let recipeCount = 0;
 
   for (const def of defs) {
     const id = def.header.defindex;
@@ -319,28 +299,27 @@ async function main() {
 
     const kitWeapons = new Set();
     const kitMaterialOverrides = {};
-    const kitTextureRefs = new Set();
     let kitBluDiffers = false;
     const kitRecipes = []; // { weaponKey, team, trees:[per wear], refs }
 
-    for (const { slot } of slots) {
+    for (const slot of slots) {
       const itemDef = ctx.itemDefByIdx.get(slot.item_definition_template.defindex);
       if (!itemDef) { skipped.push({ id, reason: `no itemDef ${slot.item_definition_template.defindex}` }); continue; }
       const itemDefIndex = itemDef.item_definition_index;
       const gameItem = kvGet(itemsGame.items, String(itemDefIndex));
-      const modelPath = gameItem ? resolveItemField(itemsGame, gameItem, 'model_player') : undefined;
+      const modelPath = resolveItemField(itemsGame, gameItem, 'model_player');
       const weaponKey = modelStem(modelPath);
       if (!weaponKey) { skipped.push({ id, itemDefIndex, reason: 'no model_player' }); continue; }
 
       if (!weaponRegistry.has(weaponKey)) {
-        const nameToken = gameItem ? resolveItemField(itemsGame, gameItem, 'item_name') : null;
+        const nameToken = resolveItemField(itemsGame, gameItem, 'item_name');
         const wName = locLookup(locEnglish, nameToken) || weaponKey;
         weaponRegistry.set(weaponKey, { key: weaponKey, name: wName, itemDefIndex, modelPath });
       }
       kitWeapons.add(weaponKey);
       const materialOverride = slot.data?.material_override;
       // Source does not apply a paint-kit material override to the paint can model.
-      if (weaponKey !== 'paintkit_tool' && typeof materialOverride === 'string' && materialOverride) {
+      if (weaponKey !== 'paintkit_tool' && materialOverride) {
         kitMaterialOverrides[weaponKey] = materialOverride.toLowerCase();
       }
 
@@ -372,7 +351,7 @@ async function main() {
     const keptRecipes = kitRecipes.filter((rec) => hasTeamTextures || rec.team === 'red');
     let kitPerWear = false;
     for (const rec of keptRecipes) {
-      for (const t of rec.refs) { allTextureRefs.add(t); kitTextureRefs.add(t); }
+      for (const t of rec.refs) allTextureRefs.add(t);
       const nonNull = rec.trees.filter((t) => t);
       if (nonNull.some((t) => JSON.stringify(t) !== JSON.stringify(nonNull[0]))) kitPerWear = true;
     }
@@ -383,12 +362,10 @@ async function main() {
         for (let w = 0; w < rec.trees.length; w++) {
           const tree = rec.trees[w] || rec.trees.find((t) => t);
           recipesToWrite.push({ kitId: id, key: `${rec.weaponKey}_${rec.team}_w${w}`, tree });
-          recipeCount++;
         }
       } else {
         const tree = rec.trees.find((t) => t);
         recipesToWrite.push({ kitId: id, key: `${rec.weaponKey}_${rec.team}`, tree });
-        recipeCount++;
       }
     }
 
@@ -406,16 +383,11 @@ async function main() {
   }
 
   manifestPaintkits.sort((a, b) => a.id - b.id);
-  log(`[recipes] paintkits=${manifestPaintkits.length} weapons=${weaponRegistry.size} recipeFiles=${recipeCount} textureRefs=${allTextureRefs.size} skipped=${skipped.length}`);
+  log(`[recipes] paintkits=${manifestPaintkits.length} weapons=${weaponRegistry.size} recipeFiles=${recipesToWrite.length} textureRefs=${allTextureRefs.size} skipped=${skipped.length}`);
 
   if (run('recipes')) {
     log('[recipes] writing recipe bundles ...');
-    const byKit = new Map(); // kitId -> [{ key, tree }]
-    for (const r of recipesToWrite) {
-      let entries = byKit.get(r.kitId);
-      if (!entries) byKit.set(r.kitId, entries = []);
-      entries.push({ key: r.key, tree: r.tree });
-    }
+    const byKit = Map.groupBy(recipesToWrite, (r) => r.kitId);
     const recipesDir = path.join(PUBLIC_DATA, 'recipes');
     ensureDir(recipesDir);
     let written = 0;
@@ -429,12 +401,14 @@ async function main() {
     log(`[recipes] wrote ${byKit.size} bundles (${written} variants)`);
   }
 
+  // The recipe keys depend on perWear and hasTeamTextures, so writing recipes rewrites the manifest too.
+  const writesManifest = run('manifest') || run('recipes');
   const weaponModels = {};
   let materialOverrides = {};
-  if (run('weapons') || run('manifest') || run('textures')) {
+  if (run('weapons') || writesManifest || run('textures')) {
     log('[weapons] resolving weapon material params ...');
     materialOverrides = resolveWeaponMaterials({
-      weaponRegistry, allTextureRefs, weaponModels, manifestPaintkits, stagingPath: STAGING, log,
+      weaponRegistry, allTextureRefs, weaponModels, manifestPaintkits, stagingPath: STAGING,
     });
   }
 
@@ -446,14 +420,14 @@ async function main() {
       publicDataPath: PUBLIC_DATA,
       mipsPath: path.join(ROOT, 'texture-mips'),
       stagingPath: STAGING,
-      vpkChanged,
-      force: FORCE,
+      vpkChanged: vpkChangedSince('textures'),
+      force,
       prevHashes: extractState.textureHashes,
       log,
     });
     textureMetadata = result.metadata;
     extractState.textureHashes = result.hashes;
-    extractState.vpkFingerprint = currentVpkFingerprint;
+    extractState.vpkFingerprint = { ...extractState.vpkFingerprint, textures: currentVpkFingerprint };
     saveExtractState(EXTRACT_STATE_PATH, extractState);
   } else {
     const metadataPath = path.join(STAGING, 'texture_metadata.json');
@@ -461,7 +435,7 @@ async function main() {
   }
 
   let collectionIcons = {};
-  if (run('icons') || run('manifest')) {
+  if (run('icons') || writesManifest) {
     const iconResult = await extractInventoryIcons({
       itemsGame,
       weaponRegistry,
@@ -469,35 +443,31 @@ async function main() {
       resolveItemField,
       publicDataPath: PUBLIC_DATA,
       stagingPath: STAGING,
-      vpkChanged,
-      force: FORCE,
+      vpkChanged: vpkChangedSince('icons'),
+      force,
       prevHashes: extractState.iconHashes,
       log,
     });
     collectionIcons = iconResult.collectionIcons;
     extractState.iconHashes = iconResult.hashes;
-    extractState.vpkFingerprint = currentVpkFingerprint;
+    extractState.vpkFingerprint = { ...extractState.vpkFingerprint, icons: currentVpkFingerprint };
     saveExtractState(EXTRACT_STATE_PATH, extractState);
     await generatePaintIcons({
-      manifestPaintkits, paintIconRefByKit, publicDataPath: PUBLIC_DATA, stagingPath: STAGING, force: FORCE, log,
+      manifestPaintkits, paintIconRefByKit, publicDataPath: PUBLIC_DATA, stagingPath: STAGING, force, log,
     });
   }
 
-  if (run('manifest') || run('recipes')) {
+  if (writesManifest) {
     // Read back so a partial run keeps what a full run wrote.
-    let previousManifest = null;
-    try {
-      previousManifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'manifest.json'), 'utf8'));
-    } catch { /* first run, or unreadable: fall through to whatever this run has */ }
+    const manifestPath = path.join(PUBLIC_DATA, 'manifest.json');
+    const previousManifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : null;
 
     const weapons = [...weaponRegistry.values()]
       .sort((a, b) => a.key.localeCompare(b.key))
       .map((w) => {
-        const dimensions = readImageDimensions(PUBLIC_DATA, w.compositeTexture) || {
-          width: COMPOSITE_1024_WEAPONS.has(w.key) ? 1024 : 2048,
-          height: COMPOSITE_1024_WEAPONS.has(w.key) ? 1024 : 2048,
-        };
-        const iconCamera = w.modelPath ? extractModelAttachment(w.modelPath, 'icon_camera') : null;
+        const defaultSize = COMPOSITE_1024_WEAPONS.has(w.key) ? 1024 : 2048;
+        const { width, height } = textureMetadata[w.compositeTexture] ?? { width: defaultSize, height: defaultSize };
+        const iconCamera = extractModelAttachment(w.modelPath, 'icon_camera');
         const roundVector = (values) => values.map((value) => Math.round(value * 1e6) / 1e6);
         // Keep attachments from the previous run: their assets come from the viewmodel import.
         const attachments = previousManifest?.weapons?.find((entry) => entry.key === w.key)?.attachments;
@@ -506,8 +476,8 @@ async function main() {
         name: w.name,
         model: `models/${w.key}.glb`,
         ...(attachments ? { attachments } : {}),
-        compositeWidth: dimensions.width,
-        compositeHeight: dimensions.height,
+        compositeWidth: width,
+        compositeHeight: height,
         ...(w.icon ? { icon: w.icon } : {}),
         ...(iconCamera ? {
           iconCamera: {
@@ -516,7 +486,7 @@ async function main() {
             up: roundVector(iconCamera.up),
           },
         } : {}),
-        material: w.material || { phongExponent: null, phongBoost: 1, envmapTint: [0, 0, 0], normalMap: null },
+        material: w.material,
       }); });
     const manifest = {
       generatedAt: new Date().toISOString(),
@@ -531,8 +501,6 @@ async function main() {
       wearLevels: WEAR_LEVELS,
       wearNames: WEAR_NAMES,
     };
-    ensureDir(PUBLIC_DATA);
-    const manifestPath = path.join(PUBLIC_DATA, 'manifest.json');
     const manifestTempPath = `${manifestPath}.tmp`;
     fs.writeFileSync(manifestTempPath, JSON.stringify(manifest, null, 1));
     fs.renameSync(manifestTempPath, manifestPath);
@@ -550,9 +518,8 @@ async function main() {
 }
 
 function addImplicitStickerSpecs(node, vpkPaths, textureRefs) {
-  if (!node || typeof node !== 'object') return;
   if (node.type === 'apply_sticker') {
-    for (const sticker of node.stickers || []) {
+    for (const sticker of node.stickers) {
       if (!sticker.base || sticker.spec) continue;
       const implicit = sticker.base.replace(/\.webp$/i, '_s.webp');
       const vpkPath = `materials/${implicit.replace(/^textures\//i, '').replace(/\.webp$/i, '.vtf')}`.toLowerCase();
