@@ -2,10 +2,10 @@
 //
 //   node tools/verify/perf/compare.mjs baseline after [--full]
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
-const sharp = createRequire(resolve('package.json'))('sharp');
+import sharp from 'sharp';
+
 const [beforeLabel, afterLabel] = process.argv.slice(2);
 const FULL = process.argv.includes('--full');
 if (!beforeLabel || !afterLabel) {
@@ -16,7 +16,7 @@ const load = (label) => JSON.parse(readFileSync(join('.tmp/perf', `${label}.json
 const before = load(beforeLabel);
 const after = load(afterLabel);
 
-const uploads = (step) => (step.upload ? Object.values(step.upload).reduce((sum, entry) => sum + (entry.ms ?? 0), 0) : undefined);
+const uploads = (step) => Object.values(step.upload).reduce((total, entry) => total + entry.ms, 0);
 const bytesMiB = (value) => (value === undefined ? undefined : value / (1024 * 1024));
 
 const SUMMARY = [
@@ -32,35 +32,34 @@ const PHASES = [
   ['Document', 'ms', (s) => s.documentMs],
   ['First contentful paint', 'ms', (s) => s.fcpMs],
   ['App shell and JS done', 'ms', (s) => s.shellEndMs],
-  ['Boot data done', 'ms', (s) => s.network?.boot?.endMs],
-  ['Recipe done', 'ms', (s) => s.network?.recipes?.endMs],
+  ['Boot data done', 'ms', (s) => s.network.boot?.endMs],
+  ['Recipe done', 'ms', (s) => s.network.recipes?.endMs],
   ['Environment ready', 'ms', (s) => s.envReadyMs],
-  ['Model fetched', 'ms', (s) => s.network?.models?.endMs],
+  ['Model fetched', 'ms', (s) => s.network.models?.endMs],
   ['Model parse', 'ms', (s) => s.modelParseMs],
   ['Weapon and material ready', 'ms', (s) => s.assetsReadyMs],
-  ['Textures first request', 'ms', (s) => s.network?.textures?.startMs],
-  ['Textures fetched', 'ms', (s) => s.network?.textures?.endMs],
-  ['Texture bytes', 'MiB', (s) => bytesMiB(s.network?.textures?.bytes)],
-  ['Decode (wall)', 'ms', (s) => s.decode?.wallMs],
-  ['Decodes', '', (s) => s.decode?.n],
+  ['Textures first request', 'ms', (s) => s.network.textures?.startMs],
+  ['Textures fetched', 'ms', (s) => s.network.textures?.endMs],
+  ['Texture bytes', 'MiB', (s) => bytesMiB(s.network.textures?.bytes)],
+  ['Decode (wall)', 'ms', (s) => s.decode.wallMs],
+  ['Decodes', '', (s) => s.decode.n],
   ['Compose start', 'ms', (s) => s.composeStartMs],
   ['Sources ready', 'ms', (s) => s.sourcesReadyMs],
   ['Composition done', 'ms', (s) => s.composeEndMs],
   ['GPU upload (main thread)', 'ms', uploads],
-  ['Worst upload call', 'ms', (s) => (s.upload ? Math.max(...Object.values(s.upload).map((entry) => entry.maxMs ?? 0)) : undefined)],
-  ['Geometry upload', 'ms', (s) => s.geometry?.ms],
-  ['Shader compile (blocking)', 'ms', (s) => s.compile?.ms],
+  ['Worst upload call', 'ms', (s) => Math.max(...Object.values(s.upload).map((entry) => entry.maxMs))],
+  ['Geometry upload', 'ms', (s) => s.geometry.ms],
+  ['Shader compile (blocking)', 'ms', (s) => s.compile.ms],
   ['Shader compile (wait)', 'ms', (s) => s.compileWaitMs],
-  ['Previews shown', '', (s) => s.previewCount],
   ['Blocking after paint', 'ms', (s) => s.blockingAfterMs],
 ];
 
 const format = (value) => {
-  if (value === undefined || value === null || Number.isNaN(value)) return '-';
+  if (value === undefined) return '-';
   return value >= 100 ? Math.round(value).toString() : (Math.round(value * 10) / 10).toString();
 };
 const change = (a, b) => {
-  if (a === undefined || b === undefined || a === null || b === null || !a) return '';
+  if (!a || b === undefined) return '';
   const percent = ((b - a) / a) * 100;
   return `${percent > 0 ? '+' : ''}${percent.toFixed(0)}%`;
 };
@@ -80,7 +79,7 @@ for (const profile of Object.keys(after.medians)) {
   for (const scenario of Object.keys(after.medians[profile])) {
     for (const stepName of Object.keys(after.medians[profile][scenario])) {
       const b = after.medians[profile][scenario][stepName];
-      const a = before.medians?.[profile]?.[scenario]?.[stepName];
+      const a = before.medians[profile]?.[scenario]?.[stepName];
       if (!a) continue;
       console.log(`\n### ${profile} / ${scenario} / ${stepName}\n`);
       console.log(table(FULL ? [...SUMMARY, ...PHASES] : SUMMARY, a, b));
@@ -88,14 +87,13 @@ for (const profile of Object.keys(after.medians)) {
   }
 }
 
-const sum = (bundles, name) => bundles.filter((entry) => entry.file.startsWith(name)).reduce((total, entry) => total + entry.gzip, 0);
-const allGzip = (bundles) => bundles.reduce((total, entry) => total + entry.gzip, 0);
+const sum = (bundles, name = '') => bundles.filter((entry) => entry.file.startsWith(name)).reduce((total, entry) => total + entry.gzip, 0);
 console.log('\n### JS and CSS (gzip KiB)\n');
 console.log(`| Bundle | ${beforeLabel} | ${afterLabel} |\n|---|---:|---:|`);
 for (const name of ['index', 'three', 'Viewer', 'compositor', 'ShowcaseMode', 'OperationGraphEditor']) {
   console.log(`| ${name} | ${format(sum(before.bundles, name) / 1024)} | ${format(sum(after.bundles, name) / 1024)} |`);
 }
-console.log(`| Everything | ${format(allGzip(before.bundles) / 1024)} | ${format(allGzip(after.bundles) / 1024)} |`);
+console.log(`| Everything | ${format(sum(before.bundles) / 1024)} | ${format(sum(after.bundles) / 1024)} |`);
 
 // The render check: exact composite digests, then the whole viewport.
 const hashProblems = [];

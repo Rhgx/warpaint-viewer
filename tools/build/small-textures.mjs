@@ -4,7 +4,7 @@
 //
 // Each copy holds exactly the pixels Chromium gets by shrinking the full file with
 // createImageBitmap(resizeQuality: 'medium'): repeated halving, each step averaging 2x2 pixels and rounding down.
-// Textures that already fit, or that halving cannot reach, are copied as they are and shrunk by the browser as before.
+// Textures that already fit, or that halving cannot reach, are copied as they are and shrunk by the browser.
 import { copyFile, mkdir, readdir } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';

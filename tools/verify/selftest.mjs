@@ -1,11 +1,12 @@
 // Self-contained headless runner for /?selftest=1 (compositor pixel math, scheduling, and particle checks).
 // Starts its own Vite server (dev by default, or `vite preview` with --preview) and Chromium/Edge,
 // waits for SELFTEST PASS / FAIL, prints the table, and stops both processes cleanly.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { browserGpuFlags, findBrowser, spawnManaged, stopProcessTree } from './browser.mjs';
+import { browserGpuFlags, connectCdp, findBrowser, spawnManaged, stopProcessTree } from './browser.mjs';
 
 const USE_PREVIEW = process.argv.includes('--preview');
 const APP_PORT = 5247 + Math.floor(Math.random() * 100);
@@ -15,9 +16,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const browserPath = findBrowser();
 const profile = mkdtempSync(join(tmpdir(), 'wpv-selftest-'));
-const viteArgs = USE_PREVIEW
-  ? ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort']
-  : ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'];
+const viteArgs = ['node_modules/vite/bin/vite.js', ...(USE_PREVIEW ? ['preview'] : []), '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'];
 
 const vite = spawnManaged(process.execPath, viteArgs);
 const browser = spawnManaged(browserPath, [
@@ -34,25 +33,26 @@ const browser = spawnManaged(browserPath, [
   'about:blank',
 ]);
 
-let ws = null;
-const cleanup = () => {
-  try {
-    ws?.close();
-  } catch {
-    // Already closed.
-  }
+let cdp = null;
+let stopped = null;
+const stop = async () => {
+  cdp?.close();
   stopProcessTree(browser);
   stopProcessTree(vite);
   try {
-    rmSync(profile, { recursive: true, force: true });
+    // Windows holds the browser's files for a moment after it exits. rmSync does not retry that error.
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   } catch {
     // Best-effort temp cleanup.
   }
 };
+// Ctrl+C also fails the call in flight, which cleans up too. Sharing one cleanup lets the signal's exit code win.
+const cleanup = () => (stopped ??= stop());
 
-process.on('SIGINT', () => { cleanup(); process.exit(130); });
-process.on('SIGTERM', () => { cleanup(); process.exit(143); });
+process.on('SIGINT', async () => { await cleanup(); process.exit(130); });
+process.on('SIGTERM', async () => { await cleanup(); process.exit(143); });
 
+let watchdog;
 try {
   // Wait for both Vite and the browser debugging endpoint.
   const serverUrl = `http://127.0.0.1:${APP_PORT}/`;
@@ -79,38 +79,23 @@ try {
   }
   if (!target) throw new Error('Browser did not expose a CDP page target.');
 
-  ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
-
-  let nextId = 0;
-  const pending = new Map();
   const pageErrors = [];
-  ws.addEventListener('message', (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) {
-      const { resolve, reject, method } = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.error) reject(new Error(`${method}: ${message.error.message}`));
-      else resolve(message.result);
-    } else if (message.method === 'Runtime.exceptionThrown') {
-      pageErrors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
-    }
+  cdp = await connectCdp(target.webSocketDebuggerUrl, ({ method, params }) => {
+    if (method === 'Runtime.exceptionThrown') pageErrors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
   });
+  const { send } = cdp;
 
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = ++nextId;
-    pending.set(id, { resolve, reject, method });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
+  const deadline = Date.now() + TIMEOUT_MS;
+  // A blocked page never answers. Stopping the browser fails the pending call; the 5 s leave a slow page time to report.
+  watchdog = setTimeout(() => {
+    console.error('The selftest page stopped answering.');
+    stopProcessTree(browser);
+  }, TIMEOUT_MS + 5_000);
 
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Page.navigate', { url: `${serverUrl}?selftest=1` });
 
-  const deadline = Date.now() + TIMEOUT_MS;
   let title = '';
   while (Date.now() < deadline) {
     const res = await send('Runtime.evaluate', { expression: 'document.title', returnByValue: true });
@@ -146,5 +131,6 @@ try {
     console.log(`Selftest passed (${rows.length} checks).`);
   }
 } finally {
-  cleanup();
+  clearTimeout(watchdog);
+  await cleanup();
 }

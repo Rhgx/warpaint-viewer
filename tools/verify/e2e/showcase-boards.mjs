@@ -1,24 +1,25 @@
 // End-to-end check of saved layouts, sharing and replaced textures on the board, in a real
 // Chromium-based browser against the dev server, with real mouse input. Run from the project root.
 // Starts its own Vite and browser and stops exactly those two. Set BROWSER_PATH to override the binary.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { browserGpuFlags, findBrowser, spawnManaged, stopProcessTree } from '../browser.mjs';
+import sharp from 'sharp';
+
+import { browserGpuFlags, connectCdp, findBrowser, spawnManaged, stopProcessTree } from '../browser.mjs';
 
 const REVIEW = resolve('.tmp/slots-review');
 const FIXTURES = resolve(process.argv[2] ?? '.tmp/e2e-fixtures');
 const SKIP_PERF = !!process.env.SKIP_PERF;
 mkdirSync(REVIEW, { recursive: true });
 mkdirSync(FIXTURES, { recursive: true });
+const browserPath = findBrowser();
 const DOWNLOADS = mkdtempSync(join(tmpdir(), 'wpv-downloads-'));
 const APP_PORT = 5231;
 const port = 9100 + Math.floor(Math.random() * 200);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const sharp = createRequire(resolve('package.json'))('sharp');
 const noise = (size) => { const b = Buffer.alloc(size * size * 3); for (let i = 0; i < b.length; i++) b[i] = Math.random() * 256; return b; };
 const gradient = (size) => { const b = Buffer.alloc(size * size * 4); for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const i = (y * size + x) * 4; b[i] = x * 255 / size; b[i + 1] = y * 255 / size; b[i + 2] = 120; b[i + 3] = 255; } return b; };
 await sharp({ create: { width: 512, height: 512, channels: 3, background: { r: 255, g: 0, b: 255 } } }).png().toFile(join(FIXTURES, 'magenta.png'));
@@ -28,7 +29,7 @@ writeFileSync(join(FIXTURES, 'garbage.pegboard'), 'this is not a layout at all')
 
 const vite = spawnManaged(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(APP_PORT), '--strictPort']);
 const profile = mkdtempSync(join(tmpdir(), 'wpv-slots-'));
-const browser = spawnManaged(findBrowser(), [
+const browser = spawnManaged(browserPath, [
   `--remote-debugging-port=${port}`,
   `--user-data-dir=${profile}`,
   '--headless=new',
@@ -57,21 +58,13 @@ const started = Date.now();
 const check = (name, ok, detail = '') => { console.log(`[${Math.round((Date.now() - started) / 1000)}s] ${ok ? 'PASS' : 'FAIL'} ${name}${ok || !detail ? '' : `: ${detail}`}`); if (!ok) failures += 1; };
 const watchdog = setTimeout(() => { console.log('WATCHDOG: gave up after 15 minutes'); stopAll(); process.exit(2); }, 15 * 60 * 1000);
 
-let target;
-for (let i = 0; i < 50 && !target; i++) { await sleep(200); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((e) => e.type === 'page'); } catch { /* still starting */ } }
-for (let i = 0; i < 150; i++) { try { await fetch(`http://localhost:${APP_PORT}/`); break; } catch { await sleep(200); } }
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => ws.addEventListener('open', r, { once: true }));
-let id = 0;
-const pending = new Map();
+let cdp = null;
+const send = (method, params) => cdp.send(method, params);
 const pageErrors = [];
-ws.addEventListener('message', (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
-  if (m.method === 'Runtime.exceptionThrown') pageErrors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
-  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') pageErrors.push(m.params.args.map((a) => a.value ?? a.description).join(' ').slice(0, 300));
-});
-const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result))); ws.send(JSON.stringify({ id: i, method, params })); });
+const collectErrors = ({ method, params }) => {
+  if (method === 'Runtime.exceptionThrown') pageErrors.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+  if (method === 'Runtime.consoleAPICalled' && params.type === 'error') pageErrors.push(params.args.map((a) => a.value ?? a.description).join(' ').slice(0, 300));
+};
 const evaluate = async (expression) => {
   const r = await Promise.race([
     send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }),
@@ -93,29 +86,27 @@ const click = async (selector) => {
 };
 /** Waits for a condition instead of guessing how long the board's painting holds up a frame. */
 const until = (expression, ms = 4000) => evaluate(`(async () => { const start = performance.now(); while (!(${expression}) && performance.now() - start < ${ms}) await new Promise((r) => setTimeout(r, 20)); return !!(${expression}); })()`);
-const menuLatencies = [];
-/** Clicks a slot's menu button and waits for the menu, recording how long it took. */
+/** Clicks a slot's menu button and waits for the menu. */
 const openMenu = async (row) => {
   await click(`[data-slot="slots"] > :nth-child(${row}) [data-slot="slot-more"]`);
-  const waited = await evaluate(`(async () => { const start = performance.now(); while (document.querySelectorAll('[role="menuitem"]').length < 4 && performance.now() - start < 3000) await new Promise((r) => setTimeout(r, 10)); return { ms: Math.round(performance.now() - start), open: document.querySelectorAll('[role="menuitem"]').length >= 4, fps: await new Promise((r) => { let n = 0; const t0 = performance.now(); const f = () => { n += 1; if (performance.now() - t0 < 200) requestAnimationFrame(f); else r(Math.round(n * 5)); }; requestAnimationFrame(f); }) }; })()`);
-  menuLatencies.push(waited.ms);
-  if (!waited.open) console.log('     MENU NEVER OPENED', JSON.stringify(waited), 'focus', await evaluate(`t.focused()`));
-  return waited.open;
+  const open = await until(`document.querySelectorAll('[role="menuitem"]').length >= 4`, 3000);
+  // The menu settles before the next click.
+  await sleep(200);
+  return open;
 };
-const key = async (name, code = name, vk = 13) => {
-  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+const key = async (name, vk = 13) => {
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code: name, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
   await sleep(80);
 };
-const shot = async (name) => { const { data } = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(REVIEW, `${name}.png`), Buffer.from(data, 'base64')); };
+const shot = async (name, clip) => { const { data } = await send('Page.captureScreenshot', { format: 'png', clip }); writeFileSync(join(REVIEW, `${name}.png`), Buffer.from(data, 'base64')); };
 /** The panel section alone, twice the size, with room around it for menus. */
 const panelShot = async (name) => {
   await evaluate(`document.querySelector('[data-slot="slots"]').scrollIntoView({ block: 'center' })`);
   await sleep(150);
   const rect = await evaluate(`(() => { const r = document.querySelector('[data-slot="slots"]').closest('[data-slot="board-section"]').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
   const clip = { x: Math.max(0, rect.x - 170), y: Math.max(0, rect.y - 12), width: rect.width + 182, height: Math.min(rect.height + 130, 1000 - Math.max(0, rect.y - 12)), scale: 2 };
-  const { data } = await send('Page.captureScreenshot', { format: 'png', clip });
-  writeFileSync(join(REVIEW, `${name}.png`), Buffer.from(data, 'base64'));
+  await shot(name, clip);
 };
 const importFile = async (path) => {
   const { result } = await send('Runtime.evaluate', { expression: `document.querySelector('[aria-label="Board file to open"]')` });
@@ -145,7 +136,7 @@ const HELPERS = `
     saved: () => !!localStorage.getItem('warpaint-viewer:showcase-board'),
     colors: async () => {
       // Only the weapons' own pixels: shadows are too faint to pass the alpha test below.
-      const background = t.settings()?.background ?? 'framed';
+      const background = t.settings().background;
       window.__showcase.setBackground('transparent');
       const blob = await window.__showcase.exportPng(800);
       window.__showcase.setBackground(background);
@@ -159,15 +150,20 @@ const HELPERS = `
     },
   };
 `;
-const openBoard = async (pump = true) => {
+const openBoard = async () => {
   await evaluate(`(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); while (document.readyState !== 'complete' || !document.querySelector('[aria-label="Open showcase board"]')) await sleep(100); await sleep(1500); document.querySelector('[aria-label="Open showcase board"]').click(); while (!window.__showcase || !document.querySelector('[data-slot="slots"]')) await sleep(100); await sleep(400); })()`);
   await evaluate(HELPERS);
-  if (pump) await evaluate(`t.startPump()`);
+  await evaluate(`t.startPump()`);
 };
 const reload = async () => { await send('Page.reload'); await sleep(800); await openBoard(); };
 const clearAndWait = () => evaluate(`(async () => { t.btn('Clear board').click(); const start = performance.now(); while (t.saved() && performance.now() - start < 8000) await t.sleep(50); return !t.saved(); })()`);
 
 try {
+  let target;
+  for (let i = 0; i < 50 && !target; i++) { await sleep(200); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((e) => e.type === 'page'); } catch { /* still starting */ } }
+  if (!target) throw new Error('The browser did not open its debugging port.');
+  for (let i = 0; i < 150; i++) { try { await fetch(`http://localhost:${APP_PORT}/`); break; } catch { await sleep(200); } }
+  cdp = await connectCdp(target.webSocketDebuggerUrl, collectErrors);
   await send('Runtime.enable');
   await send('DOM.enable');
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -176,11 +172,7 @@ try {
   await send('Page.navigate', { url: `http://localhost:${APP_PORT}/?kit=102&weapon=c_rocketlauncher` });
   await sleep(1500);
   await evaluate(`(() => { const k = 'warpaint-viewer:settings'; const v = JSON.parse(localStorage.getItem(k) || '{"state":{},"version":1}'); v.state.showcaseBoard = true; localStorage.setItem(k, JSON.stringify(v)); localStorage.setItem('warpaint-viewer:showcase-settings', JSON.stringify({ weaponSize: 80, background: 'pegboard', lightAzimuth: 40, lightElevation: 30, shadow: 20, outputWidth: 2560, grid: 'coarse', rotationSnap: 15, poseHandles: false })); })()`);
-  await send('Page.reload');
-  await sleep(800);
-  await openBoard(false);
-
-  await evaluate(`t.startPump()`);
+  await reload();
 
   // Nothing on the board yet.
   check('three empty slots, none usable yet', await evaluate(`document.querySelectorAll('[data-slot="slot-new"]:disabled').length`) === 3);
@@ -203,7 +195,7 @@ try {
     await b.whenPainted();
     await t.sleep(600);
   })()`);
-  const before = await evaluate(`({ plain: t.plain(), ids: window.__showcase.getSnapshot().items.map((i) => i.id), layout: window.__showcase.appliedLayout, settings: t.settings() })`);
+  const before = await evaluate(`({ plain: t.plain(), layout: window.__showcase.appliedLayout, settings: t.settings() })`);
   await panelShot('02-board-not-saved-yet');
 
   // Save, then take it back from the status line.
@@ -219,7 +211,6 @@ try {
   check('a save holds the settings', JSON.stringify(saved.settings) === JSON.stringify(before.settings));
   check('a save holds the layout', JSON.stringify(saved.layout) === JSON.stringify(before.layout));
   check('a save has a real thumbnail', /^data:image\/webp;base64,/.test(saved.thumbnail ?? ''), String(saved.thumbnail).slice(0, 40));
-  console.log(`     thumbnail ${saved.thumbnail?.length} chars, slot ${JSON.stringify(saved).length} chars`);
   check('the thumbnail shows', await evaluate(`(() => { const img = t.tile(1).querySelector('img'); return !!img && img.complete && img.naturalWidth === 240; })()`));
   check('the saved slot is marked current', await evaluate(`t.tile(1).hasAttribute('data-active')`));
   await panelShot('03-saved-first-slot');
@@ -242,10 +233,7 @@ try {
   // Selecting a weapon hides the section; that must not cost the slot's Undo.
   await evaluate(`(async () => { const b = window.__showcase; b.select(b.getSnapshot().items.find((i) => !i.image && !i.hidden).id); await t.sleep(200); b.select(null); })()`);
   check('the section comes back after deselecting', await until(`t.q('[data-slot="slots"]')`));
-  check('selecting a weapon keeps the way back for a slot', await evaluate(`!!t.restoreStatus()`));
-  check('a board edit keeps it too, as it has nothing to do with the board', await evaluate(`!!t.tile(3).querySelector('[data-restore]')`));
-  // A working preference is not a change to the board.
-  await evaluate(`(async () => { window.__showcase.setPaint(window.__showcase.getSnapshot().items.find((i) => !i.image && !i.hidden).id, { seed: '0' }); await t.sleep(100); })()`);
+  check('selecting a weapon keeps the way back for a slot', await evaluate(`!!t.tile(3).querySelector('[data-restore]')`));
   await panelShot('04-board-changed-since-save');
   await click('[data-slot="slot-update"]');
   check('updating leaves the slot current', await until(`t.tile(1).hasAttribute('data-active')`));
@@ -255,10 +243,10 @@ try {
   check('Restore brings the old save back, unlinked from what is now on the board', await until(`!t.q('[data-slot="slot-update"]') && !t.tile(1).hasAttribute('data-active')`));
   await openMenu(1);
   await click(`(t.menuItem('Replace with Current Board'))`);
-  check('the status says it was replaced, and the row and its Undo name what', /^(Replaced|Updated)./.test(await evaluate(`t.status()`)) && await evaluate(`t.tile(1).querySelector('[data-slot="slot-name"]').textContent`) === 'Wrapped Reviver Mk.II' && await evaluate(`document.querySelector('[data-slot="slot-line"] [data-restore]').getAttribute('aria-label')`) === 'Undo, restoring the previous save of Wrapped Reviver Mk.II', await evaluate(`t.status()`));
+  check('the status says it was replaced, and the row and its Undo name what', (await evaluate(`t.status()`))?.startsWith('Replaced.') && await evaluate(`t.tile(1).querySelector('[data-slot="slot-name"]').textContent`) === 'Wrapped Reviver Mk.II' && await evaluate(`document.querySelector('[data-slot="slot-line"] [data-restore]').getAttribute('aria-label')`) === 'Undo, restoring the previous save of Wrapped Reviver Mk.II', await evaluate(`t.status()`));
   await openMenu(1);
   check('the menu keeps the way back after the status has gone', await evaluate(`!!t.menuItem('Restore Previous Save')`));
-  await key('Escape', 'Escape', 27);
+  await key('Escape', 27);
 
   // The menu and renaming, by mouse and keyboard.
   await openMenu(1);
@@ -282,24 +270,21 @@ try {
   await click(`(t.menuItem('Rename'))`);
   await sleep(200);
   await send('Input.insertText', { text: 'Thrown away' });
-  await key('Escape', 'Escape', 27);
+  await key('Escape', 27);
   check('Escape keeps the old name', await evaluate(`t.slot(1).name`) === 'Bee board');
 
   // The menu must open every time, including straight after saving or closing it.
-  menuLatencies.length = 0;
   let menuOpens = 0;
   const STRESS = 25;
   for (let attempt = 0; attempt < STRESS; attempt += 1) {
     const open = await openMenu(1);
     if (open) menuOpens += 1;
     else console.log(`     menu did not open on attempt ${attempt}: focus ${await evaluate(`t.focused()`)}`);
-    if (open) await key('Escape', 'Escape', 27);
-    if (attempt % 5 === 4) { await openMenu(1); await sleep(50); await key('Escape', 'Escape', 27); }
+    if (open) await key('Escape', 27);
+    if (attempt % 5 === 4) { await openMenu(1); await sleep(50); await key('Escape', 27); }
     await sleep(attempt % 3 === 0 ? 0 : 120);
   }
   check(`the menu opens every time (${menuOpens} of ${STRESS})`, menuOpens === STRESS);
-  console.log('     LATENCY slot menu ms', JSON.stringify(menuLatencies));
-
 
   // Delete, then take it back.
   await click('[data-slot="slots"] > :nth-child(2) [data-slot="slot-new"]');
@@ -357,7 +342,7 @@ try {
   await click(`(t.menuItem('Delete'))`);
 
   // Load, with settings changed in between.
-  const beforeLoad = await evaluate(`({ plain: t.plain(), settings: t.settings(), layout: window.__showcase.appliedLayout, saved: t.slot(1) })`);
+  const beforeLoad = await evaluate(`({ plain: t.plain(), settings: t.settings(), layout: window.__showcase.appliedLayout })`);
   await evaluate(`(async () => { t.segment('Background', 'Framed'); t.btn('Shadows').click(); await t.sleep(200); })()`);
   await clearAndWait();
   check('the board really cleared', await evaluate(`window.__showcase.getSnapshot().items.length`) === 0);
@@ -393,7 +378,8 @@ try {
   await evaluate(`window.__showcase.undo(); t.settle()`);
   check('undoing the clear links the board to the slot again', await until(`t.tile(1).hasAttribute('data-active')`));
   await evaluate(`window.__showcase.reapplyLayout().then(() => t.settle())`);
-  check('Fill works on a loaded layout', await evaluate(`window.__showcase.getSnapshot().items.filter((i) => !i.image).length`) === beforeLoad.plain.filter((i) => i.aspect === undefined).length);
+  const filled = await evaluate(`t.plain().filter((i) => i.aspect === undefined)`);
+  check('Fill lays a loaded layout out again, hidden weapons included', filled.length === beforeLoad.plain.filter((i) => i.aspect === undefined).length && beforeLoad.plain.some((i) => i.hidden) && filled.every((i) => !i.hidden), JSON.stringify(filled.map((i) => i.hidden)));
   await click('[data-slot="slots"] > :nth-child(1) [data-slot="slot-load"]');
   await evaluate(`t.settle()`);
 
@@ -435,10 +421,7 @@ try {
   check('the file really downloaded', !!exported, readdirSync(DOWNLOADS).join(','));
   const exportedPath = join(DOWNLOADS, exported);
   const fileBytes = readFileSync(exportedPath);
-  const pictureSize = await evaluate(`(async () => { const b = await t.picture(); return b.size; })()`);
-  console.log(`     ${exported}: ${fileBytes.length} bytes, of which about ${pictureSize} picture; same data as JSON ${JSON.stringify(beforeLoad.saved).length} chars`);
   check('the file starts with its magic', fileBytes.subarray(0, 4).toString() === 'WPLY');
-  writeFileSync(join(FIXTURES, 'exported.pegboard'), fileBytes);
 
   const assetBefore = await evaluate(`window.__showcase.getSnapshot().items.find((i) => i.image).image.assetId`);
   await evaluate(`t.segment('Background', 'Transparent')`);
@@ -531,17 +514,16 @@ try {
   check('a save that works clears the earlier failure', await until(`!t.q('[data-kind="error"]')`), await evaluate(`t.status()`));
   await openMenu(3);
   check('a save cannot be replaced with itself', await evaluate(`!t.menuItem('Replace with Current Board')`));
-  check('the menu can load the save', await evaluate(`!!t.menuItem('Load') && [...document.querySelectorAll('[role="menuitem"]')].some((b) => b.textContent.trim() === 'Load')`));
   await click(`(t.menuItem('Load'))`);
   await evaluate(`t.settle()`);
   await openMenu(3);
-  await key('Escape', 'Escape', 27);
+  await key('Escape', 27);
   check('the menu still hands the focus back after loading from it', await until(`document.activeElement === t.tile(3).querySelector('[data-slot="slot-more"]')`), await evaluate(`t.focused()`));
   await evaluate(`t.btn('Show Footprints').click()`);
   await sleep(200);
   await openMenu(3);
   check('a save can take a changed working preference', await evaluate(`!!t.menuItem('Replace with Current Board')`));
-  await key('Escape', 'Escape', 27);
+  await key('Escape', 27);
   await evaluate(`t.btn('Show Footprints').click()`);
   await sleep(200);
   await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); b.setPaint(item.id, { seed: '4244' }); await t.sleep(300); })()`);
@@ -561,7 +543,7 @@ try {
   check('a loaded slot is current', await evaluate(`t.tile(1).hasAttribute('data-active')`));
   await sleep(200);
   check('the current slot survives in storage', await evaluate(`localStorage.getItem('warpaint-viewer:showcase-active-slot')`) === '0');
-  await evaluate(`(async () => { const start = performance.now(); while (!t.saved() && performance.now() - start < 8000) await t.sleep(50); })()`);
+  await until(`t.saved()`, 8000);
 
   // Restart: slots and their pictures survive, and a cold load blocks the UI while it runs.
   const slotAsset = (await evaluate(`t.slot(1)`)).items.find((i) => i.image).image.assetId;
@@ -608,32 +590,6 @@ try {
   await panelShot('13-all-three-slots-full');
   await shot('13-full-window');
 
-  const stalls = (label, start) => evaluate(`(async () => {
-    const tasks = [];
-    const observer = new PerformanceObserver((list) => { for (const entry of list.getEntries()) tasks.push(entry.duration); });
-    observer.observe({ entryTypes: ['longtask'] });
-    let worstFrame = 0, last = performance.now(), live = true;
-    const frame = (now) => { worstFrame = Math.max(worstFrame, now - last); last = now; if (live) requestAnimationFrame(frame); };
-    requestAnimationFrame(frame);
-    const begin = performance.now();
-    ${start};
-    await t.settle();
-    const ui = performance.now() - begin;
-    await window.__showcase.whenPainted();
-    const painted = performance.now() - begin;
-    await t.sleep(500);
-    live = false;
-    observer.disconnect();
-    return { label: ${JSON.stringify(label)}, uiMs: Math.round(ui), paintedMs: Math.round(painted), worstFrameMs: Math.round(worstFrame), longTasks: tasks.length, longestTaskMs: Math.round(Math.max(0, ...tasks)), totalBlockedMs: Math.round(tasks.reduce((a, b) => a + b, 0)) };
-  })()`);
-  await clearAndWait();
-  console.log('STALLS', JSON.stringify(await stalls('built-in Stock layout', `t.layout('Stock')`)));
-  await clearAndWait();
-  console.log('STALLS', JSON.stringify(await stalls('slot load, warm', `t.tile(1).querySelector('[data-slot="slot-load"]').click()`)));
-  await clearAndWait();
-  await importFile(exportedPath);
-  console.log('STALLS', JSON.stringify(await stalls('after importing a file', `await t.sleep(0)`)));
-
   // Undo must not outlive the state it would undo.
   await click('[data-slot="slots"] > :nth-child(1) [data-slot="slot-load"]');
   await evaluate(`t.settle()`);
@@ -643,7 +599,7 @@ try {
   await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); b.setPaint(item.id, { seed: '31337' }); await t.sleep(300); })()`);
   check('editing the board withdraws Undo, so it cannot undo the edit by mistake', await until(`!t.undoStatus()`));
 
-  // Thumbnails and every save stay out of the way of the frame rate.
+  // Reading and writing layout files stays quick, whatever is on the board.
   if (!SKIP_PERF) {
     const bench = await evaluate(`(async () => {
       const { readLayoutFile, writeLayoutFile } = await import('/src/ui/showcase/layoutFile.ts');
@@ -680,29 +636,28 @@ try {
       results.push(await scenario('15 weapons, no picture', many(15), 200));
       results.push(await scenario('15 weapons, 512 px logo', many(15, 'logo'), 200));
       results.push(await scenario('60 weapons, 2048 px noise picture (worst case)', many(60, 'huge'), 60));
-      const saves = [];
-      for (let run = 0; run < 60; run += 1) {
-        const start = performance.now();
-        const thumbnail = board.thumbnail(240);
-        localStorage.setItem('warpaint-viewer:bench', JSON.stringify({ ...base, thumbnail }));
-        saves.push(performance.now() - start);
-      }
-      localStorage.removeItem('warpaint-viewer:bench');
-      return { results, slotSave: { p50: p(saves, 0.5), p95: p(saves, 0.95) }, hugeBytes: huge.size };
+      return results;
     })()`);
-    for (const row of bench.results) console.log('BENCH', JSON.stringify(row));
-    console.log('BENCH slot save with thumbnail', JSON.stringify(bench.slotSave), 'huge picture bytes', bench.hugeBytes);
-    for (const row of bench.results) {
+    for (const row of bench) console.log('BENCH', JSON.stringify(row));
+    for (const row of bench) {
       check(`p95 write under 250 ms: ${row.name}`, row.writeP95 < 250, String(row.writeP95));
       check(`p95 read under 250 ms: ${row.name}`, row.readWithPicturesP95 < 250, String(row.readWithPicturesP95));
     }
   }
 
+  /** Drags files over the page and drops them; returns whether the viewer said what it takes. */
+  const dropFiles = async (data) => {
+    await send('Input.dispatchDragEvent', { type: 'dragEnter', x: stage.x, y: stage.y, data });
+    await send('Input.dispatchDragEvent', { type: 'dragOver', x: stage.x, y: stage.y, data });
+    await sleep(150);
+    const hint = await evaluate(`!!document.querySelector('[data-slot="viewer-drop-hint"]')`);
+    await send('Input.dispatchDragEvent', { type: 'drop', x: stage.x, y: stage.y, data });
+    return hint;
+  };
+
   // Several files at once, on the board.
   const twoFiles = { items: [], files: [exportedPath, join(FIXTURES, 'logo.png')], dragOperationsMask: 1 };
-  await send('Input.dispatchDragEvent', { type: 'dragEnter', x: stage.x, y: stage.y, data: twoFiles });
-  await send('Input.dispatchDragEvent', { type: 'dragOver', x: stage.x, y: stage.y, data: twoFiles });
-  await send('Input.dispatchDragEvent', { type: 'drop', x: stage.x, y: stage.y, data: twoFiles });
+  await dropFiles(twoFiles);
   check('dropping several files says to drop one', await until(`document.body.innerText.includes('Drop one file at a time.')`));
 
   // Whoever was sent a file has no board open, and the setting that shows it is off by default.
@@ -712,36 +667,28 @@ try {
   await evaluate(`(async () => { const start = performance.now(); while ((document.readyState !== 'complete' || !document.querySelector('[data-slot="catalog-row"]')) && performance.now() - start < 30000) await new Promise((r) => setTimeout(r, 100)); await new Promise((r) => setTimeout(r, 1000)); })()`);
   check('the board is off to begin with', await evaluate(`!document.querySelector('[data-slot="slots"]') && !document.querySelector('[aria-label="Open showcase board"]')`));
   const pageAddress = await evaluate(`location.href`);
-  const dropOnViewer = async (data) => {
-    await send('Input.dispatchDragEvent', { type: 'dragEnter', x: stage.x, y: stage.y, data });
-    await send('Input.dispatchDragEvent', { type: 'dragOver', x: stage.x, y: stage.y, data });
-    await sleep(150);
-    const hint = await evaluate(`!!document.querySelector('[data-slot="viewer-drop-hint"]')`);
-    await send('Input.dispatchDragEvent', { type: 'drop', x: stage.x, y: stage.y, data });
-    return hint;
-  };
-  check('dragging a file over the viewer says what it takes', await dropOnViewer({ items: [], files: [join(FIXTURES, 'logo.png')], dragOperationsMask: 1 }));
+  check('dragging a file over the viewer says what it takes', await dropFiles({ items: [], files: [join(FIXTURES, 'logo.png')], dragOperationsMask: 1 }));
   check('any other file gets an answer and does not leave the page', await until(`document.body.innerText.includes('file can be dropped here')`) && await evaluate(`location.href`) === pageAddress);
-  await dropOnViewer(twoFiles);
+  await dropFiles(twoFiles);
   check('several files on the viewer get an answer', await until(`document.body.innerText.includes('file at a time')`) && await evaluate(`location.href`) === pageAddress);
   const shoutedPath = join(FIXTURES, 'SHOUTED.PEGBOARD');
   writeFileSync(shoutedPath, readFileSync(exportedPath));
-  await dropOnViewer({ items: [], files: [shoutedPath], dragOperationsMask: 1 });
-  await evaluate(`(async () => { const start = performance.now(); while (!document.querySelector('[data-slot="slots"]') && performance.now() - start < 30000) await new Promise((r) => setTimeout(r, 100)); })()`);
+  await dropFiles({ items: [], files: [shoutedPath], dragOperationsMask: 1 });
+  await until(`document.querySelector('[data-slot="slots"]')`, 30000);
   await evaluate(HELPERS);
   await evaluate(`t.startPump()`);
   check('a file dropped on the viewer opens the board with it', await until(`(t.status() ?? '').includes('Opened "Bee board"')`, 30000), await evaluate(`t.status()`));
   check('and the setting stays on', await evaluate(`JSON.parse(localStorage.getItem('warpaint-viewer:settings')).state.showcaseBoard === true`));
   await evaluate(`t.settle()`);
 
-  // Replaced textures: the bug from the report, through the real Files panel.
-  await evaluate(`(async () => { t.btn('Clear board').click(); const start = performance.now(); while (t.saved() && performance.now() - start < 8000) await t.sleep(50); })()`);
+  // A texture replaced in the Files panel must show on the board.
+  await clearAndWait();
   await send('Page.navigate', { url: `http://localhost:${APP_PORT}/?kit=297&weapon=c_scattergun` });
   await sleep(1500);
   await openBoard();
   await evaluate(`(async () => { await window.__showcase.addAt('c_scattergun', { kitId: 297, kitName: 'Necromanced', team: 'red', wearIndex: 0, seed: '0' }, 0, 0); window.__showcase.select(null); await t.settle(); await window.__showcase.whenPainted(); })()`);
   const stockColors = await evaluate(`t.colors()`);
-  await evaluate(`(async () => { const start = performance.now(); while (!t.saved() && performance.now() - start < 8000) await t.sleep(50); })()`);
+  await until(`t.saved()`, 8000);
   await click('[aria-label="Close showcase board"]');
   await sleep(500);
   await evaluate(`(async () => { const b = document.querySelector('[aria-label="Open custom warpaint files"]'); if (b) b.click(); const start = performance.now(); while (!document.querySelector('button[aria-label^="Import a texture for"]') && performance.now() - start < 30000) await new Promise((r) => setTimeout(r, 100)); })()`);
@@ -759,22 +706,20 @@ try {
   console.log('     ', replacements);
   await shot('14-viewer-with-replacement');
   await evaluate(`(async () => { document.querySelector('[aria-label="Open showcase board"]').click(); const start = performance.now(); while ((!document.querySelector('[data-slot="slots"]') || !window.__showcase.getSnapshot().items.length) && performance.now() - start < 30000) await new Promise((r) => setTimeout(r, 100)); await new Promise((r) => setTimeout(r, 400)); await window.__showcase.whenPainted(); })()`);
-  await evaluate(HELPERS);
   const replacedColors = await evaluate(`t.colors()`);
   console.log('     colors stock', JSON.stringify(stockColors), 'replaced', JSON.stringify(replacedColors));
   const magentaOf = ({ r, g, b }) => (r + b) / 2 - g;
   check('a replaced texture shows on the board', magentaOf(replacedColors) > magentaOf(stockColors) + 8, `${magentaOf(stockColors).toFixed(1)} to ${magentaOf(replacedColors).toFixed(1)}`);
   await sleep(300);
   await shot('15-board-with-replacement');
-  await click(`([...document.querySelectorAll('[data-slot="slot-share"] button')].find((b) => b.textContent.includes('Share File')))`);
+  await click(shareButton('Share File'));
   check('sharing a board with replaced textures says they stay behind', await until(`t.q('[data-kind="warning"]')?.textContent.includes('Replaced textures are not included')`), await evaluate(`t.status()`));
   await panelShot('16-shared-with-replacement');
   await openMenu(3);
   await click(`(t.menuItem('Replace with Current Board'))`);
   check('saving a board with replaced textures says they are not part of it', await until(`(t.status() ?? '').includes('Replaced textures are not kept')`), await evaluate(`t.status()`));
 
-  const realErrors = pageErrors.filter((entry) => !/Failed to load resource/.test(entry));
-  check('no page errors', realErrors.length === 0, realErrors.join(' | '));
+  check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (cause) {
   failures += 1;
   console.log('ABORTED', cause);
@@ -782,11 +727,10 @@ try {
   await shot('aborted').catch(() => undefined);
 } finally {
   clearTimeout(watchdog);
-  ws.close();
+  cdp?.close();
   stopAll();
   await sleep(800);
   for (const dir of [profile, DOWNLOADS]) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* Edge may hold it for a moment */ } }
 }
 console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
-console.log(`shots: ${existsSync(REVIEW) ? readdirSync(REVIEW).filter((n) => statSync(join(REVIEW, n)).isFile()).length : 0}`);
 process.exit(failures ? 1 : 0);

@@ -23,13 +23,12 @@ export function findBrowser() {
 
   const candidates = [];
   if (process.platform === 'win32') {
-    const localAppData = process.env.LOCALAPPDATA ?? '';
     candidates.push(
       'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
       'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
       'C:/Program Files/Google/Chrome/Application/chrome.exe',
       'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-      ...(localAppData ? [join(localAppData, 'Google/Chrome/Application/chrome.exe')] : []),
+      join(process.env.LOCALAPPDATA ?? '', 'Google/Chrome/Application/chrome.exe'),
     );
   } else if (process.platform === 'darwin') {
     candidates.push(
@@ -42,13 +41,6 @@ export function findBrowser() {
       const found = which(command);
       if (found) return found;
     }
-    candidates.push(
-      '/usr/bin/google-chrome',
-      '/usr/bin/google-chrome-stable',
-      '/usr/bin/chromium',
-      '/usr/bin/chromium-browser',
-      '/usr/bin/microsoft-edge',
-    );
   }
 
   for (const path of candidates) {
@@ -78,17 +70,54 @@ export function browserGpuFlags() {
 }
 
 /** Spawns a child process in its own process group on POSIX so teardown cleans up grandchildren. */
-export function spawnManaged(command, args, options = {}) {
+export function spawnManaged(command, args) {
   return spawn(command, args, {
     stdio: 'ignore',
     detached: process.platform !== 'win32',
-    ...options,
   });
+}
+
+/** Opens a DevTools connection. Calls fail once it closes, so a browser that dies cannot leave a script waiting. */
+export async function connectCdp(url, onEvent) {
+  const ws = new WebSocket(url);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', () => reject(new Error(`Could not connect to the browser at ${url}`)), { once: true });
+  });
+
+  let nextId = 0;
+  const pending = new Map();
+  ws.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data);
+    if (message.method) {
+      onEvent(message);
+      return;
+    }
+    const call = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) call.reject(new Error(`${call.method}: ${message.error.message}`));
+    else call.resolve(message.result);
+  });
+  ws.addEventListener('close', () => {
+    for (const { reject, method } of pending.values()) reject(new Error(`${method}: the browser closed the connection`));
+    pending.clear();
+  });
+
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    if (ws.readyState !== WebSocket.OPEN) {
+      reject(new Error(`${method}: the browser connection is closed`));
+      return;
+    }
+    const id = ++nextId;
+    pending.set(id, { resolve, reject, method });
+    ws.send(JSON.stringify({ id, method, params, sessionId }));
+  });
+  return { send, close: () => ws.close() };
 }
 
 /** Terminates a process and its descendants cross-platform. */
 export function stopProcessTree(child) {
-  if (!child || child.pid == null) return;
+  if (child.pid == null) return;
   if (process.platform === 'win32') {
     spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
     return;
@@ -96,10 +125,6 @@ export function stopProcessTree(child) {
   try {
     process.kill(-child.pid, 'SIGTERM');
   } catch {
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      // Already exited.
-    }
+    // Already exited.
   }
 }

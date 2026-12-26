@@ -13,7 +13,6 @@
   let awaitingScreen = new Set();
   let decodes = [];
   let modelParseMs = 0;
-  let modelParses = 0;
   let linking = new Map();
   let linkSpans = [];
   let inflight = 0;
@@ -69,7 +68,7 @@
   window.createImageBitmap = (...args) => {
     const start = now();
     return realDecode(...args).then((bitmap) => {
-      decodes.push({ start, end: now(), small: Boolean(args[1]?.resizeWidth) });
+      decodes.push({ start, end: now() });
       return bitmap;
     });
   };
@@ -83,7 +82,6 @@
         const channel = new MessageChannel();
         channel.port1.onmessage = () => {
           modelParseMs += now() - start;
-          modelParses += 1;
         };
         channel.port2.postMessage(0);
       }
@@ -92,7 +90,6 @@
   };
 
   const proto = WebGL2RenderingContext.prototype;
-  const glState = (gl) => (gl.__perfState ??= { draw: null, read: null });
   const timed = (name, categorize) => {
     const real = proto[name];
     proto[name] = function wrapped(...args) {
@@ -125,7 +122,7 @@
   const uploadKind = (args) => {
     const source = args[args.length - 1];
     if (source instanceof HTMLImageElement) return 'uploadImage';
-    if (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap) return 'uploadBitmap';
+    if (source instanceof ImageBitmap) return 'uploadBitmap';
     if (source instanceof HTMLCanvasElement) return 'uploadCanvas';
     return 'uploadData';
   };
@@ -137,20 +134,15 @@
 
   const realBind = proto.bindFramebuffer;
   proto.bindFramebuffer = function bindFramebuffer(target, framebuffer) {
-    const state = glState(this);
-    if (target === this.FRAMEBUFFER || target === this.DRAW_FRAMEBUFFER) state.draw = framebuffer;
-    if (target === this.FRAMEBUFFER || target === this.READ_FRAMEBUFFER) state.read = framebuffer;
+    if (target === this.FRAMEBUFFER || target === this.DRAW_FRAMEBUFFER) this.__perfDrawTarget = framebuffer;
     return realBind.call(this, target, framebuffer);
   };
   for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
     const real = proto[name];
     proto[name] = function wrapped(...args) {
-      const state = glState(this);
-      const start = now();
       const result = real.apply(this, args);
-      const end = now();
-      bump(state.draw ? 'drawTarget' : 'drawScreen', end - start);
-      if (!state.draw) {
+      if (!this.__perfDrawTarget) {
+        const end = now();
         for (const key of awaitingScreen) onScreen[key] = end;
         awaitingScreen.clear();
       }
@@ -171,7 +163,7 @@
 
   const classify = (url) => {
     const { pathname } = new URL(url);
-    if (pathname.startsWith('/textures/')) return 'textures';
+    if (/^\/textures(-dxt|-512|-1024)?\//.test(pathname)) return 'textures';
     const data = pathname.split('/data/')[1];
     if (data !== undefined) {
       const head = data.split('/')[0];
@@ -212,7 +204,6 @@
       awaitingScreen = new Set();
       decodes = [];
       modelParseMs = 0;
-      modelParses = 0;
       linking = new Map();
       linkSpans = [];
       delete window.__perfPaint;
@@ -229,7 +220,6 @@
         inflight,
         resources: performance.getEntriesByType('resource').length,
         quietMs: now() - lastActivity,
-        sinceStart: now() - stepStart,
       };
     },
 
@@ -272,14 +262,9 @@
       const lastMark = (name) => relative(marks[name]?.at(-1));
       return {
         finalMs: round(final === undefined ? undefined : final - stepStart),
-        bootGoneMs: stepStart === 0 ? round(bootGone) : undefined,
         weaponMs: relative(onScreen['weapon-shown']),
-        previewMs: relative(onScreen['paint-preview']),
-        previewCount: marks['paint-preview']?.length ?? 0,
         documentMs: stepStart === 0 ? round(navigation?.responseEnd) : undefined,
-        connectMs: stepStart === 0 ? round(navigation?.connectEnd) : undefined,
         shellEndMs: shellEntries.length ? relative(Math.max(...shellEntries.map((entry) => entry.responseEnd))) : undefined,
-        domReadyMs: stepStart === 0 ? round(navigation?.domContentLoadedEventEnd) : undefined,
         fcpMs: stepStart === 0 ? round(fcp?.startTime) : undefined,
         envReadyMs: firstMark('env-ready'),
         assetsReadyMs: firstMark('assets-ready'),
@@ -287,13 +272,7 @@
         sourcesReadyMs: lastMark('sources-ready'),
         composeEndMs: lastMark('compose-end'),
         modelParseMs: round(modelParseMs),
-        modelParses,
-        decode: {
-          n: decodes.length,
-          wallMs: round(unionMs(decodes)),
-          firstStartMs: decodes.length ? relative(Math.min(...decodes.map((d) => d.start))) : undefined,
-          lastEndMs: decodes.length ? relative(Math.max(...decodes.map((d) => d.end))) : undefined,
-        },
+        decode: { n: decodes.length, wallMs: round(unionMs(decodes)) },
         upload: {
           bitmap: counter('uploadBitmap'),
           image: counter('uploadImage'),
@@ -305,29 +284,14 @@
         geometry: counter('geometry'),
         compile: counter('compile'),
         compileWaitMs: round(unionMs(linkSpans)),
-        programs: linkSpans.length,
-        drawTarget: counter('drawTarget'),
-        drawScreen: counter('drawScreen'),
         network,
         requests: resources.length,
         bytes: resources.reduce((sum, entry) => sum + entry.transferSize, 0),
         worstFrameMs: round(gaps.length ? Math.max(...gaps) : 0),
-        framesOver50: gaps.filter((gap) => gap > 50).length,
         longTasks: during.length,
-        longestTaskMs: round(during.length ? Math.max(...during.map((task) => task.ms)) : 0),
         blockingMs: round(blocking(during)),
         blockingAfterMs: round(blocking(after)),
       };
-    },
-
-    resources() {
-      return performance.getEntriesByType('resource').filter((entry) => entry.startTime >= stepStart).map((entry) => ({
-        url: new URL(entry.name).pathname,
-        bytes: entry.transferSize,
-        decoded: entry.decodedBodySize,
-        startMs: round(entry.startTime - stepStart),
-        endMs: round(entry.responseEnd - stepStart),
-      }));
     },
 
     /** A digest of the exact pixels of the composite the app just put on the weapon, read from its own render target. */

@@ -136,11 +136,6 @@ export async function startSite({ siteDir, publicDir, smallDir, appPort, texture
 
   const app = createSecureServer({ key, cert, allowHTTP1: true }, (req, res) => {
     const url = new URL(req.url, 'https://localhost');
-    if (url.pathname === '/warpaint-viewer') {
-      res.writeHead(301, { location: '/warpaint-viewer/' });
-      res.end();
-      return;
-    }
     if (url.pathname === '/warpaint-viewer/') req.url = '/warpaint-viewer/index.html';
     req.url = req.url.replace(/^\/warpaint-viewer/, '');
     respond(req, res, [siteDir(), publicDir], 'max-age=600').catch((cause) => failure(res, cause));
@@ -155,10 +150,9 @@ export async function startSite({ siteDir, publicDir, smallDir, appPort, texture
   return {
     spkiHash,
     url: `https://localhost:${appPort}/warpaint-viewer/`,
-    stop: () => new Promise((done) => {
+    stop() {
       app.close();
       textures.close();
-      done();
-    }),
+    },
   };
 }

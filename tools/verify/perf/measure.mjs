@@ -4,16 +4,16 @@
 //   machine is doing lands on both. Prefer it for any decision on a machine in use.
 // Writes .tmp/perf/<label>.json and renders to .tmp/perf/renders/<label>/ for compare.mjs. Note that --ab rewrites both
 // labels' results.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
+import { browserGpuFlags, connectCdp, findBrowser, spawnManaged, stopProcessTree } from '../browser.mjs';
 import { startSite } from './server.mjs';
 
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const APP_PORT = 5341;
 const TEXTURE_PORT = 5342;
 const VIEWPORT = { width: 1600, height: 1000 };
@@ -59,7 +59,7 @@ const MINIFY = !process.argv.includes('--no-minify');
 const OUT = resolve('.tmp/perf');
 const siteFor = (variant) => join(OUT, 'site', variant);
 const rendersFor = (variant) => join(OUT, 'renders', variant);
-for (const variant of VARIANTS) mkdirSync(rendersFor(variant), { recursive: true });
+const commitFileFor = (variant) => join(siteFor(variant), 'commit.txt');
 let current = VARIANTS[0];
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -72,6 +72,7 @@ async function buildSite() {
   process.env.VITE_PERF_MARKS = '1';
   const { build } = await import('vite');
   await build({ logLevel: 'warn', build: { outDir: siteFor(LABEL), emptyOutDir: true, copyPublicDir: false, minify: MINIFY } });
+  writeFileSync(commitFileFor(LABEL), spawnSync('git', ['log', '-1', '--format=%h %s'], { encoding: 'utf8' }).stdout.trim());
 }
 
 function bundleSizes(variant) {
@@ -85,14 +86,14 @@ function bundleSizes(variant) {
 
 async function startBrowser(spkiHash) {
   const profile = mkdtempSync(join(tmpdir(), 'wpv-perf-'));
-  const browser = spawn(EDGE, [
+  const browser = spawnManaged(browserPath, [
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--headless=new', '--disable-extensions',
-    '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--no-first-run', '--no-default-browser-check',
+    ...browserGpuFlags(), '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
     '--disable-features=CalculateNativeWinOcclusion', `--ignore-certificate-errors-spki-list=${spkiHash}`,
     `--window-size=${VIEWPORT.width},${VIEWPORT.height}`, 'about:blank',
-  ], { stdio: 'ignore' });
+  ]);
   let exited = false;
   browser.once('exit', () => { exited = true; });
 
@@ -106,33 +107,13 @@ async function startBrowser(spkiHash) {
     if (!endpoint) await sleep(100);
   }
   if (!endpoint) {
-    spawnSync('taskkill', ['/PID', String(browser.pid), '/T', '/F'], { stdio: 'ignore' });
+    stopProcessTree(browser);
     throw new Error('the browser did not open its debugging port');
   }
 
-  const ws = new WebSocket(endpoint);
-  await new Promise((done, fail) => {
-    ws.addEventListener('open', done, { once: true });
-    ws.addEventListener('error', fail, { once: true });
-  });
-  let nextId = 0;
-  const pending = new Map();
   const listeners = [];
-  ws.addEventListener('message', (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id && pending.has(message.id)) {
-      const { done, fail, method } = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.error) fail(new Error(`${method}: ${message.error.message}`));
-      else done(message.result);
-    } else if (message.method) {
-      for (const listener of listeners) listener(message);
-    }
-  });
-  const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
-    const id = ++nextId;
-    pending.set(id, { done, fail, method });
-    ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+  const { send, close } = await connectCdp(endpoint, (message) => {
+    for (const listener of listeners) listener(message);
   });
 
   const stop = async () => {
@@ -142,12 +123,8 @@ async function startBrowser(spkiHash) {
       // Already closing.
     }
     for (let i = 0; i < 30 && !exited; i += 1) await sleep(100);
-    if (!exited) spawnSync('taskkill', ['/PID', String(browser.pid), '/T', '/F'], { stdio: 'ignore' });
-    try {
-      ws.close();
-    } catch {
-      // Already closed.
-    }
+    if (!exited) stopProcessTree(browser);
+    close();
     for (let i = 0; i < 10; i += 1) {
       try {
         rmSync(profile, { recursive: true, force: true });
@@ -238,7 +215,6 @@ async function screenshot(page, base) {
   const name = `${base}${captureSuffix}`;
   const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(rendersFor(current), `${name}.png`), Buffer.from(data, 'base64'));
-  writeFileSync(join(rendersFor(current), `${name}.resources.json`), JSON.stringify(await page.evaluate('__perf.resources()'), null, 1));
   return createHash('sha256').update(data).digest('hex').slice(0, 16);
 }
 
@@ -273,15 +249,15 @@ async function weaponScenario(browser, profile, weapon, url, capture) {
     await page.send('Profiler.start');
   };
   await profileStart();
-  const finish = async (name, wantsPaint = true) => {
-    await settle(page, { wantsPaint });
+  const finish = async (name) => {
+    await settle(page, { wantsPaint: true });
     const metrics = await page.evaluate(`__perf.read()`);
     if (CPU_PROFILE) {
       const { profile: cpu } = await page.send('Profiler.stop');
       writeFileSync(join(rendersFor(current), `${weapon}-${name}-${profile}.cpuprofile`), JSON.stringify(cpu));
       await profileStart();
     }
-    metrics.compositeHash = wantsPaint ? await page.evaluate(`__perf.compositeHash()`) : null;
+    metrics.compositeHash = await page.evaluate(`__perf.compositeHash()`);
     if (capture) metrics.screenHash = await screenshot(page, `${weapon}-${name}`);
     steps[name] = metrics;
   };
@@ -373,8 +349,7 @@ async function showcaseScenario(browser, profile, url, capture) {
 }
 
 function median(values) {
-  const sorted = values.filter((value) => typeof value === 'number' && !Number.isNaN(value)).sort((a, b) => a - b);
-  if (!sorted.length) return undefined;
+  const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   const value = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
   return Math.round(value * 10) / 10;
@@ -400,15 +375,24 @@ const HOOK = readFileSync(new URL('./pageHook.js', import.meta.url), 'utf8');
 
 if (BUILD) await buildSite();
 if (BUILD_ONLY) process.exit(0);
+const browserPath = findBrowser();
+for (const variant of VARIANTS) {
+  // compare.mjs reads every render in the folder, so none may stay from an earlier run.
+  rmSync(rendersFor(variant), { recursive: true, force: true });
+  mkdirSync(rendersFor(variant), { recursive: true });
+}
 // The small copies and DXT files deploy-textures.yml makes. Delete the folder after changing textures.
 const SMALL = join(OUT, 'small');
-if (!existsSync(SMALL)) {
+const SMALL_DONE = join(SMALL, 'complete');
+if (!existsSync(SMALL_DONE)) {
+  rmSync(SMALL, { recursive: true, force: true });
   for (const args of [
     ['tools/build/small-textures.mjs', 'public/data/textures', join(SMALL, 'data')],
     ['tools/build/game-textures.mjs', 'public/data/textures', 'texture-mips', join(SMALL, 'data', 'textures-dxt')],
   ]) {
     if (spawnSync(process.execPath, args, { stdio: 'inherit' }).status !== 0) throw new Error(`${args[0]} failed`);
   }
+  writeFileSync(SMALL_DONE, '');
 }
 const site = await startSite({ siteDir: () => siteFor(current), publicDir: resolve('public'), smallDir: SMALL, appPort: APP_PORT, texturePort: TEXTURE_PORT, certDir: join(OUT, 'cert') });
 
@@ -428,7 +412,6 @@ const runCase = async (profile, scenario, run, capture) => {
   }
 };
 
-let exitCode = 0;
 try {
   for (const profile of PROFILE_NAMES) {
     for (const scenario of SCENARIOS) {
@@ -467,10 +450,9 @@ try {
     }
   }
 } finally {
-  await site.stop();
+  site.stop();
 }
 
-const head = spawnSync('git', ['log', '-1', '--format=%h %s'], { encoding: 'utf8' }).stdout.trim();
 for (const variant of VARIANTS) {
   const variantRaw = raw.filter((entry) => entry.variant === variant);
   const medians = {};
@@ -486,7 +468,8 @@ for (const variant of VARIANTS) {
   const output = join(OUT, `${variant}.json`);
   writeFileSync(output, JSON.stringify({
     label: variant,
-    head,
+    // Missing for a build made before builds recorded their commit.
+    head: existsSync(commitFileFor(variant)) ? readFileSync(commitFileFor(variant), 'utf8') : undefined,
     date: new Date().toISOString(),
     runs: RUNS,
     profiles: PROFILES,
@@ -499,5 +482,4 @@ for (const variant of VARIANTS) {
   console.log(`wrote ${output}${failures.length ? ` with ${failures.length} failed attempts` : ''}`);
 }
 const expected = VARIANTS.length * PROFILE_NAMES.length * SCENARIOS.length * RUNS;
-if (raw.length < expected) exitCode = 1;
-process.exit(exitCode);
+process.exit(raw.length < expected ? 1 : 0);
