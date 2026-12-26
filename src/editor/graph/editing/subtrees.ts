@@ -1,16 +1,12 @@
 import type { OperationGraph, OperationGraphNode } from '../types';
-import { validateOperationGraph } from '../validation';
-import { findOperationGraphNode, makeEdge } from '../operationGraph';
+import { findOperationGraphNode, incomingEdges, makeEdge } from '../operationGraph';
 import {
   editFailure,
   editSuccess,
-  immutableGraph,
-  incomingEdges,
   isVariadicTarget,
   mutableGraph,
   setOrderedInputs,
   uniqueId,
-  type OperationGraphEditDiagnostic,
   type OperationGraphEditResult,
 } from './core';
 
@@ -21,15 +17,6 @@ export interface DuplicatedOperationGraphSubtree {
 
 export interface DeletedOperationGraphSubtree {
   readonly deletedNodeIds: readonly string[];
-}
-
-export interface DeleteOperationGraphSubtreeOptions {
-  /** Permit a deliberately incomplete graph. This is useful for editors with a staged repair flow. */
-  readonly allowInvalid?: boolean;
-}
-
-function validationDiagnostics(graph: OperationGraph): readonly OperationGraphEditDiagnostic[] {
-  return validateOperationGraph(graph).diagnostics;
 }
 
 /** Duplicate a node and every incoming descendant as a detached, independently editable subtree. */
@@ -51,7 +38,6 @@ export function duplicateOperationGraphSubtree(
       id,
       raw: structuredClone(original.raw),
       sourcePath: [...original.sourcePath, 'duplicate', id],
-      children: [],
     });
     createdIds.push(id);
     for (const { source, inputIndex } of incomingEdges(graph, original.id)) {
@@ -64,11 +50,10 @@ export function duplicateOperationGraphSubtree(
   return editSuccess(mutable, { rootId: duplicatedRoot, nodeIds: createdIds });
 }
 
-/** Delete a node's entire incoming subtree, repairing variadic ordering when the result remains valid. */
+/** Delete a node's entire incoming subtree and renumber the inputs left on a variadic parent. */
 export function deleteOperationGraphSubtree(
   graph: OperationGraph,
   nodeId: string,
-  options: DeleteOperationGraphSubtreeOptions = {},
 ): OperationGraphEditResult<DeletedOperationGraphSubtree> {
   const root = findOperationGraphNode(graph, nodeId);
   if (!root) return editFailure(graph, 'missing-node', `Node ${nodeId} does not exist.`, nodeId);
@@ -97,20 +82,5 @@ export function deleteOperationGraphSubtree(
   mutable.nodes = mutable.nodes.filter((node) => !deleted.has(node.id));
   mutable.edges = mutable.edges.filter((edge) => !deleted.has(edge.source) && !deleted.has(edge.target));
   if (parent) setOrderedInputs(mutable, parent.id, incomingEdges(mutable, parent.id));
-  const next = immutableGraph(mutable);
-  const wasValid = validateOperationGraph(graph).valid;
-  const nextValidation = validateOperationGraph(next);
-  if (!options.allowInvalid && wasValid && !nextValidation.valid) {
-    return {
-      ok: false,
-      graph,
-      diagnostics: validationDiagnostics(next),
-    };
-  }
-  return {
-    ok: true,
-    graph: next,
-    value: { deletedNodeIds: [...deleted] },
-    diagnostics: options.allowInvalid ? validationDiagnostics(next) : [],
-  };
+  return editSuccess(mutable, { deletedNodeIds: [...deleted] });
 }

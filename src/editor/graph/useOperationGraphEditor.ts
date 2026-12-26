@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { Compositor } from '../../compositor/compositor';
 import type { DataSource } from '../../data/loader';
@@ -21,9 +21,7 @@ import {
   operationGraphChildren,
   operationToGraph,
   composeOperationGraphNode,
-  exportOperationGraphPng,
   exportOperationGraphVtf,
-  operationGraphPreviewObjectUrl,
   reconnectOperationGraph,
   reorderOperationGraphInputs,
   createOperationGraphNode,
@@ -59,12 +57,6 @@ type GraphEditorProps = NonNullable<WorkbenchEditorProps['graph']>;
 function samePath(left: readonly string[], right: readonly string[]): boolean {
   const key = (path: readonly string[]): string => path.join('/').replaceAll('/operation_node/0/', '/operation_node/');
   return key(left) === key(right);
-}
-
-function downloadBytes(bytes: Uint8Array, fileName: string, mimeType: string): void {
-  const copy = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(copy).set(bytes);
-  downloadBlob(new Blob([copy], { type: mimeType }), fileName);
 }
 
 interface UseOperationGraphEditorOptions extends
@@ -149,7 +141,6 @@ export function useOperationGraphEditor({
   const [selectedOperationGraphNodeId, setSelectedOperationGraphNodeId] = useState<string | null>(null);
   const [committedStageIds, setCommittedStageIds] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [operationGraphPreviewUrls, setOperationGraphPreviewUrls] = useState<Record<string, string>>({});
-  const operationGraphPreviewUrlLeasesRef = useRef(new Map<string, { url: string; dispose: () => void }>());
   const operationGraph = operationGraphDraft?.revision === editorRevision
     ? operationGraphDraft.graph
     : committedOperationGraph;
@@ -163,23 +154,22 @@ export function useOperationGraphEditor({
   const operationGraphVariables = useMemo<GraphVariableOption[]>(() => {
     const options: GraphVariableOption[] = [];
     const seen = new Set<string>();
-    const push = (variable: VarDefMsg, scope: string, editable: boolean): void => {
+    const push = (variable: VarDefMsg, scope: string): void => {
       if (seen.has(variable.name)) return;
       seen.add(variable.name);
       options.push({
         name: variable.name,
         scope,
-        editable,
         ...(variable.value !== undefined ? { value: variable.value } : {}),
       });
     };
     for (const variable of varDefList(operationGraph?.operationSnapshot?.header.variables)) {
-      push(variable, 'This operation', true);
+      push(variable, 'This operation');
     }
     const definitionHeader = editorCurrent && isRecordValue(editorCurrent.definition.header)
       ? editorCurrent.definition.header
       : undefined;
-    for (const variable of varDefList(definitionHeader?.variables)) push(variable, 'This paint kit', true);
+    for (const variable of varDefList(definitionHeader?.variables)) push(variable, 'This paint kit');
     return options;
   }, [editorCurrent, operationGraph]);
 
@@ -331,7 +321,7 @@ export function useOperationGraphEditor({
         );
         return;
       case 'delete':
-        applyOperationGraphEdit((graph) => deleteOperationGraphSubtree(graph, change.nodeId, { allowInvalid: true }));
+        applyOperationGraphEdit((graph) => deleteOperationGraphSubtree(graph, change.nodeId));
         return;
       case 'reorder': {
         const order = operationGraphChildren(operationGraph, change.nodeId);
@@ -347,17 +337,11 @@ export function useOperationGraphEditor({
     }
   }, [applyOperationGraphEdit, operationGraph]);
   useEffect(() => {
-    const previewUrlLeases = operationGraphPreviewUrlLeasesRef.current;
-    const disposePreviews = () => {
-      for (const lease of previewUrlLeases.values()) lease.dispose();
-      previewUrlLeases.clear();
-      setOperationGraphPreviewUrls({});
-    };
-    disposePreviews();
     if (!operationGraph || paintSubView !== 'graph' || !recipeRoots || !engineReady) return;
     const compositor = compositorRef.current;
     if (!compositor) return;
     let cancelled = false;
+    const urls: string[] = [];
     const render = async (): Promise<void> => {
       let completedBatch: Record<string, string> = {};
       let completedBatchSize = 0;
@@ -382,13 +366,11 @@ export function useOperationGraphEditor({
           if (!result.ok) continue;
           stage = result.render;
           if (cancelled) return;
-          const urlLease = await operationGraphPreviewObjectUrl(stage, { maxDimension: 180 });
-          if (cancelled) {
-            urlLease.dispose();
-            return;
-          }
-          previewUrlLeases.set(node.id, urlLease);
-          completedBatch[node.id] = urlLease.url;
+          const blob = await stage.previewBlob(180);
+          if (cancelled) return;
+          const url = URL.createObjectURL(blob);
+          urls.push(url);
+          completedBatch[node.id] = url;
           completedBatchSize += 1;
           if (completedBatchSize >= 6) publishBatch();
         } catch (cause) {
@@ -403,7 +385,8 @@ export function useOperationGraphEditor({
     void render();
     return () => {
       cancelled = true;
-      disposePreviews();
+      for (const url of urls) URL.revokeObjectURL(url);
+      setOperationGraphPreviewUrls({});
     };
   }, [compositorRef, editorRevision, engineReady, operationGraph, paintSubView, recipeRoots, state.seed]);
 
@@ -448,9 +431,9 @@ export function useOperationGraphEditor({
         .join('_')
         .slice(0, 160) || 'warpaint_stage';
       if (format === 'png') {
-        downloadBytes(await exportOperationGraphPng(render, { maxDimension: 1024 }), `${fileBase}.png`, 'image/png');
+        downloadBlob(await render.previewBlob(1024, false), `${fileBase}.png`);
       } else {
-        downloadBytes(exportOperationGraphVtf(render), `${fileBase}.vtf`, 'application/octet-stream');
+        downloadBlob(new Blob([exportOperationGraphVtf(render).slice()], { type: 'application/octet-stream' }), `${fileBase}.vtf`);
       }
     } catch (cause) {
       setOperationGraphEditError(cause instanceof Error ? cause.message : 'The graph node could not be exported.');

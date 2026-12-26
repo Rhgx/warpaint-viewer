@@ -57,12 +57,12 @@ function operation(rootNodes: Many<OperationNodeMsg>) {
 test('operation graph round trips raw messages, variable references, unknown fields, and order', () => {
   const original = operation(lerp([texture('background_texture'), texture('foreground_texture'), select()]));
 
-  const graph = operationToGraph(original, { pathPrefix: ['operation'] });
+  const graph = operationToGraph(original);
   assert.equal(graph.nodes.filter((node) => node.kind === 'combine_lerp').length, 1);
   assert.deepEqual(operationGraphChildren(graph, graph.roots[0]), [
-    'operation-node:operation/operation_node/#0/stage/combine_lerp/operation_node/#0',
-    'operation-node:operation/operation_node/#0/stage/combine_lerp/operation_node/#1',
-    'operation-node:operation/operation_node/#0/stage/combine_lerp/operation_node/#2',
+    'operation-node:operation_node/#0/stage/combine_lerp/operation_node/#0',
+    'operation-node:operation_node/#0/stage/combine_lerp/operation_node/#1',
+    'operation-node:operation_node/#0/stage/combine_lerp/operation_node/#2',
   ]);
 
   assert.deepEqual(graphToOperation(graph), original);

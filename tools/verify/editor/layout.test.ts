@@ -54,10 +54,11 @@ test('preview height changes move following nodes without changing authored orde
   const graph = operationNodesToGraph([add([texture('a'), texture('b'), texture('c')])]);
   const dimensions: Record<string, OperationGraphNodeDimensions> = {};
   for (const node of graph.nodes) dimensions[node.id] = { width: 240, height: 120 };
-  const first = layoutOperationGraph(graph, { verticalGap: 20, nodeDimensions: dimensions });
+  const gaps = { horizontalGap: 32, verticalGap: 20, outputGap: 32 };
+  const first = layoutOperationGraph(graph, { ...gaps, nodeDimensions: dimensions });
   const sourceIds = operationGraphChildren(graph, graph.roots[0]);
   dimensions[sourceIds[1]] = { width: 240, height: 620 };
-  const second = layoutOperationGraph(graph, { verticalGap: 20, nodeDimensions: dimensions });
+  const second = layoutOperationGraph(graph, { ...gaps, nodeDimensions: dimensions });
 
   assert.equal(second[sourceIds[0]].y, first[sourceIds[0]].y);
   assert.equal(second[sourceIds[1]].y, first[sourceIds[1]].y);

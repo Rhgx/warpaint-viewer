@@ -55,7 +55,7 @@ test('still rejects malformed connection indexes and arity', () => {
     ...addGraph,
     edges: [...addGraph.edges, {
       id: 'bad-index-edge',
-      source: addGraph.nodes.find((node) => node.kind === 'texture_lookup')?.id ?? 'missing',
+      source: addGraph.edges[0].source,
       target: addRoot.id,
       sourceHandle: 'output',
       targetHandle: 'input-99',

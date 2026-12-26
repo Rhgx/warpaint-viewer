@@ -30,7 +30,6 @@ import { GraphValueField } from './OperationGraphFields';
 import {
   editableParametersFor,
   nodeKindLabel,
-  operationNodeKind,
   portTypeClass,
   portTypeLabel,
   shortTexturePath,
@@ -137,7 +136,7 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
 
   const renderField = (entry: EditableParameter): React.JSX.Element => (
     <GraphValueField
-      key={`${entry.address.field}-${entry.address.index ?? 'direct'}`}
+      key={entry.address.field}
       label={entry.meta.label}
       kind={entry.meta.kind}
       field={entry.field}
@@ -154,7 +153,7 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
     <article
       className={NODE}
       data-slot="graph-node"
-      data-graph-kind={operationNodeKind(node)}
+      data-graph-kind={node.kind.replaceAll('_', '-')}
       data-emphasis={data.emphasis}
       data-search-match={data.searchMatch === undefined ? undefined : String(data.searchMatch)}
       data-search-current={data.searchCurrent ? '' : undefined}

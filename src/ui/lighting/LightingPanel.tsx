@@ -13,7 +13,6 @@ import {
   MIN_SPOT_ANGLE_DEGREES,
   createDefaultCustomLightingRig,
   type CustomLight,
-  type CustomLightType,
 } from '../../viewer/lighting/customLightingModel';
 import { useArmedConfirm } from '../../hooks/useArmedConfirm';
 import { SelectField } from '../common/controls';
@@ -27,7 +26,6 @@ import {
   DEFAULT_FINITE_RANGE,
   ROLE_TEMPLATES,
   TYPE_OPTIONS,
-  TYPE_TEMPLATES,
   changeLightType,
   nextLightId,
   templateLight,
@@ -56,7 +54,7 @@ function NameInput({ light, onCommit }: { light: CustomLight; onCommit: (name: s
   });
   return (
     <Input
-      className="h-5.5 min-h-0 min-w-0 px-1.5 py-0 [font-family:inherit] text-11 font-semibold text-text focus:border-accent touch:h-8"
+      className="h-5.5 min-h-0 min-w-0 px-1.5 py-0 text-11 font-semibold text-text focus:border-accent touch:h-8"
       maxLength={64}
       aria-label="Light name"
       {...draft}
@@ -250,7 +248,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
               </div>
               <span className={ADD_GROUP}>Blank</span>
               <div className="grid grid-cols-3 gap-1">
-                {TYPE_TEMPLATES.map((option) => (
+                {TYPE_OPTIONS.map((option) => (
                   <Button
                     key={option.value}
                     size="sm"
@@ -258,7 +256,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
                     data-slot="lighting-add-option"
                     onClick={() => addLight(option.value)}
                   >
-                    <LightIcon type={option.type} size={11} />
+                    <LightIcon type={option.value} size={11} />
                     <span>{option.label}</span>
                   </Button>
                 ))}
@@ -280,7 +278,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
                 className="min-h-5.5 min-w-0 flex-1 px-1.75 py-0.5 text-11 touch:min-h-control"
                 value={selected.type}
                 options={TYPE_OPTIONS}
-                onChange={(value) => commit(changeLightType(selected, value as CustomLightType))}
+                onChange={(value) => commit(changeLightType(selected, value))}
               />
             </FieldRow>
 

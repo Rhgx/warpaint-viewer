@@ -6,7 +6,6 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
-  applyNodeChanges,
   getViewportForBounds,
   useReactFlow,
   useUpdateNodeInternals,
@@ -36,18 +35,17 @@ import {
   validateOperationGraph,
   type OperationGraphDiagnostic,
   type OperationGraphEdge,
+  type OperationGraphNodeDimensions,
   type OperationStageKind,
 } from '../../editor/graph';
 import { OperationFlowEdge } from './OperationFlowEdge';
 import { NodeKindIcon, OperationFlowNode } from './OperationFlowNode';
 import {
-  canonicalDimension,
   connectionIsValid,
   flowConnectionFromReactFlow,
   nodeKindLabel,
   portTypeClass,
   portTypeLabel,
-  sameFlowNodeData,
   sourceSummary,
   traceNodes,
 } from './operationGraphFlowModel';
@@ -117,8 +115,8 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
   const { fitView, screenToFlowPosition, setViewport } = useReactFlow<FlowNode, FlowEdge>();
   const updateNodeInternals = useUpdateNodeInternals();
   const [positions, setPositions] = useState<Record<string, XYPosition>>({});
-  const [measurements, setMeasurements] = useState<Record<string, { readonly width?: number; readonly height?: number }>>({});
-  const pendingMeasurementsRef = useRef<Record<string, { readonly width?: number; readonly height?: number }>>({});
+  const [measurements, setMeasurements] = useState<Record<string, OperationGraphNodeDimensions>>({});
+  const pendingMeasurementsRef = useRef<Record<string, OperationGraphNodeDimensions>>({});
   const measurementFrameRef = useRef<number | null>(null);
   const [query, setQuery] = useState('');
   const [searchMatchIndex, setSearchMatchIndex] = useState(0);
@@ -164,14 +162,9 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     for (const values of map.values()) values.sort((left, right) => left.inputIndex - right.inputIndex);
     return map;
   }, [graph.edges]);
-  const nodeDimensions = useMemo(() => Object.fromEntries(Object.entries(measurements).flatMap(([id, size]) => (
-    size.width !== undefined && size.height !== undefined
-      ? [[id, { width: size.width, height: size.height }]]
-      : []
-  ))), [measurements]);
   const layout = useMemo(
-    () => layoutOperationGraph(graph, { nodeDimensions, ...LAYOUT_OPTIONS }),
-    [graph, nodeDimensions],
+    () => layoutOperationGraph(graph, { nodeDimensions: measurements, ...LAYOUT_OPTIONS }),
+    [graph, measurements],
   );
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const searchMatchIds = useMemo(() => {
@@ -322,7 +315,6 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
   };
 
   const handleNodeChanges = useCallback((changes: NodeChange<FlowNode>[]): void => {
-    const changedNodes = applyNodeChanges(changes, flowNodesRef.current);
     setPositions((current) => {
       const next: Record<string, XYPosition> = { ...current };
       let changed = false;
@@ -335,11 +327,8 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
       }
       return changed ? next : current;
     });
-    for (const node of changedNodes) {
-      if (!node.measured) continue;
-      const width = canonicalDimension(node.measured.width);
-      const height = canonicalDimension(node.measured.height);
-      pendingMeasurementsRef.current[node.id] = { width, height };
+    for (const change of changes) {
+      if (change.type === 'dimensions' && change.dimensions) pendingMeasurementsRef.current[change.id] = change.dimensions;
     }
     if (measurementFrameRef.current === null) {
       measurementFrameRef.current = requestAnimationFrame(() => {
@@ -453,8 +442,7 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     }
   };
 
-  // Unchanged node data keeps its identity, so memoized cards skip renders during drags.
-  // Node objects stay new: React Flow mutates selection state and relies on fresh nodes.
+  // Built apart from flowNodes, so that dragging a card gives the memoized cards the same data.
   const nodeData = useMemo((): FlowNodeData[] => graph.nodes.map((node): FlowNodeData => {
     const isActive = activeNodeId === node.id;
     const emphasis: FlowNodeData['emphasis'] = isActive
@@ -485,19 +473,8 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
       searchCurrent: node.id === searchCurrentId,
     };
   }), [activeNodeId, connectedEdgesByTarget, diagnosticsByNode, graph.nodes, nodesById, normalizedQuery, searchCurrentId, onExportNode, onGraphChange, onOpenSelectEditor, onOpenStickerEditor, onOpenTextureEditor, onPreviewNode, onSelectKit, onUpdateParameter, paintNames, readOnly, relatedNodes, searchMatches, textureOptions, variables]);
-  const [stableNodeData, setStableNodeData] = useState<{ raw: FlowNodeData[]; stable: FlowNodeData[] }>(
-    () => ({ raw: [], stable: [] }),
-  );
-  let stableData = stableNodeData.stable;
-  if (stableNodeData.raw !== nodeData) {
-    const previousById = new Map(stableNodeData.stable.map((data) => [data.graphNode.id, data]));
-    stableData = nodeData.map((data) => {
-      const previous = previousById.get(data.graphNode.id);
-      return previous && sameFlowNodeData(previous, data) ? previous : data;
-    });
-    setStableNodeData({ raw: nodeData, stable: stableData });
-  }
-  const flowNodes = useMemo((): FlowNode[] => stableData.map((data): FlowNode => {
+  // Node objects stay new: React Flow mutates selection state and relies on fresh nodes.
+  const flowNodes = useMemo((): FlowNode[] => nodeData.map((data): FlowNode => {
     const node = data.graphNode;
     const defaultPosition = layout[node.id] ?? { x: 0, y: 0 };
     return {
@@ -510,7 +487,7 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
       draggable: !readOnly && node.kind !== 'output',
       ariaLabel: `${node.label}, ${nodeKindLabel(node.kind)} node`,
     };
-  }), [layout, measurements, positions, readOnly, stableData]);
+  }), [layout, measurements, nodeData, positions, readOnly]);
 
   const flowEdges = useMemo((): FlowEdge[] => graph.edges.map((edge) => {
     const onPath = relatedNodes.has(edge.source) && relatedNodes.has(edge.target);
@@ -561,7 +538,7 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
         <div className="flex min-h-control max-w-75 min-w-30 flex-[1_1_100px] items-center gap-1.5 rounded-sm border border-border bg-panel pr-1 pl-2 text-dim transition-fast hover:border-strong has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-accent" role="search" title="Search stages by name, type, or source path">
           <Search className="flex-none" size={14} />
           <Input
-            className="h-6.5 min-h-0 min-w-0 flex-1 border-0 bg-transparent p-0 [font-family:inherit] text-11 text-text placeholder:text-dim focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
+            className="h-6.5 min-h-0 min-w-0 flex-1 border-0 bg-transparent p-0 text-11 text-text placeholder:text-dim focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
             data-slot="graph-search-input"
             type="search"
             value={query}

@@ -11,7 +11,6 @@ import type {
   OperationGraphParameterAddress,
   OperationGraphParameterField,
   OperationGraphParameterValue,
-  OperationPortType,
   OperationStageKind,
 } from '../../editor/graph';
 import type { VarFieldMsg } from '../../protodefs/messages';
@@ -25,10 +24,7 @@ import type {
 export interface OperationGraphConnection {
   readonly source: string;
   readonly target: string;
-  readonly sourceHandle: string;
-  readonly targetHandle: string;
   readonly inputIndex: number;
-  readonly type: OperationPortType;
 }
 
 export type OperationGraphEditorChange =
@@ -159,7 +155,6 @@ export const PARAMETER_META: Readonly<Record<OperationGraphParameterField, Param
   texture_red: { label: 'RED Texture', kind: 'texture' },
   texture_blue: { label: 'BLU Texture', kind: 'texture' },
   groups: { label: 'Group Mask', kind: 'texture' },
-  select: { label: 'Selected Groups', kind: 'text' },
   adjust_black: { label: 'Black Point', kind: 'range', step: 1 },
   adjust_offset: { label: 'Offset', kind: 'range', step: 1 },
   adjust_gamma: { label: 'Gamma', kind: 'range', step: 0.05 },
@@ -178,5 +173,5 @@ export interface EditableParameter {
   readonly address: OperationGraphParameterAddress;
   readonly meta: ParameterMeta;
   readonly field?: VarFieldMsg;
-  readonly primary?: boolean;
+  readonly primary: boolean;
 }

@@ -21,26 +21,26 @@ import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { Input } from '../primitives/Input';
 import { Kbd } from '../primitives/Kbd';
+import { ToggleGroup } from '../primitives/ToggleGroup';
 import { EDITOR_NUMBER } from './editorStyles';
 
 const MAX_VISIBLE_OPTIONS = 80;
 
 // Node fields stay at their dense height: react-flow lays nodes out from their measured size.
-const NODE_INPUT = 'h-6 min-h-0 min-w-0 px-1.25 py-0 [font-family:inherit] text-10.5 text-text tabular-nums disabled:cursor-default disabled:opacity-45 disabled:hover:border-border';
+const NODE_INPUT = 'h-6 min-h-0 min-w-0 px-1.25 py-0 text-10.5 text-text tabular-nums disabled:cursor-default disabled:opacity-45 disabled:hover:border-border';
 const RANGE = 'flex min-w-0 flex-1 items-center gap-1';
 const AXIS = 'w-2 flex-none text-9 font-[650] text-dim';
 const POPUP_DETAIL = 'text-dim group-data-highlighted:text-inherit';
 const COMBOBOX_KEY = 'min-w-3.25 border-border bg-panel px-0.75 py-0 text-8.5';
-const SEGMENT = 'h-5.5 min-w-8.5 cursor-pointer border-0 border-border bg-panel px-1.75 text-9.5 font-[650] text-dim transition-fast focus-ring not-last:border-r not-disabled:not-data-active:hover:bg-panel-2 not-disabled:not-data-active:hover:text-text focus-visible:-outline-offset-2 disabled:cursor-default disabled:opacity-45 data-active:bg-accent data-active:text-accent-text disabled:data-active:bg-panel-2 disabled:data-active:text-text';
 
 interface GraphComboboxProps {
   readonly value: string;
   readonly options: readonly GraphComboboxOption[];
   readonly ariaLabel: string;
-  readonly placeholder?: string;
+  readonly placeholder: string;
   readonly allowCustom?: boolean;
-  readonly disabled?: boolean;
-  readonly leadingIcon?: 'texture' | 'variable';
+  readonly disabled: boolean;
+  readonly leadingIcon: 'texture' | 'variable';
   readonly onCommit: (value: string) => void;
 }
 
@@ -54,7 +54,7 @@ function GraphCombobox({
   ariaLabel,
   placeholder,
   allowCustom = false,
-  disabled = false,
+  disabled,
   leadingIcon,
   onCommit,
 }: GraphComboboxProps): React.JSX.Element {
@@ -132,7 +132,7 @@ function GraphCombobox({
           {leadingIcon === 'texture' && <ImageIcon className="flex-none text-dim" size={12} aria-hidden />}
           {leadingIcon === 'variable' && <Variable className="flex-none text-dim" size={12} aria-hidden />}
           <Autocomplete.Input
-            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 [font-family:inherit] text-10.5 text-ellipsis text-text outline-none placeholder:text-dim"
+            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-10.5 text-ellipsis text-text outline-none placeholder:text-dim"
             placeholder={placeholder}
             spellCheck={false}
             aria-label={ariaLabel}
@@ -331,43 +331,16 @@ const TOGGLE_FIXED = [{ value: '0', label: 'Off' }, { value: '1', label: 'On' }]
 // Stock paints author `0 1` for a flip that each seed decides.
 const TOGGLE_RANGE = [...TOGGLE_FIXED, { value: '0 1', label: 'Varies' }];
 
-interface GraphToggleProps {
-  readonly value: string;
-  readonly options: typeof TOGGLE_FIXED;
-  readonly ariaLabel: string;
-  readonly disabled: boolean;
-  readonly onCommit: (value: string) => void;
-}
-
-function GraphToggle({ value, options, ariaLabel, disabled, onCommit }: GraphToggleProps): React.JSX.Element {
-  return (
-    <div className="inline-flex overflow-hidden rounded-sm border border-border" role="group" aria-label={ariaLabel}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          className={SEGMENT}
-          data-active={option.value === value ? 'true' : undefined}
-          disabled={disabled}
-          onClick={() => onCommit(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 interface GraphValueFieldProps {
   readonly label: string;
   readonly kind: GraphFieldKind;
   readonly field?: VarFieldMsg;
   readonly variables: readonly GraphVariableOption[];
-  readonly textureOptions?: readonly GraphComboboxOption[];
+  readonly textureOptions: readonly GraphComboboxOption[];
   readonly step?: number;
-  readonly readOnly?: boolean;
+  readonly readOnly: boolean;
   /** Marks the value people came to this node to change. */
-  readonly primary?: boolean;
+  readonly primary: boolean;
   readonly onChange: (value: OperationGraphParameterValue) => void;
 }
 
@@ -379,8 +352,8 @@ export function GraphValueField({
   variables,
   textureOptions,
   step = 0.01,
-  readOnly = false,
-  primary = false,
+  readOnly,
+  primary,
   onChange,
 }: GraphValueFieldProps): React.JSX.Element {
   const boundVariable = field?.variable;
@@ -408,13 +381,10 @@ export function GraphValueField({
   const variableOptions = useMemo((): GraphComboboxOption[] => variables.map((variable) => ({
     value: variable.name,
     label: variable.name,
-    ...(variable.value ? { detail: variable.value } : {}),
-    ...(variable.scope ? { group: variable.scope } : {}),
+    detail: variable.value,
+    group: variable.scope,
   })), [variables]);
 
-  // A binding declared outside this editor can be re-pointed, but its value is read where it is declared.
-  const declarationLocked = Boolean(boundVariable) && declaration?.editable === false;
-  const controlsDisabled = readOnly || declarationLocked;
   const bindingActionLabel = boundVariable
     ? `Unlink from ${boundVariable} and keep ${effectiveText} on this node`
     : pendingBinding
@@ -430,12 +400,12 @@ export function GraphValueField({
         return (
           <GraphCombobox
             value={effectiveText}
-            options={textureOptions ?? []}
+            options={textureOptions}
             ariaLabel={ariaLabel}
             placeholder="Choose a texture"
             leadingIcon="texture"
             allowCustom
-            disabled={controlsDisabled}
+            disabled={readOnly}
             onCommit={emitLiteral}
           />
         );
@@ -445,33 +415,21 @@ export function GraphValueField({
             numbers={numbers}
             ariaLabel={ariaLabel}
             step={step}
-            disabled={controlsDisabled}
+            disabled={readOnly}
             canVary={canVary}
             onCommit={emitNumbers}
           />
         );
       case 'vector':
-        return <GraphVectorInput numbers={numbers} ariaLabel={ariaLabel} step={step} disabled={controlsDisabled} onCommit={emitNumbers} />;
+        return <GraphVectorInput numbers={numbers} ariaLabel={ariaLabel} step={step} disabled={readOnly} onCommit={emitNumbers} />;
       case 'toggle':
         return (
-          <GraphToggle
+          <ToggleGroup
+            size="dense"
+            label={ariaLabel}
             value={numbers.length > 1 && numbers[0] !== numbers[1] ? '0 1' : numbers[0] === 1 || effectiveText.toLocaleLowerCase() === 'true' ? '1' : '0'}
-            options={canVary ? TOGGLE_RANGE : TOGGLE_FIXED}
-            ariaLabel={ariaLabel}
-            disabled={controlsDisabled}
-            onCommit={emitLiteral}
-          />
-        );
-      default:
-        return (
-          <Input
-            type="text"
-            className={cn(NODE_INPUT, 'flex-1')}
-            value={effectiveText}
-            disabled={controlsDisabled}
-            aria-label={ariaLabel}
-            onKeyDown={(event) => event.stopPropagation()}
-            onChange={(event) => emitLiteral(event.target.value)}
+            options={(canVary ? TOGGLE_RANGE : TOGGLE_FIXED).map((option) => ({ ...option, disabled: readOnly }))}
+            onChange={emitLiteral}
           />
         );
     }
@@ -519,12 +477,9 @@ export function GraphValueField({
           {boundVariable && (
             <span
               className="flex-none rounded-sm border border-border bg-panel-2 px-1 py-px text-8.5 font-[650] tracking-[.03em] text-dim uppercase"
-              data-locked={declarationLocked ? 'true' : undefined}
-              title={declarationLocked
-                ? `${boundVariable} is declared by ${declaration?.scope ?? 'another definition'} and is read-only here`
-                : `Changing this edits ${boundVariable} everywhere it is used`}
+              title={`Changing this edits ${boundVariable} everywhere it is used`}
             >
-              {declarationLocked ? declaration?.scope ?? 'Declared' : 'Variable'}
+              Variable
             </span>
           )}
           {valueControl}

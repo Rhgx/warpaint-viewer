@@ -142,7 +142,7 @@ export function PercentInput({ value, min, max, label, onCommit }: {
   return (
     <span className="inline-flex items-center gap-px text-dim">
       <input
-        className="h-5 w-10 rounded-sm border border-border bg-panel px-1 text-right [font-family:inherit] text-12 text-text tabular-nums outline-none transition-fast focus-ring hover:border-strong focus:border-accent"
+        className="h-5 w-10 rounded-sm border border-border bg-panel px-1 text-right text-12 text-text tabular-nums outline-none transition-fast focus-ring hover:border-strong focus:border-accent"
         inputMode="numeric"
         aria-label={label}
         onFocus={(event) => event.currentTarget.select()}

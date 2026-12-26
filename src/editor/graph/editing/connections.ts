@@ -1,10 +1,9 @@
 import type { OperationGraph, OperationGraphEdge } from '../types';
-import { CONTAINER_KINDS, findOperationGraphNode, makeEdge } from '../operationGraph';
+import { CONTAINER_KINDS, findOperationGraphNode, incomingEdges, makeEdge } from '../operationGraph';
 import {
   diagnosticResult,
   editFailure,
   editSuccess,
-  incomingEdges,
   isVariadicTarget,
   mutableGraph,
   portAt,
@@ -64,27 +63,6 @@ function guardConnection(
   return undefined;
 }
 
-function advisoryForConnection(
-  graph: OperationGraph,
-  sourceId: string,
-  targetId: string,
-  inputIndex: number,
-): OperationGraphEditDiagnostic | undefined {
-  const source = findOperationGraphNode(graph, sourceId);
-  const target = findOperationGraphNode(graph, targetId);
-  const targetPort = target ? portAt(target, inputIndex) : undefined;
-  if (!source || !target || !targetPort) return undefined;
-  const roleCrossing = (source.outputType === 'texture' && targetPort.type === 'mask')
-    || (source.outputType === 'mask' && targetPort.type === 'texture');
-  if (!roleCrossing) return undefined;
-  return {
-    code: 'invalid-port-type',
-    severity: 'warning',
-    message: `${target.label} input ${inputIndex + 1} crosses the advisory ${targetPort.type}/${source.outputType} role; both stages produce RGBA data.`,
-    nodeId: targetId,
-  };
-}
-
 export function connectOperationGraph(
   graph: OperationGraph,
   sourceId: string,
@@ -96,8 +74,7 @@ export function connectOperationGraph(
   const mutable = mutableGraph(graph);
   const sourceType = findOperationGraphNode(graph, sourceId)?.outputType ?? 'unknown';
   mutable.edges.push(makeEdge(sourceId, targetId, inputIndex, sourceType));
-  const advisory = advisoryForConnection(graph, sourceId, targetId, inputIndex);
-  return editSuccess(mutable, undefined, advisory ? [advisory] : []);
+  return editSuccess(mutable, undefined);
 }
 
 export function reconnectOperationGraph(

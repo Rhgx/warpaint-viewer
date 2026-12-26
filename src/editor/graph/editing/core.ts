@@ -7,6 +7,7 @@ import {
   type OperationGraphPort,
 } from '../types';
 import {
+  incomingEdges,
   makeEdge,
   inputPortsFor as portsFor,
 } from '../operationGraph';
@@ -19,7 +20,6 @@ type OperationGraphEditDiagnosticCode =
   | 'invalid-target'
   | 'occupied-input'
   | 'invalid-order'
-  | 'unsupported-kind'
   | 'cannot-delete'
   | 'cannot-duplicate'
   | 'invalid-parameter'
@@ -54,12 +54,6 @@ const VARIADIC_KINDS: ReadonlySet<OperationGraphNodeKind> = new Set<OperationGra
   'combine_multiply',
 ]);
 
-export function incomingEdges(graph: OperationGraph, target: string): readonly OperationGraphEdge[] {
-  return graph.edges
-    .filter((candidate) => candidate.target === target)
-    .sort((left, right) => left.inputIndex - right.inputIndex || left.id.localeCompare(right.id));
-}
-
 export interface MutableGraph {
   nodes: OperationGraphNode[];
   edges: OperationGraphEdge[];
@@ -74,15 +68,10 @@ export function mutableGraph(graph: OperationGraph): MutableGraph {
   return { ...copy, nodes: [...copy.nodes], edges: [...copy.edges], roots: [...copy.roots] };
 }
 
-export function immutableGraph(graph: MutableGraph): OperationGraph {
-  const nodes = graph.nodes.map((node) => {
-    const children = incomingEdges(graph, node.id).map((edge) => edge.source);
-    return {
-      ...node,
-      children,
-      ...(isVariadicTarget(node) ? { inputPorts: portsFor(node.kind, children.length) } : {}),
-    };
-  });
+function immutableGraph(graph: MutableGraph): OperationGraph {
+  const nodes = graph.nodes.map((node) => (
+    isVariadicTarget(node) ? { ...node, inputPorts: portsFor(node.kind, incomingEdges(graph, node.id).length) } : node
+  ));
   return { ...graph, nodes, roots: incomingEdges(graph, graph.outputId).map((edge) => edge.source) };
 }
 
@@ -107,9 +96,8 @@ export function editFailure<T>(
 export function editSuccess<T>(
   graph: MutableGraph,
   value: T,
-  diagnostics: readonly OperationGraphEditDiagnostic[] = [],
 ): OperationGraphEditSuccess<T> {
-  return { ok: true, graph: immutableGraph(graph), value, diagnostics };
+  return { ok: true, graph: immutableGraph(graph), value, diagnostics: [] };
 }
 
 export function uniqueId(existing: ReadonlySet<string>, kind: string, sourceId?: string): string {

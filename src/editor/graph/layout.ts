@@ -1,15 +1,13 @@
+import { operationGraphChildren } from './operationGraph';
 import type {
   OperationGraph,
   OperationGraphLayout,
-  OperationGraphLayoutOptions,
   OperationGraphPosition,
 } from './types';
 
-const DEFAULT_HORIZONTAL_GAP = 32;
-const DEFAULT_VERTICAL_GAP = 28;
-const DEFAULT_OUTPUT_GAP = 32;
-const DEFAULT_NODE_WIDTH = 240;
-const DEFAULT_NODE_HEIGHT = 270;
+// For nodes that have not been measured yet.
+const FALLBACK_WIDTH = 240;
+const FALLBACK_HEIGHT = 270;
 
 /** Runtime dimensions used by the editor layout. They are never serialized. */
 export interface OperationGraphNodeDimensions {
@@ -17,22 +15,12 @@ export interface OperationGraphNodeDimensions {
   readonly height: number;
 }
 
-/** Optional sizing inputs layered on top of the stable graph layout options. */
-interface OperationGraphLayoutSizingOptions {
+interface OperationGraphLayoutOptions {
+  readonly horizontalGap: number;
+  readonly verticalGap: number;
+  readonly outputGap: number;
   /** Measured React Flow node boxes, keyed by stable operation graph ID. */
-  readonly nodeDimensions?: Readonly<Record<string, OperationGraphNodeDimensions>>;
-  /** Conservative fallback width for nodes that have not been measured yet. */
-  readonly defaultNodeWidth?: number;
-  /** Conservative fallback height for nodes that have not been measured yet. */
-  readonly defaultNodeHeight?: number;
-}
-
-export type OperationGraphLayoutOptionsWithSizing = OperationGraphLayoutOptions & OperationGraphLayoutSizingOptions;
-
-function orderedIncoming(graph: OperationGraph, nodeId: string) {
-  return graph.edges
-    .filter((edge) => edge.target === nodeId && edge.target !== graph.outputId)
-    .sort((a, b) => a.inputIndex - b.inputIndex || a.id.localeCompare(b.id));
+  readonly nodeDimensions: Readonly<Record<string, OperationGraphNodeDimensions>>;
 }
 
 function positiveDimension(value: number | undefined, fallback: number): number {
@@ -45,26 +33,19 @@ function positiveDimension(value: number | undefined, fallback: number): number 
  */
 export function layoutOperationGraph(
   graph: OperationGraph,
-  options: OperationGraphLayoutOptionsWithSizing = {},
+  { horizontalGap, verticalGap, outputGap, nodeDimensions }: OperationGraphLayoutOptions,
 ): OperationGraphLayout {
-  const horizontalGap = positiveDimension(options.horizontalGap, DEFAULT_HORIZONTAL_GAP);
-  const verticalGap = positiveDimension(options.verticalGap, DEFAULT_VERTICAL_GAP);
-  const outputGap = positiveDimension(options.outputGap, DEFAULT_OUTPUT_GAP);
-  const fallbackWidth = positiveDimension(options.defaultNodeWidth, DEFAULT_NODE_WIDTH);
-  const fallbackHeight = positiveDimension(options.defaultNodeHeight, DEFAULT_NODE_HEIGHT);
-  const measured = options.nodeDimensions;
   const depths = new Map<string, number>();
 
   const dimensionsOf = (nodeId: string): OperationGraphNodeDimensions => {
-    const value = measured?.[nodeId];
+    const value = nodeDimensions[nodeId];
     return {
-      width: positiveDimension(value?.width, fallbackWidth),
-      height: positiveDimension(value?.height, fallbackHeight),
+      width: positiveDimension(value?.width, FALLBACK_WIDTH),
+      height: positiveDimension(value?.height, FALLBACK_HEIGHT),
     };
   };
 
-  const childrenOf = (nodeId: string): string[] => orderedIncoming(graph, nodeId)
-    .map((edge) => edge.source);
+  const childrenOf = (nodeId: string): readonly string[] => operationGraphChildren(graph, nodeId);
 
   const depthOf = (nodeId: string): number => {
     const cached = depths.get(nodeId);
@@ -75,10 +56,7 @@ export function layoutOperationGraph(
     return depth;
   };
 
-  const roots = graph.edges
-    .filter((edge) => edge.target === graph.outputId)
-    .sort((a, b) => a.inputIndex - b.inputIndex || a.id.localeCompare(b.id))
-    .map((edge) => edge.source);
+  const roots = childrenOf(graph.outputId);
   for (const node of graph.nodes) {
     if (node.id !== graph.outputId) depthOf(node.id);
   }
@@ -110,7 +88,7 @@ export function layoutOperationGraph(
   const columnX = new Map<number, number>();
   let nextX = 0;
   for (let depth = 0; depth <= deepestDepth; depth += 1) {
-    const width = columnWidths.get(depth) ?? fallbackWidth;
+    const width = columnWidths.get(depth) ?? FALLBACK_WIDTH;
     columnX.set(depth, nextX);
     nextX += width + horizontalGap;
   }
@@ -155,7 +133,7 @@ export function layoutOperationGraph(
     return { top, bottom: top + dimensionsOf(root).height };
   });
   const outputDimensions = dimensionsOf(graph.outputId);
-  const outputX = (columnX.get(deepestDepth) ?? 0) + (columnWidths.get(deepestDepth) ?? fallbackWidth) + outputGap;
+  const outputX = (columnX.get(deepestDepth) ?? 0) + (columnWidths.get(deepestDepth) ?? FALLBACK_WIDTH) + outputGap;
   const rootCenter = rootBounds.length === 0
     ? outputDimensions.height / 2
     : (Math.min(...rootBounds.map((bound) => bound.top)) + Math.max(...rootBounds.map((bound) => bound.bottom))) / 2;

@@ -21,21 +21,10 @@ export interface GraphVariableOption {
   readonly value?: string;
   /** Where the declaration lives, shown so two scopes stay tellable apart. */
   readonly scope?: string;
-  /** False when this editor cannot write the declaration in place. */
-  readonly editable?: boolean;
 }
 
 /** Every kind writes one authored `VarFieldMsg`, so the kind only chooses the control. */
-export type GraphFieldKind = 'texture' | 'range' | 'vector' | 'toggle' | 'text';
-
-const GRAPH_NUMERIC_FIELD_KEYS = [
-  'float',
-  'double',
-  'uint32',
-  'uint64',
-  'sint32',
-  'sint64',
-] as const;
+export type GraphFieldKind = 'texture' | 'range' | 'vector' | 'toggle';
 
 /** A `"min max"` range needs a string or variable field; numeric protobuf slots would reject two numbers. */
 export function varFieldSupportsRange(field: VarFieldMsg | undefined): boolean {
@@ -46,11 +35,10 @@ export function varFieldSupportsRange(field: VarFieldMsg | undefined): boolean {
 
 /** The literal a field carries, as text, ignoring any variable binding. */
 export function varFieldLiteralText(field: VarFieldMsg | undefined): string {
-  if (!field) return '';
-  if (field.string !== undefined) return field.string;
-  if (field.bool !== undefined) return field.bool ? '1' : '0';
-  const numeric = GRAPH_NUMERIC_FIELD_KEYS.find((key) => field[key] !== undefined);
-  return numeric ? String(field[numeric]) : '';
+  const key = operationGraphVarFieldScalarKey(field);
+  if (!field || !key) return '';
+  if (key === 'bool') return field.bool ? '1' : '0';
+  return String(field[key]);
 }
 
 /** Splits an authored `"min max"` range, or a single number, into numbers. */
@@ -68,7 +56,7 @@ export function splitGraphOptionLabel(label: string): { readonly name: string; r
   return { name: label.slice(index + 1), directory: label.slice(0, index) };
 }
 
-/** Matches the precision the graph editing layer writes back. */
+/** Six decimals; the graph editing layer writes this text back unchanged. */
 export function formatGraphNumber(value: number): string {
   return String(Math.round(value * 1e6) / 1e6);
 }

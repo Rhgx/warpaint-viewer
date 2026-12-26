@@ -1,6 +1,7 @@
 // Pure helpers that turn an OperationGraph into labels, editable parameters and React Flow connection rules.
 import type { Connection, Edge } from '@xyflow/react';
 import {
+  operationGraphVarFieldScalarKey,
   portAt,
   type OperationGraph,
   type OperationGraphNode,
@@ -19,16 +20,10 @@ import {
 import {
   PARAMETER_META,
   type EditableParameter,
-  type FlowNodeData,
   type OperationGraphConnection,
 } from './operationGraphTypes';
 
 type AdjustmentStage = TextureStageMsg | CombineStageMsg | StickerStageMsg;
-
-export function sameFlowNodeData(a: FlowNodeData, b: FlowNodeData): boolean {
-  const keys = Object.keys(b);
-  return keys.length === Object.keys(a).length && keys.every((key) => a[key] === b[key]);
-}
 
 export function nodeKindLabel(kind: OperationGraphNodeKind): string {
   switch (kind) {
@@ -52,25 +47,11 @@ export function portTypeClass(type: OperationPortType): string {
   return `graph-port-${type}`;
 }
 
-export function canonicalDimension(value: number | undefined): number | undefined {
-  return value === undefined ? undefined : Math.max(1, Math.round(value));
-}
-
 function fieldDisplayValue(field: VarFieldMsg | undefined): string | undefined {
   if (!field) return undefined;
   if (field.variable) return field.variable;
-  const values: readonly [string, string | number | boolean | undefined][] = [
-    ['string', field.string],
-    ['float', field.float],
-    ['double', field.double],
-    ['uint32', field.uint32],
-    ['uint64', field.uint64],
-    ['sint32', field.sint32],
-    ['sint64', field.sint64],
-    ['bool', field.bool],
-  ];
-  const entry = values.find((candidate): candidate is [string, string | number | boolean] => candidate[1] !== undefined);
-  return entry ? String(entry[1]) : undefined;
+  const key = operationGraphVarFieldScalarKey(field);
+  return key && String(field[key]);
 }
 
 /** The tail of a texture path, which is what tells two sources apart at a glance. */
@@ -184,7 +165,6 @@ export function flowConnectionFromReactFlow(
   const source = graph.nodes.find((node) => node.id === connection.source);
   const target = graph.nodes.find((node) => node.id === connection.target);
   if (!source || !target || source.kind === 'output') return undefined;
-  const sourceHandle = connection.sourceHandle ?? 'output';
   const targetHandle = connection.targetHandle;
   if (!targetHandle || !targetHandle.startsWith('input-')) return undefined;
   const inputIndex = Number(targetHandle.slice('input-'.length));
@@ -192,10 +172,7 @@ export function flowConnectionFromReactFlow(
   return {
     source: source.id,
     target: target.id,
-    sourceHandle,
-    targetHandle,
     inputIndex,
-    type: source.outputType,
   };
 }
 
@@ -237,8 +214,4 @@ export function traceNodes(graph: OperationGraph, nodeId: string, direction: 'up
     }
   }
   return result;
-}
-
-export function operationNodeKind(node: OperationGraphNode): string {
-  return node.kind.replaceAll('_', '-');
 }

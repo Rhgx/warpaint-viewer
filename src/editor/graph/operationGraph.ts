@@ -3,7 +3,6 @@ import {
   manyShape,
   type ManyShape,
   type OperationGraph,
-  type OperationGraphBuildOptions,
   type OperationGraphEdge,
   type OperationGraphNode,
   type OperationGraphNodeKind,
@@ -42,7 +41,7 @@ function isContainerKind(kind: OperationGraphNodeKind): kind is ContainerKind {
   return CONTAINER_KINDS.has(kind);
 }
 
-export function operationGraphNodeKind(node: OperationNodeMsg): OperationGraphNodeKind {
+function operationGraphNodeKind(node: OperationNodeMsg): OperationGraphNodeKind {
   if (node.operation_template !== undefined) return 'operation_template';
   const stage = node.stage;
   if (!stage || typeof stage !== 'object') return 'invalid';
@@ -148,24 +147,16 @@ function childrenWithShape(children: readonly OperationNodeMsg[], shape: ManySha
   return children.map((child) => structuredClone(child));
 }
 
-function rootsFromEdges(graph: OperationGraph): readonly string[] {
-  return graph.edges
-    .filter((edge) => edge.target === graph.outputId)
-    .sort((a, b) => a.inputIndex - b.inputIndex || a.id.localeCompare(b.id))
-    .map((edge) => edge.source);
-}
-
 /**
  * Flatten an authored operation-node tree into a graph. Each node keeps a detached raw copy,
  * so a no-op round trip keeps variable references and unknown fields.
  */
 export function operationNodesToGraph(
   rootNodes: Many<OperationNodeMsg>,
-  options: OperationGraphBuildOptions = {},
+  operationSnapshot?: OperationMsg,
 ): OperationGraph {
   const rootShape = manyShape(rootNodes);
   const outputId = 'operation-output';
-  const pathPrefix = options.pathPrefix ?? [];
   const nodes: OperationGraphNode[] = [];
   const edges: OperationGraphEdge[] = [];
   const roots: string[] = [];
@@ -177,7 +168,6 @@ export function operationNodesToGraph(
     const kind = operationGraphNodeKind(raw);
     const nested = nestedNodesOf(raw, kind);
     const nestedList = many(nested);
-    const nodeIndex = nodes.length;
     const node: OperationGraphNode = {
       id,
       kind,
@@ -187,23 +177,19 @@ export function operationNodesToGraph(
       outputType: outputTypeOf(kind),
       inputPorts: inputPortsFor(kind, nestedList.length),
       locked: kind === 'operation_template',
-      children: [],
       ...(CONTAINER_KINDS.has(kind) ? { childrenShape: manyShape(nested) } : {}),
     };
     nodes.push(node);
 
-    const childIds: string[] = [];
     const childCollectionPath: OperationGraphPath = [...path, 'stage', kind, 'operation_node'];
     nestedList.forEach((child, childIndex) => {
       const childNode = visit(child, childIndex, childCollectionPath);
-      childIds.push(childNode.id);
       edges.push(makeEdge(childNode.id, id, childIndex, childNode.outputType));
     });
-    nodes[nodeIndex] = { ...node, children: childIds };
     return node;
   };
 
-  const rootCollectionPath: OperationGraphPath = [...pathPrefix, 'operation_node'];
+  const rootCollectionPath: OperationGraphPath = ['operation_node'];
   many(rootNodes).forEach((root, index) => {
     const rootNode = visit(root, index, rootCollectionPath);
     roots.push(rootNode.id);
@@ -215,11 +201,10 @@ export function operationNodesToGraph(
     id: outputId,
     kind: 'output',
     label: 'Paint Output',
-    sourcePath: [...pathPrefix, 'output'],
+    sourcePath: ['output'],
     outputType: 'none',
     inputPorts: inputPortsFor('output', roots.length),
     locked: true,
-    children: roots,
     raw: outputRaw,
   });
 
@@ -229,20 +214,20 @@ export function operationNodesToGraph(
     roots,
     outputId,
     rootShape,
-    ...(options.operationSnapshot ? { operationSnapshot: structuredClone(options.operationSnapshot) } : {}),
+    ...(operationSnapshot ? { operationSnapshot: structuredClone(operationSnapshot) } : {}),
   };
 }
 
 /** Build a graph from an OperationMsg while retaining a detached message snapshot. */
-export function operationToGraph(operation: OperationMsg, options: Omit<OperationGraphBuildOptions, 'operationSnapshot'> = {}): OperationGraph {
-  return operationNodesToGraph(operation.operation_node, { ...options, operationSnapshot: operation });
+export function operationToGraph(operation: OperationMsg): OperationGraph {
+  return operationNodesToGraph(operation.operation_node, operation);
 }
 
 function nodeMap(graph: OperationGraph): Map<string, OperationGraphNode> {
   return new Map(graph.nodes.map((node) => [node.id, node]));
 }
 
-function incomingEdges(graph: OperationGraph, target: string): readonly OperationGraphEdge[] {
+export function incomingEdges(graph: OperationGraph, target: string): readonly OperationGraphEdge[] {
   return graph.edges
     .filter((edge) => edge.target === target)
     .sort((a, b) => a.inputIndex - b.inputIndex || a.id.localeCompare(b.id));
@@ -268,8 +253,7 @@ function serializeNode(graph: OperationGraph, nodes: Map<string, OperationGraphN
 /** Serialize the graph back to the operation_node field's original Many shape. */
 export function graphToOperationNodes(graph: OperationGraph): Many<OperationNodeMsg> {
   const nodes = nodeMap(graph);
-  const roots = rootsFromEdges(graph);
-  const serialized = roots.map((rootId) => serializeNode(graph, nodes, rootId, new Set<string>()));
+  const serialized = operationGraphChildren(graph, graph.outputId).map((rootId) => serializeNode(graph, nodes, rootId, new Set<string>()));
   return childrenWithShape(serialized, graph.rootShape);
 }
 

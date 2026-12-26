@@ -198,54 +198,6 @@ export async function composeOperationGraphNode(
   return { ...mapping, render: makeRenderLease(compositor, result) };
 }
 
-export interface OperationGraphPreviewOptions {
-  readonly maxDimension?: number;
-  readonly forceOpaque?: boolean;
-}
-
-export interface OperationGraphObjectUrlLease {
-  readonly url: string;
-  /** Revoke the URL. Safe to call more than once. */
-  readonly dispose: () => void;
-  readonly isDisposed: () => boolean;
-}
-
-/** Create an explicitly owned object URL for a preview or exported file. */
-function createOperationGraphObjectUrl(blob: Blob): OperationGraphObjectUrlLease {
-  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-    throw new Error('Object URLs are not available in this environment.');
-  }
-  const url = URL.createObjectURL(blob);
-  let disposed = false;
-  return {
-    url,
-    dispose: () => {
-      if (disposed) return;
-      disposed = true;
-      URL.revokeObjectURL(url);
-    },
-    isDisposed: () => disposed,
-  };
-}
-
-/** Encode a composed graph node as a browser-owned PNG object URL. */
-export async function operationGraphPreviewObjectUrl(
-  render: OperationGraphRenderLease,
-  options: OperationGraphPreviewOptions = {},
-): Promise<OperationGraphObjectUrlLease> {
-  const blob = await render.previewBlob(options.maxDimension ?? 1024, options.forceOpaque ?? true);
-  return createOperationGraphObjectUrl(blob);
-}
-
-/** Encode a composed graph node as a PNG byte array. */
-export async function exportOperationGraphPng(
-  render: OperationGraphRenderLease,
-  options: OperationGraphPreviewOptions = {},
-): Promise<Uint8Array> {
-  const blob = await render.previewBlob(options.maxDimension ?? 1024, options.forceOpaque ?? false);
-  return new Uint8Array(await blob.arrayBuffer());
-}
-
 /** Encode compositor readback bytes as a single-frame VTF. */
 export function exportOperationGraphVtf(render: OperationGraphRenderLease): Uint8Array {
   return encodeVtf({ width: render.width, height: render.height, pixels: render.readbackRgba() });

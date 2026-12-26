@@ -23,7 +23,7 @@ export function SelectTrigger({ className, children, opensUp = false, ...props }
       {...props}
     >
       {children}
-      <SelectPrimitive.Icon className={cn('flex text-10 text-dim', opensUp && 'in-data-popup-open:rotate-180')}><Chevron size={12} aria-hidden="true" /></SelectPrimitive.Icon>
+      <SelectPrimitive.Icon className={cn('flex text-dim', opensUp && 'in-data-popup-open:rotate-180')}><Chevron size={12} aria-hidden="true" /></SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
 }
@@ -51,7 +51,7 @@ export function SelectItem({ className, children, ...props }: SelectPrimitive.It
       {...props}
     >
       {children}
-      <SelectPrimitive.ItemIndicator className="flex text-11"><Check size={12} aria-hidden="true" /></SelectPrimitive.ItemIndicator>
+      <SelectPrimitive.ItemIndicator className="flex"><Check size={12} aria-hidden="true" /></SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>
   );
 }
@@ -66,7 +66,7 @@ export function SelectSearch({ placeholder, value, onChange }: {
       <Search size={13} aria-hidden="true" />
       <InputPrimitive
         autoFocus
-        className="w-full min-w-0 border-0 bg-transparent [font-family:inherit] text-11 text-text outline-none touch:text-16"
+        className="w-full min-w-0 border-0 bg-transparent text-11 text-text outline-none touch:text-16"
         type="search"
         value={value}
         placeholder={placeholder}

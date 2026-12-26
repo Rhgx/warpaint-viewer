@@ -23,12 +23,6 @@ export const ROLE_TEMPLATES: readonly { value: LightTemplate; label: string }[] 
   { value: 'rim', label: 'Rim' },
 ];
 
-export const TYPE_TEMPLATES: readonly { value: LightTemplate; label: string; type: CustomLightType }[] = [
-  { value: 'point', label: 'Point', type: 'point' },
-  { value: 'spot', label: 'Spot', type: 'spot' },
-  { value: 'directional', label: 'Sun', type: 'directional' },
-];
-
 export const AXES = ['X', 'Y', 'Z'] as const;
 
 /** A finite range to fall back to when the user turns off "no cutoff". */

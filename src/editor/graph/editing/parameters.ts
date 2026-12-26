@@ -27,15 +27,12 @@ export type OperationGraphParameterField =
   | 'flip_u'
   | 'flip_v'
   | 'groups'
-  | 'select'
   | 'dest_tl'
   | 'dest_tr'
   | 'dest_bl';
 
 export interface OperationGraphParameterAddress {
   readonly field: OperationGraphParameterField;
-  /** Required for a select field because it is a repeated Many<VarFieldMsg>. */
-  readonly index?: number;
 }
 
 export type OperationGraphParameterValue =
@@ -76,40 +73,6 @@ function parameterLocation(
   address: OperationGraphParameterAddress,
 ): ParameterLocation | OperationGraphEditDiagnostic {
   const field = address.field;
-  const isSelectArray = node.kind === 'select' && field === 'select';
-  if (isSelectArray) {
-    if (!Number.isInteger(address.index) || (address.index ?? -1) < 0) {
-      return { code: 'invalid-parameter', severity: 'error', message: 'A select parameter requires a non-negative integer index.', nodeId: node.id };
-    }
-    const stage = node.raw.stage?.select;
-    if (!stage) return { code: 'invalid-stage', severity: 'error', message: `${node.label} has no select stage.`, nodeId: node.id };
-    const prior = stage.select;
-    const fields = many(prior);
-    const index = address.index as number;
-    if (index >= fields.length && !(prior === undefined && index === 0)) {
-      return { code: 'invalid-parameter', severity: 'error', message: `Select parameter index ${index} does not exist.`, nodeId: node.id };
-    }
-    const existing = fields[index];
-    if (existing !== undefined && !isRecordValue(existing)) {
-      return { code: 'invalid-parameter', severity: 'error', message: `Select parameter ${index} is not a variable field.`, nodeId: node.id };
-    }
-    return {
-      field: existing,
-      write: (next) => {
-        if (Array.isArray(prior)) {
-          const replacement = prior.map((entry, entryIndex) => entryIndex === index ? next : entry);
-          stage.select = replacement;
-        } else {
-          // Undefined and singleton fields both become a singleton, keeping the compact proto shape.
-          stage.select = next;
-        }
-      },
-    };
-  }
-  if (address.index !== undefined) {
-    return { code: 'invalid-parameter', severity: 'error', message: `${field} is not an indexed parameter.`, nodeId: node.id };
-  }
-
   const stage = node.raw.stage;
   const record = isRecordValue(stage) ? stage[node.kind] : undefined;
   if (!isRecordValue(record)) return { code: 'invalid-stage', severity: 'error', message: `${node.label} has no authored stage.`, nodeId: node.id };

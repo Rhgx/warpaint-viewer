@@ -45,8 +45,6 @@ export interface OperationGraphNode {
   readonly outputType: OperationPortType;
   readonly inputPorts: readonly OperationGraphPort[];
   readonly locked: boolean;
-  /** Child order as represented by incoming graph edges. */
-  readonly children: readonly string[];
   /** Original representation of this node's nested operation_node field. */
   readonly childrenShape?: ManyShape;
 }
@@ -69,13 +67,6 @@ export interface OperationGraph {
   readonly outputId: string;
   readonly rootShape: ManyShape;
   /** A detached operation snapshot when the graph was built from an OperationMsg. */
-  readonly operationSnapshot?: OperationMsg;
-}
-
-export interface OperationGraphBuildOptions {
-  /** Path prefix used when a graph represents a nested operation tree. */
-  readonly pathPrefix?: OperationGraphPath;
-  /** Keep the original OperationMsg for graphToOperation. */
   readonly operationSnapshot?: OperationMsg;
 }
 
@@ -112,12 +103,6 @@ export interface OperationGraphDiagnostic {
 export interface OperationGraphValidation {
   readonly valid: boolean;
   readonly diagnostics: readonly OperationGraphDiagnostic[];
-}
-
-export interface OperationGraphLayoutOptions {
-  readonly horizontalGap?: number;
-  readonly verticalGap?: number;
-  readonly outputGap?: number;
 }
 
 export type OperationGraphLayout = Readonly<Record<string, OperationGraphPosition>>;
