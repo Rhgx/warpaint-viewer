@@ -1,8 +1,8 @@
 import { useRef, type ComponentProps } from 'react';
 
 import { linkFile, linkHandle, type PickedTexture, type TextureLink } from '../../workbench/textureLink';
+import { TEXTURE_FILE_ACCEPT } from '../../workbench/textureImport';
 import { Button } from '../primitives/Button';
-import { TEXTURE_FILE_ACCEPT } from './workbenchLabels';
 
 /** Picks a texture with the system's file dialog, linked to its file where the browser can. */
 export function TexturePickButton({ current, onPick, ...props }: Omit<ComponentProps<typeof Button>, 'onClick'> & {

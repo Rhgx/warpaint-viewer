@@ -266,7 +266,7 @@ export function useComposedPaint({
     };
 
     const overrideFingerprint = textureOverridesFingerprint(activeTextureOverrides);
-    const requestKey = `${data.kind}|${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|definition:${definitionGeneration}|overrides:${overrideFingerprint}|interactive:${interactive ? interactiveKey : '0'}`;
+    const requestKey = `${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|definition:${definitionGeneration}|overrides:${overrideFingerprint}|interactive:${interactive ? interactiveKey : '0'}`;
     if (requestKey === lastRequestKeyRef.current) {
       // A consumer that activates after the texture was accepted (opening Transform
       // from Parts) replays the retained result instead of recomposing.
@@ -359,7 +359,7 @@ export function useComposedPaint({
         return;
       }
       const recipe = applyTextureOverrides(sourceRecipe, activeTextureOverrides);
-      const composeKey = `${data.kind}|${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(recipe)}|interactive:${interactive ? interactiveKey : '0'}`;
+      const composeKey = `${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(recipe)}|interactive:${interactive ? interactiveKey : '0'}`;
 
       const cached = composeCacheRef.current.get(composeKey);
       if (cached) {
@@ -430,7 +430,7 @@ export function useComposedPaint({
           if (stale()) return;
           const variantRecipe = await resolveRecipe(selectedKit, state.weaponKey, variant.team, variant.wear);
           if (!variantRecipe || cancelled) return;
-          const key = `${data.kind}|${selectedKit.id}|${state.weaponKey}|${variant.team}|${variant.wear}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(variantRecipe)}|interactive:0`;
+          const key = `${selectedKit.id}|${state.weaponKey}|${variant.team}|${variant.wear}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(variantRecipe)}|interactive:0`;
           if (composeCacheRef.current.has(key)) return;
           await comp.preload(variantRecipe, dimensions, waitForIdle, stale);
           if (stale()) return;

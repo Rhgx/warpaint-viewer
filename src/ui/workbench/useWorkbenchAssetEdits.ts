@@ -233,7 +233,7 @@ export function useWorkbenchAssetEdits({
       split ? `${referenceStem(side)}_${team}` : side,
       picked,
       split,
-      `${team}|${editor.selectionContextId}`,
+      `${team}|${editor.activeSelectorId}`,
       (reference) => colors.onSetTexture(team, reference),
     );
   };

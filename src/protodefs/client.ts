@@ -65,7 +65,6 @@ class ProtoDefClient implements ProtoDefSource {
   private createWorker(): Worker | null {
     if (this.workerDisabled) return null;
     if (this.worker) return this.worker;
-    if (typeof Worker === 'undefined') { this.workerDisabled = true; return null; }
     try {
       const worker = new Worker(new URL('./protodefs.worker.ts', import.meta.url), { type: 'module' });
       worker.onmessage = (event: MessageEvent<WorkerSuccess | WorkerFailure>) => {

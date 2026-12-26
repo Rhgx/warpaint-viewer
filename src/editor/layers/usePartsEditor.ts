@@ -595,7 +595,6 @@ export function usePartsEditor({
     enabled: editorEnabled,
     unavailableReason: editorUnavailableReason,
     selectedGroupIds: activeSelectedGroupBuckets,
-    selectionContextId: weaponBaseLayerActive ? 'weapon-base' : String(activeEditorSelector),
     groupLabels: activeGroupLabels,
     notice: editorAssignmentNotice,
     activeLayerIndex: activeEditorLayerIndex,

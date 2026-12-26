@@ -5,6 +5,7 @@ import { encodeTgaPixels, encodeWithAlphaMask } from './texturePixels';
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const SUPPORTED_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'tga', 'vtf', 'psd'];
+export const TEXTURE_FILE_ACCEPT = SUPPORTED_EXTENSIONS.map((extension) => `.${extension}`).join(',');
 
 const processInWorker = createWorkerClient<ArrayBuffer>(
   () => new Worker(new URL('./textureProcessing.worker.ts', import.meta.url), { type: 'module' }),

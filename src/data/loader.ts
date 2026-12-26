@@ -6,7 +6,6 @@ import { mockManifest, mockRecipe } from '../dev/mock/data';
 import { mockTextures } from '../dev/mock/textures';
 
 export interface DataSource {
-  readonly kind: 'real' | 'mock';
   readonly manifest: Manifest;
   // Resolve a texture ref (path or mock key or data: URL) to a loadable URL.
   resolveTexture: (ref: string) => string;
@@ -76,7 +75,6 @@ interface RecipeBundle {
 }
 
 class RealDataSource implements DataSource {
-  readonly kind = 'real' as const;
   private bundleCache = new Map<number, Promise<RecipeBundle | null>>();
   readonly manifest: Manifest;
   constructor(manifest: Manifest) {
@@ -136,7 +134,6 @@ class RealDataSource implements DataSource {
 }
 
 class MockDataSource implements DataSource {
-  readonly kind = 'mock' as const;
   readonly manifest = mockManifest;
   private textures = mockTextures();
 

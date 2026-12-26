@@ -10,33 +10,15 @@
 
 const BOM = 0xfeff;
 
-export interface LocalizationFile {
-  /** Decoded text, without the byte order mark. */
-  text: string;
-  /** True when the source carried a UTF-16LE BOM, as Valve's files do. */
-  hadBom: boolean;
+/** Decodes one of the shipped files. TextDecoder drops the BOM, which encodeLocalization() writes back. */
+export function decodeLocalization(bytes: Uint8Array): string {
+  return new TextDecoder('utf-16le').decode(bytes);
 }
 
-/**
- * Decodes a localization file. Valve ships UTF-16LE with a BOM; a community
- * file that has been through an editor may come back as UTF-8, so both are
- * accepted and the original encoding is remembered for the write side.
- */
-export function decodeLocalization(bytes: Uint8Array): LocalizationFile {
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-    return { text: new TextDecoder('utf-16le').decode(bytes.subarray(2)), hadBom: true };
-  }
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    throw new Error('This localization file is UTF-16 big endian, which Team Fortress 2 does not read.');
-  }
-  return { text: new TextDecoder('utf-8').decode(bytes), hadBom: false };
-}
-
-export function encodeLocalization(file: LocalizationFile): Uint8Array {
-  if (!file.hadBom) return new TextEncoder().encode(file.text);
-  const units = new Uint16Array(file.text.length + 1);
+export function encodeLocalization(text: string): Uint8Array {
+  const units = new Uint16Array(text.length + 1);
   units[0] = BOM;
-  for (let index = 0; index < file.text.length; index += 1) units[index + 1] = file.text.charCodeAt(index);
+  for (let index = 0; index < text.length; index += 1) units[index + 1] = text.charCodeAt(index);
   return new Uint8Array(units.buffer);
 }
 
@@ -55,29 +37,24 @@ function escapeValue(value: string): string {
  * Adds or replaces one paint kit's name. Everything else in the file stays byte for
  * byte as the game shipped it.
  */
-export function setPaintkitName(file: LocalizationFile, defindex: number, name: string): LocalizationFile {
+export function setPaintkitName(text: string, defindex: number, name: string): string {
   const token = paintkitNameToken(defindex);
   const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const newline = file.text.includes('\r\n') ? '\r\n' : '\n';
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const entry = `"${token}"\t\t"${escapeValue(name)}"`;
 
   // An existing entry for this defindex wins: overwriting a kit takes over its name too.
   const existing = new RegExp(`^[ \\t]*"${escapedToken}"[ \\t]*"(?:[^"\\\\]|\\\\.)*"[ \\t]*$`, 'm');
-  if (existing.test(file.text)) {
-    return { ...file, text: file.text.replace(existing, () => entry) };
-  }
+  if (existing.test(text)) return text.replace(existing, () => entry);
 
   // Otherwise append inside the Tokens block, which is the second-to-last brace
   // (the last one closes "lang").
-  const lastBrace = file.text.lastIndexOf('}');
-  const tokensBrace = lastBrace < 0 ? -1 : file.text.lastIndexOf('}', lastBrace - 1);
+  const lastBrace = text.lastIndexOf('}');
+  const tokensBrace = lastBrace < 0 ? -1 : text.lastIndexOf('}', lastBrace - 1);
   if (tokensBrace < 0) {
     throw new Error('This does not look like a localization file: it has no "Tokens" block to add a name to.');
   }
-  return {
-    ...file,
-    text: `${file.text.slice(0, tokensBrace)}${entry}${newline}${file.text.slice(tokensBrace)}`,
-  };
+  return `${text.slice(0, tokensBrace)}${entry}${newline}${text.slice(tokensBrace)}`;
 }
 
 /** Where the pack has to put it for the game to read it. */

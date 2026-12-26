@@ -285,7 +285,7 @@ export function ControlsHelpModal({ editingMode }: { editingMode: ControlsEditin
               <ControlRow keys={<><Key>W</Key><Key>A</Key><Key>S</Key><Key>D</Key></>}>Fly and strafe</ControlRow>
               <ControlRow keys={<><Key>E</Key><Key>Space</Key></>}>Ascend</ControlRow>
               <ControlRow keys={<Key>Q</Key>}>Descend</ControlRow>
-              <ControlRow keys={<Key>Ctrl</Key>}>Move faster</ControlRow>
+              <ControlRow keys={<Key>Tab</Key>}>Move faster</ControlRow>
               <ControlRow keys={<Key>Shift</Key>}>Move slower</ControlRow>
               <ControlRow keys={<Key>Esc</Key>}>Release cursor</ControlRow>
             </DialogSection>

@@ -3,7 +3,6 @@ import { referenceStem } from '../../protodefs/values';
 
 export const MIN_PANEL_HEIGHT = 190;
 export const RESET_CONFIRM_MS = 3000;
-export const TEXTURE_FILE_ACCEPT = '.png,.jpg,.jpeg,.webp,.tga,.vtf,.psd';
 
 export function referenceLabel(reference: string): string {
   return (referenceStem(reference).split('/').at(-1) ?? reference).replaceAll('_', ' ');

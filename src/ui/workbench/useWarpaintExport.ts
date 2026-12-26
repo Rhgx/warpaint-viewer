@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { collectMaterialOverrides } from '../../export/plan';
+import { collectMaterialOverrides, exportPathFor } from '../../export/plan';
 import type { WarpaintExportInputs } from '../../workbench/exportTypes';
 import { downloadBlob } from '../common/download';
 import { formatSize } from '../common/formatSize';
@@ -18,15 +18,18 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
     try {
       const extras: { path: string; data: Uint8Array }[] = [];
       const notes: string[] = [];
+      const unreadable = new Set<string>();
       const { definitions } = inputs;
       // Copied first: a linked texture that reloads during the export frees the URL of its old image.
       const sources = await Promise.all(inputs.items.map(async (item) => (await fetch(item.output)).blob()));
 
-      if (definitions && definitions.packageFileCount > 0) {
-        extras.push(...(await definitions.packageFiles()));
+      if (definitions.packageFileCount > 0) {
+        const packaged = await definitions.packageFiles();
+        extras.push(...packaged.files);
+        for (const path of packaged.failed) unreadable.add(path);
       }
 
-      if (inputs.writesDefinitions && definitions) {
+      if (inputs.writesDefinitions) {
         const bundle = await definitions.loadKitBundle();
         if (!bundle)
           throw new Error(
@@ -47,6 +50,7 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
         if (overrides.length) {
           const materials = await definitions.materialFiles(overrides);
           extras.push(...materials.files);
+          for (const path of materials.failed) unreadable.add(path);
           if (materials.repaired.length) {
             notes.push(
               `${materials.repaired.length} material${materials.repaired.length === 1 ? '' : 's'} the definition names ` +
@@ -68,10 +72,26 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
           mode: inputs.definitionsMode,
           targetDefindex: Number(inputs.targetDefindex),
           name: inputs.inGameName,
-          localization,
+          localization: localization?.files,
         });
         extras.push(...built.files);
         notes.push(...built.warnings);
+        if (localization?.failed.length) {
+          notes.push(
+            `The name could not be written for ${localization.failed.join(', ')} because those name files did not load. ` +
+              'Export again to retry.',
+          );
+        }
+      }
+
+      // A replaced texture is packed whether or not the package's own copy could be read.
+      for (const { ref } of inputs.items) unreadable.delete(exportPathFor(ref));
+      const [firstUnreadable] = unreadable;
+      if (firstUnreadable) {
+        notes.push(
+          `${unreadable.size} package texture${unreadable.size === 1 ? '' : 's'} could not be read ` +
+            `(for example ${firstUnreadable}), so the pack leaves ${unreadable.size === 1 ? 'it' : 'them'} out.`,
+        );
       }
 
       const { buildWarpaintExport } = await import('../../export/bundle');

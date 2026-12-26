@@ -3,14 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 
-import {
-  parseProtoDefGroups,
-  writeProtoDefGroups,
-  spliceProtoDefs,
-  usedDefindexes,
-  DEF_TYPE_PAINTKIT_DEFINITION,
-  DEF_TYPE_PAINTKIT_OPERATION,
-} from '../../../src/export/protoWrite';
+import { spliceProtoDefBundle, usedDefindexes, writeProtoDefGroups } from '../../../src/export/protoWrite';
+import { parseProtoDefGroups } from '../../../src/protodefs/container';
 import { decodeLocalization, encodeLocalization, setPaintkitName, paintkitNameToken } from '../../../src/export/localization';
 import { loadRoot, parseContainer as parseContainerNode, decodeType, DEF_TYPE } from '../../lib/proto.mjs';
 import { loadLocalization } from '../../lib/localization.mjs';
@@ -40,11 +34,16 @@ test('container and localization survive independent readers', (context) => {
   // Community fragments keep this placeholder inside the string after the header gets a numeric id.
   sampleDefinition.loc_desctoken = '9_###_field { field_number: 2 }';
 
-  const beforeDefindexes = usedDefindexes(groups, DEF_TYPE_PAINTKIT_DEFINITION);
-  const beforeOperations = usedDefindexes(groups, DEF_TYPE_PAINTKIT_OPERATION);
-  const appended = spliceProtoDefs({ baseBytes: original, operation: sampleOperation, definition: sampleDefinition, mode: 'append' });
+  const beforeDefindexes = usedDefindexes(groups, DEF_TYPE.PAINTKIT_DEFINITION);
+  const beforeOperations = usedDefindexes(groups, DEF_TYPE.PAINTKIT_OPERATION);
+  const appended = spliceProtoDefBundle({
+    baseBytes: original,
+    bundle: { definition: sampleDefinition, operations: [sampleOperation], itemDefinitions: [], scopes: [] },
+    mode: 'append',
+  });
+  const [operationDefindex] = appended.operationDefindexes;
   assert.ok(!beforeDefindexes.has(appended.paintkitDefindex), `paint kit defindex ${appended.paintkitDefindex} was taken`);
-  assert.ok(!beforeOperations.has(appended.operationDefindex), `operation defindex ${appended.operationDefindex} was taken`);
+  assert.ok(!beforeOperations.has(operationDefindex), `operation defindex ${operationDefindex} was taken`);
 
   fs.mkdirSync(STAGING, { recursive: true });
   const outputDir = fs.mkdtempSync(path.join(STAGING, 'protodefs-write-'));
@@ -56,14 +55,13 @@ test('container and localization survive independent readers', (context) => {
   const spliced = nodeAfterDefs.find((def) => def.header?.defindex === appended.paintkitDefindex);
   assert.ok(spliced, 'the Node reader finds the spliced kit by its new defindex');
   assert.equal(spliced.loc_desctoken, `9_${appended.paintkitDefindex}_field { field_number: 2 }`);
-  assert.equal(spliced.operation_template?.defindex, appended.operationDefindex);
+  assert.equal(spliced.operation_template?.defindex, operationDefindex);
 
   // The pack ships a complete localization file, read back with the extraction pipeline's parser.
   const LOCALIZATION = path.join(PUBLIC_DATA, 'protodefs-loc', 'english.txt');
   const originalLocBytes = new Uint8Array(fs.readFileSync(LOCALIZATION));
   const before = loadLocalization(LOCALIZATION);
   const decoded = decodeLocalization(originalLocBytes);
-  assert.ok(decoded.hadBom, 'the shipped localization file is UTF-16LE with a BOM');
   assert.equal(Buffer.compare(Buffer.from(encodeLocalization(decoded)), Buffer.from(originalLocBytes)), 0, 'localization round trip is byte-exact');
 
   const readBack = (localization, fileName) => {

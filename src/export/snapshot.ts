@@ -44,15 +44,18 @@ const SNAPSHOT_LANGUAGES = [
   'tchinese', 'thai', 'turkish', 'ukrainian',
 ] as const;
 
-export async function loadSnapshotLocalizations(): Promise<Map<string, Uint8Array>> {
-  const loaded = new Map<string, Uint8Array>();
+/** One missing translation should not block an export, so languages that fail are listed instead. */
+export async function loadSnapshotLocalizations(): Promise<{ files: Map<string, Uint8Array>; failed: string[] }> {
+  const files = new Map<string, Uint8Array>();
+  const failed: string[] = [];
   const results = await Promise.allSettled(
-    SNAPSHOT_LANGUAGES.map(async (language) => (
-      [language, await loadOnce(`${DATA_ROOT}/protodefs-loc/${language}.txt`, `${language} name list`)] as const
+    SNAPSHOT_LANGUAGES.map((language) => (
+      loadOnce(`${DATA_ROOT}/protodefs-loc/${language}.txt`, `${language} name list`)
     )),
   );
-  for (const result of results) {
-    if (result.status === 'fulfilled') loaded.set(result.value[0], result.value[1]);
-  }
-  return loaded;
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') files.set(SNAPSHOT_LANGUAGES[index], result.value);
+    else failed.push(SNAPSHOT_LANGUAGES[index]);
+  });
+  return { files, failed };
 }

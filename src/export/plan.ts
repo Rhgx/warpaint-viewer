@@ -89,6 +89,16 @@ export function exportPathFor(ref: string): string {
   return `${sourceTextureIdentity(ref)}.vtf`;
 }
 
+/** An imported paint can name a path no pack can hold, such as one with "..". */
+export function hasExportPath(ref: string): boolean {
+  try {
+    exportPathFor(ref);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Region masks and sticker specs hold exact values: the shader buckets a group map's ids, so
  * DXT drift can move a pixel into a neighbouring region. Valve's own maps get away with DXT1

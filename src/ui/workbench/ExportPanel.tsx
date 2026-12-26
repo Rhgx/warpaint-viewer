@@ -10,7 +10,7 @@ import {
 
 import type { TextureMetadata } from '../../data/types';
 import type { ExportCompression } from '../../export/plan';
-import { estimateBytes, exportPathFor, sanitizePackName, warningsFor } from '../../export/plan';
+import { estimateBytes, exportPathFor, formatFor, hasExportPath, sanitizePackName, warningsFor } from '../../export/plan';
 import { useWarpaintExport } from './useWarpaintExport';
 import type {
   ExportDefinitionsContext,
@@ -37,7 +37,7 @@ interface ExportPanelProps {
   gameBuild?: string | null;
   /** When the shipped game-data snapshot was taken (manifest generatedAt). */
   snapshotDate?: string | null;
-  definitions?: ExportDefinitionsContext;
+  definitions: ExportDefinitionsContext;
   /** Lets the empty state link to the Files and Package tabs, which act on the selected paint. */
   onGoToTab: (tab: 'files' | 'package') => void;
 }
@@ -151,7 +151,8 @@ function defaultPackName(paintName: string | undefined): string {
 }
 
 interface ExportForm {
-  /** The paint this was filled in for. Another paint starts from its own defaults. */
+  /** The paint this was filled in for. Two paints can share a name, and a new paint can reuse a deleted one's id. */
+  kitId: number | null;
   paintName: string | undefined;
   packName: string;
   container: 'zip' | 'vpk';
@@ -163,8 +164,9 @@ interface ExportForm {
   baseContainer: { name: string; bytes: Uint8Array } | null;
 }
 
-function newExportForm(paintName: string | undefined): ExportForm {
+function newExportForm(kitId: number | null, paintName: string | undefined): ExportForm {
   return {
+    kitId,
     paintName,
     packName: defaultPackName(paintName),
     container: 'vpk',
@@ -176,15 +178,15 @@ function newExportForm(paintName: string | undefined): ExportForm {
   };
 }
 
-function formForPaint(form: ExportForm, paintName: string | undefined): ExportForm {
-  return form.paintName === paintName ? form : newExportForm(paintName);
+function formForPaint(form: ExportForm, kitId: number | null, paintName: string | undefined): ExportForm {
+  return form.kitId === kitId && form.paintName === paintName ? form : newExportForm(kitId, paintName);
 }
 
 // Outside the panel, which unmounts whenever another workbench tab opens.
-const useExportForm = create<ExportForm>(() => newExportForm(undefined));
+const useExportForm = create<ExportForm>(() => newExportForm(null, undefined));
 
 export function ExportPanel({
-  items,
+  items: replacedItems,
   loading,
   textureMetadata,
   paintName,
@@ -194,15 +196,18 @@ export function ExportPanel({
   definitions,
   onGoToTab,
 }: ExportPanelProps) {
+  const { kitId } = definitions;
+  // The incomplete-package warning below covers the refs this drops.
+  const items = replacedItems.filter((item) => hasExportPath(item.ref));
   const { packName, container, compression, definitionsMode, targetDefindex, inGameName, baseContainer } =
-    formForPaint(useExportForm(), paintName);
+    formForPaint(useExportForm(), kitId, paintName);
   const patchForm = (patch: Partial<ExportForm>) =>
-    useExportForm.setState((current) => ({ ...formForPaint(current, paintName), ...patch }));
+    useExportForm.setState((current) => ({ ...formForPaint(current, kitId, paintName), ...patch }));
   const [baseError, setBaseError] = useState('');
 
   // A paint from imported definitions must carry them or it cannot show up in game.
   // A stock paint already exists there, so the whole section stays hidden for it.
-  const writesDefinitions = Boolean(definitions?.isImported);
+  const writesDefinitions = definitions.isImported;
   const { busy, error, done, buildNotes, runExport } = useWarpaintExport({
     items,
     textureMetadata,
@@ -229,7 +234,7 @@ export function ExportPanel({
   const files = items.map((item) => ({
     ref: item.ref,
     path: exportPathFor(item.ref),
-    lossless: compression === 'lossless' || item.kind === 'mask' || item.kind === 'sticker-mask',
+    lossless: formatFor(item.kind, compression) === 'bgra8888',
     bytes: item.size
       ? estimateBytes(item.kind, compression, item.size.width, item.size.height)
       : undefined,
@@ -240,15 +245,15 @@ export function ExportPanel({
   );
   // A definition with no artwork installs cleanly and then renders nothing.
   // Published packs often name texture paths their archive lacks; the viewer then draws stock textures.
-  if (writesDefinitions && items.length === 0 && !definitions?.packageFileCount) {
+  if (writesDefinitions && items.length === 0 && !definitions.packageFileCount) {
     warnings.push(
-      definitions?.packageMounted
+      definitions.packageMounted
         ? 'None of this paint’s textures could be matched in the mounted package, so the pack carries its definitions only. The viewer is showing stock textures for the same reason: the paint’s texture paths and the archive’s layout do not line up.'
         : 'This pack carries the paint’s definitions but no textures. Replace its artwork in the Files tab, or mount the package its textures come from.',
     );
   }
-  const unresolvedTextureRefs = definitions?.unresolvedTextureRefs;
-  if (writesDefinitions && unresolvedTextureRefs?.length) {
+  const unresolvedTextureRefs = definitions.unresolvedTextureRefs;
+  if (writesDefinitions && unresolvedTextureRefs.length) {
     warnings.push(
       `${unresolvedTextureRefs.length} custom texture path${unresolvedTextureRefs.length === 1 ? '' : 's'} `
       + `named by this paint exist in neither the mounted package nor TF2's stock data `
@@ -262,9 +267,12 @@ export function ExportPanel({
     setBaseError('');
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const { DEF_TYPE_PAINTKIT_DEFINITION, parseProtoDefGroups } = await import('../../export/protoWrite');
+      const [{ parseProtoDefGroups }, { DEF_TYPE }] = await Promise.all([
+        import('../../protodefs/container'),
+        import('../../protodefs/decodeContainer'),
+      ]);
       const groups = parseProtoDefGroups(bytes);
-      if (!groups.some((group) => group.defType === DEF_TYPE_PAINTKIT_DEFINITION && group.payloads.length > 0)) {
+      if (!groups.some((group) => group.defType === DEF_TYPE.PAINTKIT_DEFINITION && group.payloads.length > 0)) {
         throw new Error('This file has no war paint definitions in it.');
       }
       patchForm({ baseContainer: { name: file.name, bytes } });
@@ -278,7 +286,7 @@ export function ExportPanel({
     ? 'Choose the war paint this replaces'
     : '';
 
-  if (items.length === 0 && !definitions?.isImported && !definitions?.packageFileCount) {
+  if (items.length === 0 && !definitions.isImported && !definitions.packageFileCount) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center" data-slot="export-panel" data-status="empty">
         <EmptyState icon={<FileDown size={22} />} title="Nothing to export yet">
@@ -357,7 +365,7 @@ export function ExportPanel({
           </div>
         </section>
 
-        {writesDefinitions && definitions && (
+        {writesDefinitions && (
           <section className={COL} aria-label="In Game">
             <h3 className={COL_TITLE}>In Game</h3>
             <div className={FIELD}>

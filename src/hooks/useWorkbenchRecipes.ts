@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import type { ResolveRecipe } from './useComposedPaint';
 import type { DataSource } from '../data/loader';
 import type { PaintkitEntry } from '../data/types';
-import { collectTextureRefs, exportPathFor, resolvePackageTextures } from '../export/plan';
+import { collectTextureRefs, exportPathFor, hasExportPath, resolvePackageTextures } from '../export/plan';
 import { isCustomKitId } from '../protodefs/types';
 import { sourceTextureIdentity } from '../source/paths';
 import type { SourceTextureProvider } from '../source/provider';
@@ -134,32 +134,34 @@ export function useExportDefinitions({
     const specularRefs = collectSlots(editorRecipes).flatMap((slot) => slot.specularRef ?? []);
     const supplied = resolvePackageTextures([...refs, ...specularRefs], (ref) => sourceProvider.packagePathFor(ref));
     const unresolvedTextureRefs = refs.filter((ref) => {
-      if (!sourceTextureIdentity(ref).startsWith('materials/patterns/')) return false;
+      let identity: string;
+      // A path that is not a valid texture reference can never resolve.
+      try { identity = sourceTextureIdentity(ref); } catch { return true; }
+      if (!identity.startsWith('materials/patterns/')) return false;
       if (manualTextureOverrides[ref]) return false;
       if (sourceProvider.packagePathFor(ref)) return false;
       return !data?.manifest.textures?.[ref];
     });
     return {
+      kitId: selectedKit?.id ?? null,
       isImported: selectedKit ? isCustomKitId(selectedKit.id) : false,
       builtInKits: (data?.manifest.paintkits ?? []).map((kit) => ({ defindex: kit.id, name: kit.name })),
       loadKitBundle: async () => (
         selectedKit && isCustomKitId(selectedKit.id) ? exportImportedKitBundle(selectedKit.id) : null
       ),
       packageFiles: async () => {
-        if (!pkg) return [];
+        if (!pkg) return { files: [], failed: [] };
         const { collectPackageFiles } = await import('../export/bundle');
         // Hand-replaced files win over the package copy, as in the viewer.
-        const replaced = new Set(
-          Object.keys(manualTextureOverrides).map((ref) => `${sourceTextureIdentity(ref)}.vtf`),
-        );
+        const replaced = new Set(Object.keys(manualTextureOverrides).filter(hasExportPath).map(exportPathFor));
         return collectPackageFiles(
-          supplied.map(({ ref, path }) => ({ path, writeAs: exportPathFor(ref) })),
+          supplied.map(({ ref, path }) => ({ path, writeAs: exportPathFor(ref), metadata: data?.manifest.textures?.[ref] })),
           (path) => pkg.read(path),
           replaced,
         );
       },
       materialFiles: async (overrides: readonly string[]) => {
-        if (!pkg) return { files: [], missing: [...overrides], repaired: [] };
+        if (!pkg) return { files: [], missing: [...overrides], repaired: [], failed: [] };
         const { collectMaterialFiles } = await import('../export/bundle');
         return collectMaterialFiles(
           overrides,

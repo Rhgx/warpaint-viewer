@@ -24,7 +24,7 @@ export interface VisualWarpaintEditorPanelProps {
   readonly notice?: string | null;
   readonly selectedGroupIds: readonly number[];
   /** Changes whenever the active paint layer changes, even if its parts match. */
-  readonly selectionContextId?: string;
+  readonly activeSelectorId?: string;
   readonly groupLabels?: Readonly<Record<number, string>>;
   readonly onToggleGroup: (groupId: number) => void;
   readonly onClearSelection: () => void;
@@ -66,7 +66,7 @@ export function VisualWarpaintEditorPanel({
   unavailableReason,
   notice,
   selectedGroupIds,
-  selectionContextId,
+  activeSelectorId,
   groupLabels,
   onToggleGroup,
   onClearSelection,
@@ -119,7 +119,7 @@ export function VisualWarpaintEditorPanel({
   // A layer or parts change makes a pending destructive action ambiguous, so disarm it.
   useEffect(() => {
     disarmClear();
-  }, [selectionContextId, selectionKey, disarmClear]);
+  }, [activeSelectorId, selectionKey, disarmClear]);
 
   useEffect(() => {
     if (!confirmClear) return;

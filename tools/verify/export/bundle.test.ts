@@ -8,7 +8,7 @@ test('a package TGA is exported as a VTF with the same pixels', async () => {
     0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 32, 0x28,
     0, 0, 255, 255, 0, 255, 0, 0,
   ]);
-  const [file] = await collectPackageFiles(
+  const { files: [file] } = await collectPackageFiles(
     [{ path: 'materials/patterns/x/base.tga', writeAs: 'materials/patterns/x/base.vtf' }],
     async () => tga,
     new Set(),

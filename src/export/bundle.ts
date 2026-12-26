@@ -13,7 +13,9 @@ import { sourcePathExtension, sourceTextureCandidates } from '../source/paths';
 import type { ExportCompression, ExportTextureKind } from './plan';
 import { decodeImageExact, decodePackageImage } from './decodeImage';
 import { encodeVtf } from './vtfEncode';
-import { writeVpk } from './vpkWrite';
+import { writeVpk, type VpkFileEntry } from './vpkWrite';
+
+export type { VpkFileEntry as ExportExtraFile };
 
 export interface ExportTextureInput {
   /** Viewer texture ref, e.g. "textures/patterns/workshop/mypaint/base.webp". */
@@ -46,12 +48,6 @@ export interface ExportOptions {
   requiresDefinitionBypass?: boolean;
 }
 
-/** Anything the caller wants carried along verbatim, at a pack-relative path. */
-export interface ExportExtraFile {
-  path: string;
-  data: Uint8Array;
-}
-
 export interface ExportResult {
   blob: Blob;
   fileName: string;
@@ -78,7 +74,7 @@ function describeInstall(options: ExportOptions, packName: string): string {
 function buildReadme(
   options: ExportOptions,
   packName: string,
-  files: readonly ExportExtraFile[],
+  files: readonly VpkFileEntry[],
   warnings: string[],
 ): string {
   const lines: string[] = [];
@@ -155,7 +151,7 @@ async function encodeTexture(
   input: ExportTextureInput,
   compression: ExportCompression,
   warnings: string[],
-): Promise<ExportExtraFile> {
+): Promise<VpkFileEntry> {
   const image = await decodeImageExact(input.source);
   warnings.push(...warningsFor(input.ref, image.width, image.height, input.metadata));
   const data = encodeVtf({
@@ -185,7 +181,7 @@ async function readForPack(
 /**
  * Carries package textures into the pack. A VTF is copied byte for byte, so it keeps the
  * author's mip chain, format and flags. A slot the user replaced by hand wins over the
- * package copy, as in the viewer.
+ * package copy, as in the viewer. An entry that cannot be read is left out and listed in `failed`.
  */
 export async function collectPackageFiles(
   entries: readonly {
@@ -198,17 +194,18 @@ export async function collectPackageFiles(
   }[],
   read: (path: string) => Promise<Uint8Array>,
   skip: ReadonlySet<string>,
-): Promise<ExportExtraFile[]> {
-  const files: ExportExtraFile[] = [];
+): Promise<{ files: VpkFileEntry[]; failed: string[] }> {
+  const files: VpkFileEntry[] = [];
+  const failed: string[] = [];
   for (const { path, writeAs = path, metadata } of entries) {
     if (skip.has(writeAs)) continue;
     try {
       files.push({ path: writeAs, data: await readForPack(path, writeAs, read, metadata) });
     } catch {
-      // One unreadable entry should not sink the export.
+      failed.push(writeAs);
     }
   }
-  return files;
+  return { files, failed };
 }
 
 /**
@@ -220,10 +217,11 @@ export async function collectMaterialFiles(
   overrides: readonly string[],
   resolve: (path: string) => string | undefined,
   read: (path: string) => Promise<Uint8Array>,
-): Promise<{ files: ExportExtraFile[]; missing: string[]; repaired: string[] }> {
-  const files: ExportExtraFile[] = [];
+): Promise<{ files: VpkFileEntry[]; missing: string[]; repaired: string[]; failed: string[] }> {
+  const files: VpkFileEntry[] = [];
   const missing: string[] = [];
   const repaired: string[] = [];
+  const failed: string[] = [];
   const taken = new Set<string>();
 
   const take = async (path: string, writeAs = path): Promise<Uint8Array | null> => {
@@ -271,24 +269,25 @@ export async function collectMaterialFiles(
       for (const candidate of candidates) {
         if (await take(candidate, writeAs)) break;
       }
+      if (!taken.has(writeAs) && candidates.some((candidate) => resolve(candidate))) failed.push(writeAs);
     }
   }
-  return { files, missing, repaired };
+  return { files, missing, repaired, failed };
 }
 
 export async function buildWarpaintExport(
   inputs: readonly ExportTextureInput[],
   options: ExportOptions,
-  extras: readonly ExportExtraFile[] = [],
+  extras: readonly VpkFileEntry[] = [],
 ): Promise<ExportResult> {
   if (inputs.length === 0 && extras.length === 0) {
     throw new Error('There is nothing to export yet. Replace a texture first.');
   }
   const packName = sanitizePackName(options.packName);
   const warnings: string[] = [];
-  const payload: ExportExtraFile[] = [];
+  const payload: VpkFileEntry[] = [];
   const payloadPaths = new Set<string>();
-  const addPayload = (entry: ExportExtraFile): void => {
+  const addPayload = (entry: VpkFileEntry): void => {
     // Inputs are added before extras, so a hand-edited texture wins when collectors converge on
     // one Source path. Duplicates would also make the ZIP ambiguous and make writeVpk() throw.
     const identity = entry.path.replace(/\\/g, '/').toLowerCase();

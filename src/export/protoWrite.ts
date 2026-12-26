@@ -10,12 +10,8 @@
 
 import { parseProtoDefGroups, type ProtoDefGroup } from '../protodefs/container';
 import { DEF_TYPE, MSG_FOR_DEFTYPE, loadRoot } from '../protodefs/decodeContainer';
-import type { ProtoDefKitBundle, ProtoDefKitMessages } from '../protodefs/types';
+import type { ProtoDefKitBundle } from '../protodefs/types';
 import { paintkitNameToken } from './localization';
-
-export { parseProtoDefGroups };
-export const DEF_TYPE_PAINTKIT_OPERATION = DEF_TYPE.PAINTKIT_OPERATION;
-export const DEF_TYPE_PAINTKIT_DEFINITION = DEF_TYPE.PAINTKIT_DEFINITION;
 
 export function writeProtoDefGroups(groups: readonly ProtoDefGroup[]): Uint8Array {
   let total = 0;
@@ -352,15 +348,6 @@ export function spliceProtoDefBundle(options: SpliceProtoDefBundleOptions): Spli
     operationDefindexes: bundle.operations.map((operation) => mappedDefindex(operationMap, messageDefindex(operation))),
     itemDefinitionDefindexes: bundle.itemDefinitions.map((item) => mappedDefindex(itemDefinitionMap, messageDefindex(item))),
   };
-}
-
-/** A top-level paint from its two messages, for protodefs-write.test.mjs. */
-export function spliceProtoDefs({ operation, definition, ...options }: Omit<SpliceProtoDefBundleOptions, 'bundle'> & ProtoDefKitMessages) {
-  const result = spliceProtoDefBundle({
-    ...options,
-    bundle: { definition, operations: [operation], itemDefinitions: [], scopes: [] },
-  });
-  return { ...result, operationDefindex: result.operationDefindexes[0] };
 }
 
 function findOverwriteTarget(groups: readonly ProtoDefGroup[], targetDefindex: number | undefined): { defindex: number; definition: Record<string, unknown> } {
