@@ -96,10 +96,7 @@ function ImportPicker({
       accept={PROTO_DEFS_ACCEPT}
       // A community paint's operation and definition JSON must arrive together to resolve.
       multiple
-      onFiles={(files) => {
-        patchForm({ open: false });
-        state.onImport(files);
-      }}
+      onFiles={state.onImport}
     >
       <Upload size={12} />
       <span>{label}</span>
@@ -240,7 +237,8 @@ function DefinitionRow({
 }
 
 interface NewPaintForm {
-  open: boolean;
+  /** The import count it was opened at, so that any later import closes it. Null while closed. */
+  openedAt: number | null;
   busy: boolean;
   from: 'template' | 'copy';
   template: number | null;
@@ -248,7 +246,7 @@ interface NewPaintForm {
   name: string | null;
 }
 
-const NEW_PAINT_FORM: NewPaintForm = { open: false, busy: false, from: 'template', template: null, name: null };
+const NEW_PAINT_FORM: NewPaintForm = { openedAt: null, busy: false, from: 'template', template: null, name: null };
 
 // Outside the panel, which remounts whenever another paint is selected, as an example link in the form does.
 const useNewPaintForm = create<NewPaintForm>(() => NEW_PAINT_FORM);
@@ -272,8 +270,9 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
   const [filter, setFilter] = useState('');
   const [confirmRemove, armRemove] = useArmedConfirm();
   const form = useNewPaintForm();
+  const formOpen = form.openedAt === state.importCount;
   const [creatingError, setCreatingError] = useState<string | null>(null);
-  const templateStatus = useOperationTemplatesStatus(form.open);
+  const templateStatus = useOperationTemplatesStatus(formOpen);
   const templates = templateStatus.data;
   const template = templates?.templates.find((entry) => entry.defindex === form.template)
     ?? templates?.templates[0];
@@ -298,10 +297,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
       <Button
         variant="primary"
         size="compact"
-        onClick={() => {
-          patchForm({ open: false });
-          packageCandidate.onLoad();
-        }}
+        onClick={packageCandidate.onLoad}
       >
         Load From Package
       </Button>
@@ -315,10 +311,10 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
       variant="outline"
       size="compact"
       data-slot="definitions-new"
-      aria-expanded={form.open}
+      aria-expanded={formOpen}
       disabled={!state.canAddWarPaint}
       title={state.canAddWarPaint ? undefined : 'Clear the imported proto_defs.vpd to create a new war paint.'}
-      onClick={() => patchForm({ open: !form.open })}
+      onClick={() => patchForm({ openedAt: formOpen ? null : state.importCount })}
     >
       <Plus size={12} />
       <span>New War Paint</span>
@@ -380,7 +376,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
           }
           if (event.key === 'Escape') {
             event.preventDefault();
-            patchForm({ open: false });
+            patchForm({ openedAt: null });
           }
         }}
       />
@@ -457,7 +453,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
             Retry
           </Button>
         )}
-        <Button variant="outline" size="compact" onClick={() => patchForm({ open: false })}>
+        <Button variant="outline" size="compact" onClick={() => patchForm({ openedAt: null })}>
           Cancel
         </Button>
         {canSubmit && (
@@ -481,7 +477,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
         <DiagnosticsList className={cn(DIAGNOSTICS_GUTTER, 'not-empty:mb-3')} diagnostics={diagnostics} />
       </>
     );
-    if (form.open && status !== 'importing') {
+    if (formOpen && status !== 'importing') {
       return (
         <div className="flex min-h-0 flex-1 flex-col" data-slot="definitions-panel" data-status={status}>
           {createForm(<>{createFields}{belowContent}</>, 'flex-1')}
@@ -541,7 +537,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
         </Button>
       </div>
 
-      {form.open && createForm(createFields, 'border-b border-border')}
+      {formOpen && createForm(createFields, 'border-b border-border')}
       {candidateRow}
       <DiagnosticsList className={cn(DIAGNOSTICS_GUTTER, 'scrollbar-slim not-empty:max-h-[45%] not-empty:overflow-auto')} diagnostics={diagnostics} />
 

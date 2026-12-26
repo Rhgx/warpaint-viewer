@@ -99,6 +99,8 @@ export interface StickerPlacementEditorProps {
   readonly quad?: StickerPlacementQuad;
   readonly onPlacementChange: (placement: StickerPlacement) => void;
   readonly onQuadChange: (quad: StickerPlacementQuad) => void;
+  /** Puts back an earlier quad as it was, without the limits that apply to an edit. */
+  readonly onQuadRestore: (quad: StickerPlacementQuad) => void;
   readonly protoVariableNames?: Partial<Record<'tl' | 'tr' | 'bl', string>>;
   /** Lets the owner make one history item for a drag rather than one per frame. */
   readonly onInteractionStart: () => void;
@@ -140,6 +142,7 @@ export function StickerPlacementEditor({
   quad: authoredQuad,
   onPlacementChange,
   onQuadChange,
+  onQuadRestore,
   protoVariableNames,
   onInteractionStart,
   onInteractionEnd,
@@ -808,10 +811,10 @@ export function StickerPlacementEditor({
                         event.preventDefault();
                         const original = revertRef.current;
                         setEditingValue(null);
-                        // The exact quad: a placement is clamped, and stock stickers can be smaller than its minimum.
+                        // The exact quad: stock stickers can be smaller or further out than an edit allows.
                         if (original && editingValue) {
                           noteTyping();
-                          onQuadChange(original.quad);
+                          onQuadRestore(original.quad);
                         }
                         event.currentTarget.blur();
                       }

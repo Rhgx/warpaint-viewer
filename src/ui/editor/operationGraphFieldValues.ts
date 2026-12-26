@@ -56,7 +56,7 @@ export function splitGraphOptionLabel(label: string): { readonly name: string; r
   return { name: label.slice(index + 1), directory: label.slice(0, index) };
 }
 
-/** Six decimals; the graph editing layer writes this text back unchanged. */
+/** Six decimals, for display. Commits keep the full number. */
 export function formatGraphNumber(value: number): string {
   return String(Math.round(value * 1e6) / 1e6);
 }

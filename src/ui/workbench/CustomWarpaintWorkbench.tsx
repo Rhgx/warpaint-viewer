@@ -676,6 +676,7 @@ export function CustomWarpaintWorkbench({
               gameBuild={gameBuild}
               snapshotDate={snapshotDate}
               definitions={exportDefinitions}
+              importCount={definitions.importCount}
               onGoToTab={onTabChange}
             />
           </Suspense>

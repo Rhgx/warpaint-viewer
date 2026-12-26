@@ -198,7 +198,7 @@ export function useEditorCore({
   const editorDraftKey = editableKitId === null
     ? null
     : isCustomKitId(editableKitId)
-      ? `custom:${customKitDefindex(editableKitId)}:${definitions.state.fileName ?? 'definitions'}`
+      ? `custom:${customKitDefindex(editableKitId)}:${definitions.loadedName ?? 'definitions'}`
       : `stock:${editableKitId}`;
   const editorDraft = useEditorDraft({
     key: editorStatus === 'ready' ? editorDraftKey : null,

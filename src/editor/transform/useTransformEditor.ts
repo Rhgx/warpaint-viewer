@@ -163,8 +163,25 @@ export function useTransformEditor({
   const transformGestureActiveRef = useRef(false);
   const transformDraftRef = useRef<{ key: keyof TextureTransformFields; value: SeedRangeValue } | null>(null);
   const transformDraftCommitGenerationRef = useRef<number | null>(null);
-  const [transformDraft, setTransformDraft] = useState<{ key: keyof TextureTransformFields; value: SeedRangeValue } | null>(null);
+  const [heldTransformDraft, setTransformDraft] = useState<{
+    targetKey: string;
+    key: keyof TextureTransformFields;
+    value: SeedRangeValue;
+  } | null>(null);
   const [transformDivergence, setTransformDivergence] = useState(NO_TRANSFORM_DIVERGENCE);
+
+  const transformLayerKey = [
+    editableKitId ?? '',
+    // Imported kits are replaced by a source load (generation); edits only bump editGeneration.
+    editableKitId !== null && isCustomKitId(editableKitId) ? definitions.generation : 'stock',
+    state.weaponKey,
+    activeEditorLayerIndex,
+    weaponBaseLayerActive ? 'base' : activeGroupVisualIndex,
+  ].join('\0');
+  // A per-wear paint has its own operation for each wear.
+  const transformTargetKey = [transformLayerKey, state.wearIndex, transformScope].join('\0');
+  // A saved draft is held until its preview lands, and must not show on another layer meanwhile.
+  const transformDraft = heldTransformDraft?.targetKey === transformTargetKey ? heldTransformDraft : null;
 
   const sharedLayerTransforms = useMemo(
     () => editorCurrent ? discoverLayerTransforms(editorCurrent) : null,
@@ -309,28 +326,16 @@ export function useTransformEditor({
       : activeGroupVisualIndex >= 0 ? transformDiscovery?.targets[activeGroupVisualIndex] : null;
     // Wait while this selection's provenance is in flight; it is the only source of weapon-local paths.
     if (!weaponInfo || provenanceStatus === 'pending') return;
-    // Imported kits are replaced by a source load (generation); edits only bump editGeneration.
-    const sourceIdentity = editableKitId !== null && isCustomKitId(editableKitId) ? definitions.generation : 'stock';
-    const layerKey = [
-      editableKitId ?? '',
-      sourceIdentity,
-      state.weaponKey,
-      activeEditorLayerIndex,
-      weaponBaseLayerActive ? 'base' : activeGroupVisualIndex,
-    ].join('\0');
-    if (transformScopeLayerRef.current === layerKey) return;
-    transformScopeLayerRef.current = layerKey;
+    if (transformScopeLayerRef.current === transformLayerKey) return;
+    transformScopeLayerRef.current = transformLayerKey;
     // Unresolved provenance has no weapon-local write to offer, so the layer opens on All weapons and stays there.
     setTransformScope(provenanceStatus === 'ready'
       ? defaultTransformScope(weaponInfo.target, transformFieldFacts(weaponInfo))
       : 'all');
   }, [
-    activeEditorLayerIndex,
     activeGroupVisualIndex,
-    definitions.generation,
-    editableKitId,
     provenanceStatus,
-    state.weaponKey,
+    transformLayerKey,
     transformDiscovery,
     baseTextureTransform,
     weaponBaseLayerActive,
@@ -582,7 +587,7 @@ export function useTransformEditor({
     // Only a new draft outlives the last commit's preview; a gesture that changes nothing lets it clear the old one.
     transformDraftCommitGenerationRef.current = null;
     transformDraftRef.current = draft;
-    setTransformDraft(draft);
+    setTransformDraft({ ...draft, targetKey: transformTargetKey });
   };
   const authoredTransformFields = transformFieldsFromInfo(activeTransformTargetInfo);
   const transformFields: TextureTransformFields = transformDraft
@@ -613,6 +618,7 @@ export function useTransformEditor({
     setTransformDraft(null);
   };
   const transformEditorProps: TextureTransformPanelProps | undefined = editorSelectors.length > 0 ? {
+    targetKey: transformTargetKey,
     layerLabel: weaponBaseLayerActive
       ? baseTextureTransform?.label ?? 'Base Texture'
       : editorSelectors[activeEditorLayerIndex]?.label ?? 'Paint Layer',

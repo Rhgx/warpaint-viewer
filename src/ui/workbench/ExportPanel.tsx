@@ -38,6 +38,7 @@ interface ExportPanelProps {
   /** When the shipped game-data snapshot was taken (manifest generatedAt). */
   snapshotDate?: string | null;
   definitions: ExportDefinitionsContext;
+  importCount: number;
   /** Lets the empty state link to the Files and Package tabs, which act on the selected paint. */
   onGoToTab: (tab: 'files' | 'package') => void;
 }
@@ -146,10 +147,16 @@ function defaultPackName(paintName: string | undefined): string {
   return sanitizePackName(paintName ? `${paintName} custom` : 'my warpaint');
 }
 
-interface ExportForm {
-  /** The paint this was filled in for. Two paints can share a name, and a new paint can reuse a deleted one's id. */
+/** The paint a form is filled in for. Two paints can share a name, and a new paint can reuse an older one's id. */
+interface ExportFormPaint {
   kitId: number | null;
   paintName: string | undefined;
+  /** Zero for a stock paint, which an import does not replace. */
+  importCount: number;
+}
+
+interface ExportForm {
+  paint: ExportFormPaint;
   packName: string;
   container: 'zip' | 'vpk';
   compression: ExportCompression;
@@ -158,12 +165,13 @@ interface ExportForm {
   inGameName: string;
   /** Null means the shipped snapshot, which is the case for almost everyone. */
   baseContainer: { name: string; bytes: Uint8Array } | null;
+  baseError: string;
 }
 
-function newExportForm(kitId: number | null, paintName: string | undefined): ExportForm {
+function newExportForm(paint: ExportFormPaint): ExportForm {
+  const { paintName } = paint;
   return {
-    kitId,
-    paintName,
+    paint,
     packName: defaultPackName(paintName),
     container: 'vpk',
     compression: 'auto',
@@ -171,15 +179,22 @@ function newExportForm(kitId: number | null, paintName: string | undefined): Exp
     targetDefindex: '',
     inGameName: humanizePaintName(paintName),
     baseContainer: null,
+    baseError: '',
   };
 }
 
-function formForPaint(form: ExportForm, kitId: number | null, paintName: string | undefined): ExportForm {
-  return form.kitId === kitId && form.paintName === paintName ? form : newExportForm(kitId, paintName);
+function isFormFor(form: ExportForm, paint: ExportFormPaint): boolean {
+  return form.paint.kitId === paint.kitId
+    && form.paint.paintName === paint.paintName
+    && form.paint.importCount === paint.importCount;
+}
+
+function formForPaint(form: ExportForm, paint: ExportFormPaint): ExportForm {
+  return isFormFor(form, paint) ? form : newExportForm(paint);
 }
 
 // Outside the panel, which unmounts whenever another workbench tab opens.
-const useExportForm = create<ExportForm>(() => newExportForm(null, undefined));
+const useExportForm = create<ExportForm>(() => newExportForm({ kitId: null, paintName: undefined, importCount: 0 }));
 
 export function ExportPanel({
   items: replacedItems,
@@ -190,16 +205,20 @@ export function ExportPanel({
   gameBuild,
   snapshotDate,
   definitions,
+  importCount,
   onGoToTab,
 }: ExportPanelProps) {
-  const { kitId } = definitions;
+  const paint: ExportFormPaint = {
+    kitId: definitions.kitId,
+    paintName,
+    importCount: definitions.isImported ? importCount : 0,
+  };
   // The incomplete-package warning below covers the refs this drops.
   const items = replacedItems.filter((item) => hasExportPath(item.ref));
-  const { packName, container, compression, definitionsMode, targetDefindex, inGameName, baseContainer } =
-    formForPaint(useExportForm(), kitId, paintName);
+  const { packName, container, compression, definitionsMode, targetDefindex, inGameName, baseContainer, baseError } =
+    formForPaint(useExportForm(), paint);
   const patchForm = (patch: Partial<ExportForm>) =>
-    useExportForm.setState((current) => ({ ...formForPaint(current, kitId, paintName), ...patch }));
-  const [baseError, setBaseError] = useState('');
+    useExportForm.setState((current) => ({ ...formForPaint(current, paint), ...patch }));
 
   // A paint from imported definitions must carry them or it cannot show up in game.
   // A stock paint already exists there, so the whole section stays hidden for it.
@@ -260,7 +279,10 @@ export function ExportPanel({
 
   // Checked on pick, not at export, so a non-container file is reported while the picker is open.
   const adoptBaseContainer = async (file: File) => {
-    setBaseError('');
+    patchForm({ baseError: '' });
+    // Another paint's form may have replaced this one by the time the file is read.
+    const settle = (result: Pick<ExportForm, 'baseContainer'> | Pick<ExportForm, 'baseError'>) =>
+      useExportForm.setState((current) => (isFormFor(current, paint) ? result : current));
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const [{ parseProtoDefGroups }, { DEF_TYPE }] = await Promise.all([
@@ -271,9 +293,9 @@ export function ExportPanel({
       if (!groups.some((group) => group.defType === DEF_TYPE.PAINTKIT_DEFINITION && group.payloads.length > 0)) {
         throw new Error('This file has no war paint definitions in it.');
       }
-      patchForm({ baseContainer: { name: file.name, bytes } });
+      settle({ baseContainer: { name: file.name, bytes } });
     } catch (cause) {
-      setBaseError(cause instanceof Error ? cause.message : 'That file could not be read as proto_defs.');
+      settle({ baseError: cause instanceof Error ? cause.message : 'That file could not be read as proto_defs.' });
     }
   };
 
@@ -413,7 +435,7 @@ export function ExportPanel({
                   : snapshotLabel}
               </span>
               {baseContainer ? (
-                <button type="button" className={BASE_ACTION} onClick={() => { patchForm({ baseContainer: null }); setBaseError(''); }}>
+                <button type="button" className={BASE_ACTION} onClick={() => patchForm({ baseContainer: null, baseError: '' })}>
                   Use Ours
                 </button>
               ) : (

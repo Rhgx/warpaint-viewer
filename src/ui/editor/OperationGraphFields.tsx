@@ -297,7 +297,7 @@ function GraphRangeInput({ numbers, ariaLabel, step, disabled, canVary, onCommit
           className={cn('min-h-6 w-10 min-w-0 flex-none px-0 text-9 font-[650]', varies && 'disabled:border-border disabled:bg-panel-2 disabled:text-text')}
           disabled={disabled}
           title={varies ? 'Use one fixed value for every seed' : 'Let this value vary between seeds'}
-          onClick={() => onCommit(varies ? [min] : [min, min + Math.max(step, Math.abs(min) * 0.1)])}
+          onClick={() => onCommit(varies ? [min] : [min, Number(formatGraphNumber(min + Math.max(step, Math.abs(min) * 0.1)))])}
         >
           {varies ? 'Varies' : 'Fixed'}
         </Button>
@@ -376,7 +376,7 @@ export function GraphValueField({
   const emitLiteral = (value: string): void => {
     onChange({ mode: 'literal', value, preserveVariable: Boolean(boundVariable) });
   };
-  const emitNumbers = (next: readonly number[]): void => emitLiteral(next.map(formatGraphNumber).join(' '));
+  const emitNumbers = (next: readonly number[]): void => emitLiteral(next.join(' '));
 
   const variableOptions = useMemo((): GraphComboboxOption[] => variables.map((variable) => ({
     value: variable.name,

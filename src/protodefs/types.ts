@@ -239,6 +239,8 @@ interface CustomDefinitionsCandidate {
 export interface CustomDefinitionsState {
   status: 'empty' | 'importing' | 'loaded';
   fileName?: string;
+  /** Goes up when an imported file replaces the set; adding, renaming and deleting paints keep it. */
+  importCount: number;
   /** Every definition in the file, whether or not it is loaded. */
   kits: CustomDefinitionKitRow[];
   diagnostics: SourceDiagnostic[];

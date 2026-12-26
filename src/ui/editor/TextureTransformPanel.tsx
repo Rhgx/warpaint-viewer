@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Eye, RotateCcw } from 'lucide-react';
 
@@ -26,6 +26,8 @@ const SHARED_FIELD_NOTE = 'Shared by all weapons. Switch to All weapons to edit.
 const VARIES_NOTE = 'Varies between seeds';
 
 export interface TextureTransformPanelProps {
+  /** Changes with the layer, scope, weapon or wear that edits are saved to. */
+  readonly targetKey: string;
   readonly layerLabel: string;
   readonly fields: TextureTransformFields;
   readonly currentSeedValues?: Partial<Record<keyof TextureTransformFields, number>>;
@@ -104,6 +106,7 @@ function authoredBounds(
 
 /** The transform sub-view of a paint layer: per-field ranges and mirroring. */
 export function TextureTransformPanel({
+  targetKey,
   layerLabel,
   fields,
   currentSeedValues,
@@ -162,6 +165,10 @@ export function TextureTransformPanel({
     window.clearTimeout(gesture.timer);
     gesture.timer = window.setTimeout(endGesture, STEP_QUIET_MS);
   };
+  // Saves pending steps to the layer they were made on. A layout effect runs before the session reads the next weapon.
+  useLayoutEffect(() => () => {
+    if (gestureRef.current?.stepKey) endGesture();
+  }, [targetKey]);
   // Saves an edit still open when the panel closes. endGesture only reads the ref.
   useEffect(() => endGesture, []);
 

@@ -54,9 +54,18 @@ const DEFINITION_TOO_LARGE = 'Definition files must be 64 MB or smaller.';
 const NO_FRAGMENTS: ProtoDefJsonFragment[] = [];
 const NO_ICONS: Record<number, string> = {};
 
+/** `beforeInstall` runs once the new definitions are validated, right before they replace the loaded ones. */
+interface DefinitionsActions extends Omit<CustomDefinitionsState, 'onSelectKit'> {
+  onImport: (files: File[], beforeInstall?: () => void) => void;
+  onCreateWarPaint: (templateDefindex: number, name: string, beforeInstall?: () => void) => Promise<boolean>;
+  onCreateWarPaintCopy: (messages: ProtoDefKitMessages, name: string, beforeInstall?: () => void) => Promise<boolean>;
+}
+
 interface CustomDefinitions {
   /** Selecting a kit is the app's business, so the view supplies onSelectKit. */
-  state: Omit<CustomDefinitionsState, 'onSelectKit'>;
+  state: DefinitionsActions;
+  /** The loaded set's name. Unlike state.fileName, it does not change while another file is being read. */
+  loadedName: string | undefined;
   /** Loaded definitions, shaped for the catalog alongside the built-in kits. */
   catalogKits: PaintkitEntry[];
   /** Thumbnail URLs by catalog id, resolved through the mounted package. */
@@ -102,11 +111,15 @@ interface LoadedFile {
   fragments?: ProtoDefJsonFragment[];
 }
 
-interface FragmentOpenOptions {
+interface OpenOptions {
+  beforeInstall?: () => void;
+}
+
+interface FragmentOpenOptions extends OpenOptions {
   preferredDefindex?: number;
   /** False leaves the current selection alone, instead of suggesting a kit. */
   suggest?: boolean;
-  /** Keep the Load and Unload choices for paints that were already in the set. */
+  /** For a change to the loaded set, not an import: keeps the Load and Unload choices of its paints. */
   keepLoaded?: boolean;
 }
 
@@ -151,6 +164,7 @@ export function useCustomDefinitions({
   const [resolvedIcons, setResolvedIcons] = useState<{ packageGeneration: number; icons: Record<number, string> } | null>(null);
   const [suggestedKitId, setSuggestedKitId] = useState<number | undefined>();
   const [generation, setGeneration] = useState(0);
+  const [importCount, setImportCount] = useState(0);
   const [editGeneration, setEditGeneration] = useState(0);
   // A newer import or a removal cancels an import in flight.
   const importOperationRef = useRef(0);
@@ -229,6 +243,7 @@ export function useCustomDefinitions({
 
       const previousKits = extras.keepLoaded ? loadedRef.current?.index.kits ?? [] : [];
       const known = new Set(previousKits.map((kit) => kit.defindex));
+      extras.beforeInstall?.();
       release();
       loadedRef.current = { name, index, source, fragments: extras.fragments };
       setLoaded(loadedRef.current);
@@ -240,6 +255,7 @@ export function useCustomDefinitions({
       setQuarantinedDefindexes(quarantined.map((kit) => kit.defindex));
       setStatus('loaded');
       setGeneration((current) => current + 1);
+      if (!extras.keepLoaded) setImportCount((current) => current + 1);
       const suggested = extras.suggest === false
         ? undefined
         : newKits.find((kit) => kit.defindex === extras.preferredDefindex) ?? newKits[0];
@@ -293,12 +309,12 @@ export function useCustomDefinitions({
     }
   }, [enabled, loadWeaponsByItemDef, manifest, provider, release]);
 
-  const openContainer = useCallback((name: string, bytes: Uint8Array) => openWith(name, (source, options) => {
+  const openContainer = useCallback((name: string, bytes: Uint8Array, extras?: OpenOptions) => openWith(name, (source, options) => {
     if (bytes.byteLength > MAX_DEFINITION_BYTES) {
       throw new Error(DEFINITION_TOO_LARGE);
     }
     return source.open(bytes, options);
-  }), [openWith]);
+  }, extras), [openWith]);
 
   const openFragments = useCallback((
     name: string,
@@ -338,6 +354,7 @@ export function useCustomDefinitions({
   // fragments come first, so already-loaded placeholder ids and their draft keys stay the same.
   const addWarPaint = useCallback(async (
     buildPaint: (ids: { defindex: number; operationDefindex: number }, templates: OperationTemplateData) => ProtoDefJsonFragment[],
+    beforeInstall?: () => void,
   ): Promise<boolean> => {
     const current = loadedRef.current;
     try {
@@ -359,7 +376,7 @@ export function useCustomDefinitions({
       });
       const fragments = [...existing, ...buildPaint(ids, templates)];
 
-      return await reopenFragments(fragments, { preferredDefindex: ids.defindex });
+      return await reopenFragments(fragments, { preferredDefindex: ids.defindex, beforeInstall });
     } catch (cause) {
       setDiagnostics([diagnostic(
         'error',
@@ -370,7 +387,7 @@ export function useCustomDefinitions({
     }
   }, [manifest, reopenFragments]);
 
-  const createWarPaint = useCallback((templateDefindex: number, name: string): Promise<boolean> => (
+  const createWarPaint = useCallback((templateDefindex: number, name: string, beforeInstall?: () => void): Promise<boolean> => (
     addWarPaint((ids, templates) => {
       const template = templates.templates.find((entry) => entry.defindex === templateDefindex);
       if (!template) throw new Error('That operation template is not in this build.');
@@ -381,16 +398,16 @@ export function useCustomDefinitions({
         name,
         isShipped: (ref) => Boolean(manifest?.textures?.[ref]),
       });
-    })
+    }, beforeInstall)
   ), [addWarPaint, manifest]);
 
-  const createWarPaintCopy = useCallback((messages: ProtoDefKitMessages, name: string): Promise<boolean> => (
+  const createWarPaintCopy = useCallback((messages: ProtoDefKitMessages, name: string, beforeInstall?: () => void): Promise<boolean> => (
     addWarPaint((ids) => buildCopiedWarPaint({
       messages,
       defindex: ids.defindex,
       operationDefindex: ids.operationDefindex,
       name,
-    }))
+    }), beforeInstall)
   ), [addWarPaint]);
 
   const clearPreviewKit = useCallback(() => {
@@ -435,7 +452,7 @@ export function useCustomDefinitions({
     setEditGeneration((current) => current + 1);
   }, [loadBaseDefs, loadWeaponsByItemDef, loaded, manifest]);
 
-  const importFiles = useCallback((files: File[], persist: boolean) => {
+  const importFiles = useCallback((files: File[], persist: boolean, beforeInstall?: () => void) => {
     const container = files.find((entry) => entry.name.toLowerCase().endsWith('.vpd'));
     const jsonFiles = files.filter((entry) => entry.name.toLowerCase().endsWith('.json'));
     if (!container && jsonFiles.length === 0) {
@@ -450,7 +467,7 @@ export function useCustomDefinitions({
           sourceFiles = [container];
           // Refused on the File's size: reading it is the step a mis-picked multi-gigabyte file must not reach.
           if (container.size > MAX_DEFINITION_BYTES) throw new Error(DEFINITION_TOO_LARGE);
-          opened = await openContainer(container.name, new Uint8Array(await container.arrayBuffer()));
+          opened = await openContainer(container.name, new Uint8Array(await container.arrayBuffer()), { beforeInstall });
         } else {
           sourceFiles = jsonFiles;
           const oversized = jsonFiles.find((entry) => entry.size > MAX_FRAGMENT_BYTES);
@@ -458,7 +475,7 @@ export function useCustomDefinitions({
           const fragments = await Promise.all(
             jsonFiles.map(async (entry) => ({ name: entry.name, text: await entry.text() })),
           );
-          opened = await openFragments(definitionSetName(jsonFiles.map((entry) => entry.name)), fragments);
+          opened = await openFragments(definitionSetName(jsonFiles.map((entry) => entry.name)), fragments, { beforeInstall });
         }
         if (!opened || !persist) return;
         try {
@@ -479,7 +496,9 @@ export function useCustomDefinitions({
     })();
   }, [openContainer, openFragments]);
 
-  const onImport = useCallback((files: File[]) => importFiles(files, true), [importFiles]);
+  const onImport = useCallback((files: File[], beforeInstall?: () => void) => (
+    importFiles(files, true, beforeInstall)
+  ), [importFiles]);
 
   useEffect(() => {
     if (!enabled || !manifest || !getAssetUrl('item-defs.json')) return;
@@ -737,6 +756,7 @@ export function useCustomDefinitions({
   const state = useMemo<CustomDefinitions['state']>(() => ({
     status,
     fileName,
+    importCount,
     kits: kitRows,
     diagnostics,
     packageCandidate,
@@ -752,6 +772,7 @@ export function useCustomDefinitions({
   }), [
     status,
     fileName,
+    importCount,
     kitRows,
     diagnostics,
     packageCandidate,
@@ -768,6 +789,7 @@ export function useCustomDefinitions({
 
   return {
     state,
+    loadedName: loaded?.name,
     catalogKits,
     icons,
     getRecipe,

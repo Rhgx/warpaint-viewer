@@ -104,3 +104,15 @@ test('the retained base is composed once per sticker and again for a new package
   expect(editor.compose).toHaveBeenCalledTimes(3);
   editor.unmount();
 });
+
+test('restoring a sticker whose centre lies outside the texture keeps its exact corners', async () => {
+  const setSessionStickerQuad = vi.fn(() => true);
+  const editor = mountEditor();
+  await editor.render({ setSessionStickerQuad });
+  const quad = { tl: [0.9, 0.3], tr: [1.3, 0.3], bl: [0.9, 0.5] };
+  editor.current().props.onInteractionStart();
+  editor.current().props.onQuadRestore(quad);
+  editor.current().props.onInteractionEnd();
+  expect(setSessionStickerQuad.mock.calls[0]?.[1]).toEqual(quad);
+  editor.unmount();
+});

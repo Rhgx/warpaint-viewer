@@ -783,24 +783,23 @@ export function useStickerEditor({
     });
   };
 
+  // Push shader uniforms now, not in an effect, so a dense pointer stream cannot make the model preview trail the box.
+  // The composed base is unchanged; the destination commits at interaction end.
+  const showStickerQuad = (quad: StickerPlacementQuad) => {
+    previewStickerDraft(quad);
+    updateStickerDraft(quad);
+  };
+
   const changeStickerPlacement = (placement: StickerPlacement) => {
     const constrained = constrainStickerPlacementToTexture(placement);
     const base = stickerDraftRef.current ?? authoredStickerQuad;
     const quad = base
       ? applyStickerPlacementToQuad(base, constrained)
       : stickerPlacementToQuad(constrained);
-    if (!quad) return;
-    // Push shader uniforms now, not in an effect, so a dense pointer stream cannot make the model preview trail the box.
-    // The composed base is unchanged; the destination commits at interaction end.
-    previewStickerDraft(quad);
-    updateStickerDraft(quad);
+    if (quad) showStickerQuad(quad);
   };
 
-  const changeStickerQuad = (quad: StickerPlacementQuad) => {
-    const constrained = constrainStickerQuadToTexture(quad);
-    previewStickerDraft(constrained);
-    updateStickerDraft(constrained);
-  };
+  const changeStickerQuad = (quad: StickerPlacementQuad) => showStickerQuad(constrainStickerQuadToTexture(quad));
 
   const finishStickerInteraction = () => {
     const next = stickerDraftRef.current;
@@ -937,6 +936,7 @@ export function useStickerEditor({
     draftStore: stickerDraftStore,
     onPlacementChange: changeStickerPlacement,
     onQuadChange: changeStickerQuad,
+    onQuadRestore: showStickerQuad,
     protoVariableNames: {
       tl: selectedStickerTarget.destTl.variableName,
       tr: selectedStickerTarget.destTr.variableName,
