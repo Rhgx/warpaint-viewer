@@ -14,11 +14,8 @@ export async function partitionResolvableKits(
     }
   }));
 
-  return kits.reduce<{ loadable: ProtoDefKit[]; quarantined: ProtoDefKit[] }>(
-    (groups, kit, index) => {
-      groups[results[index] ? 'loadable' : 'quarantined'].push(kit);
-      return groups;
-    },
-    { loadable: [], quarantined: [] },
-  );
+  return {
+    loadable: kits.filter((_, index) => results[index]),
+    quarantined: kits.filter((_, index) => !results[index]),
+  };
 }

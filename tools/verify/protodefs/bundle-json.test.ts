@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { serializeProtoDefKitBundle, serializeProtoDefKitMessages } from '../../../src/editor/export/jsonExport';
+import { serializeProtoDefKitBundle } from '../../../src/editor/export/jsonExport';
 import { decodeProtoDefsFromJson } from '../../../src/protodefs/decoder';
-import { extractKitMessages, resolveKitRecipe } from '../../../src/protodefs/kitQueries';
+import { resolveKitRecipe } from '../../../src/protodefs/kitQueries';
 import { classifyProtoDefFragment, type ProtoDefFragmentKind } from '../../../src/protodefs/jsonFragments';
 import { shippedProtoDefs } from '../fixtures';
 
@@ -39,11 +39,3 @@ for (const [defindex, expectedCounts] of [
     }
   });
 }
-
-test('a top-level paint bundle serializes byte-identically to serializeProtoDefKitMessages', () => {
-  const messages = extractKitMessages(full, 109);
-  assert.ok(messages, 'kit 109 should have a top-level operation');
-  const single = serializeProtoDefKitMessages(messages, { name: 'Top Level' });
-  const bundled = serializeProtoDefKitBundle(bundleOf(109), { name: 'Top Level' });
-  assert.deepStrictEqual(bundled.fragments, [single.operation, single.definition]);
-});

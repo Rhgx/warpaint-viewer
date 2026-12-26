@@ -9,6 +9,7 @@
 import { printParseErrorCode, visit, type ParseErrorCode } from 'jsonc-parser';
 import type { ProtoDefJsonFragment } from './types';
 import { AppError, ERROR_CODES } from '../errors';
+import { isRecord } from '../isRecord';
 
 export type ProtoDefFragmentKind = 'operation' | 'definition' | 'itemDefinition';
 
@@ -24,7 +25,7 @@ const MAX_FRAGMENT_BYTES = 8 * 1024 * 1024;
 
 // Placeholder tokens get ids up here, far above any real defindex, so a synthetic id
 // can never collide with a real one and stays recognisable in logs.
-const SYNTHETIC_DEFINDEX_BASE = 900_000_000;
+export const SYNTHETIC_DEFINDEX_BASE = 900_000_000;
 
 // Matches a numeric or placeholder defindex. The token stops at the next comma, brace,
 // bracket or whitespace, where real files put one; placeholders are never quoted.
@@ -47,33 +48,45 @@ export const PROTO_DEF_TYPE_NUMBERS: Record<string, number> = {
   DEF_TYPE_QUEST_MAP_STAR_TYPE: 12,
 };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 // Community files are pasted into a bigger dump: strip the leading
 // indentation and the trailing comma that made that valid there, nothing else.
 function trimFragment(text: string): string {
   return text.trim().replace(/,\s*$/, '');
 }
 
-function placeholderTokensIn(text: string): string[] {
-  const tokens: string[] = [];
-  for (const match of text.matchAll(DEFINDEX_FIELD)) {
-    if (!/^\d+$/.test(match[1])) tokens.push(match[1]);
-  }
-  return tokens;
-}
-
-// Every token must already be in ids (both callers fill it from the same scan), so a
-// miss is an internal error, not bad input.
-function substitutePlaceholders(text: string, ids: Map<string, number>): string {
+// Each token becomes a negative stand-in, so the text parses and no authored id matches it.
+function substitutePlaceholders(text: string, standIns: Map<string, number>): string {
   return text.replace(DEFINDEX_FIELD, (whole, token: string) => {
     if (/^\d+$/.test(token)) return whole;
-    const id = ids.get(token);
-    if (id === undefined) throw new Error(`Internal error: no id assigned for placeholder defindex token "${token}".`);
-    return `"defindex": ${id}`;
+    const standIn = standIns.get(token) ?? -(standIns.size + 1);
+    standIns.set(token, standIn);
+    return `"defindex": ${standIn}`;
   });
+}
+
+const REFERENCE_KINDS = new Map<string, ProtoDefFragmentKind>([
+  ['operation_template', 'operation'],
+  ['item_definition_template', 'itemDefinition'],
+]);
+
+/** Rewrites every defindex in a message in place. The kind is undefined for an id that names no fragment, such as a prefab. */
+export function renumberDefindexes(
+  { kind, value }: Pick<NormalizedProtoDefFragment, 'kind' | 'value'>,
+  renumber: (defindex: number, kind: ProtoDefFragmentKind | undefined) => number,
+): void {
+  const walk = (node: unknown, named: ProtoDefFragmentKind | undefined): void => {
+    if (Array.isArray(node)) {
+      for (const entry of node) walk(entry, named);
+    } else if (isRecord(node)) {
+      if (typeof node.defindex === 'number') node.defindex = renumber(node.defindex, named);
+      for (const [key, child] of Object.entries(node)) walk(child, REFERENCE_KINDS.get(key));
+    }
+  };
+  for (const [key, child] of Object.entries(value)) walk(child, key === 'header' ? kind : REFERENCE_KINDS.get(key));
+}
+
+export function headerDefindex(value: Record<string, unknown>): number | undefined {
+  return isRecord(value.header) && typeof value.header.defindex === 'number' ? value.header.defindex : undefined;
 }
 
 function coerceEnumStrings(value: unknown): unknown {
@@ -81,7 +94,7 @@ function coerceEnumStrings(value: unknown): unknown {
     for (let i = 0; i < value.length; i++) value[i] = coerceEnumStrings(value[i]);
     return value;
   }
-  if (isPlainObject(value)) {
+  if (isRecord(value)) {
     for (const key of Object.keys(value)) {
       const raw = value[key];
       value[key] = (key === 'type' && typeof raw === 'string' && Object.hasOwn(PROTO_DEF_TYPE_NUMBERS, raw))
@@ -137,7 +150,7 @@ function parseFragmentJson(name: string, jsonText: string): Record<string, unkno
       { technicalDetail: context, path: name, location: sourceLocation, cause },
     );
   }
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     const got = value === null ? 'null' : Array.isArray(value) ? 'an array' : typeof value;
     throw new AppError(
       ERROR_CODES.definitionJsonNotObject,
@@ -153,11 +166,11 @@ function parseFragmentJson(name: string, jsonText: string): Record<string, unkno
 // definition array. Checked in that order, since the later shapes also have a header.
 function classifyShape(value: Record<string, unknown>): ProtoDefFragmentKind | null {
   const opNode = value.operation_node;
-  if (Array.isArray(opNode) ? opNode.length > 0 : isPlainObject(opNode)) return 'operation';
+  if (Array.isArray(opNode) ? opNode.length > 0 : isRecord(opNode)) return 'operation';
   const header = value.header;
-  if (isPlainObject(header) && header.defindex !== undefined) {
+  if (isRecord(header) && header.defindex !== undefined) {
     // The repeated `item` field holds its slots as an array; named weapon fields hold one.
-    const isWeaponSlot = (v: unknown) => isPlainObject(v) && 'item_definition_template' in v;
+    const isWeaponSlot = (v: unknown) => isRecord(v) && 'item_definition_template' in v;
     const hasWeaponSlot = Object.values(value).some((v) => (Array.isArray(v) ? v.some(isWeaponSlot) : isWeaponSlot(v)));
     if (hasWeaponSlot) return 'definition';
     if (value.item_definition_index !== undefined && Array.isArray(value.definition)) return 'itemDefinition';
@@ -181,44 +194,80 @@ function checkSize(name: string, text: string): void {
  * throwing, because callers scan whole archives mostly full of unrelated files.
  */
 export function classifyProtoDefFragment(text: string): ProtoDefFragmentKind | null {
-  if (text.length > MAX_FRAGMENT_BYTES) return null;
   try {
-    const trimmed = trimFragment(text);
-    const ids = new Map<string, number>();
-    let next = SYNTHETIC_DEFINDEX_BASE;
-    for (const token of placeholderTokensIn(trimmed)) {
-      if (!ids.has(token)) ids.set(token, (next += 1));
-    }
-    const value = parseFragmentJson('fragment', substitutePlaceholders(trimmed, ids));
-    return classifyShape(value);
+    return normalizeProtoDefFragments([{ name: 'fragment', text }])[0].kind;
   } catch {
     return null;
   }
 }
 
+interface PlaceholderMessage {
+  id: number;
+  words: Set<string>;
+  users: number;
+}
+
+const nameWords = (name: string): Set<string> => new Set(name.toLowerCase().match(/[a-z0-9]+/g));
+
+const differingWords = (left: ReadonlySet<string>, right: ReadonlySet<string>): number => (
+  [...left, ...right].filter((word) => !left.has(word) || !right.has(word)).length
+);
+
 /**
- * Normalizes and classifies one pack's fragments together, so a placeholder token gets
- * the same synthetic id in every file it appears in (an operation's header and the
- * definition that points at it). Matching is by exact token text, so two packs using
- * "###" are never linked.
+ * Gives stand-ins their final ids. A token names one message of each kind in a pack, so a second message
+ * with the same token is from another pack and gets its own id. A reference to such a token goes to the
+ * message with the most similar file name, then to the one with the fewest users.
+ */
+function assignPlaceholderIds(fragments: readonly NormalizedProtoDefFragment[], tokenCount: number): void {
+  const taken = new Set(fragments.map(({ kind, value }) => `${kind}:${headerDefindex(value)}`));
+  const messages = new Map<string, PlaceholderMessage[]>();
+  let lastId = SYNTHETIC_DEFINDEX_BASE + tokenCount;
+  const ownIds = fragments.map(({ name, kind, value }) => {
+    const standIn = headerDefindex(value);
+    if (standIn === undefined || standIn >= 0) return undefined;
+    let id = SYNTHETIC_DEFINDEX_BASE - standIn;
+    while (taken.has(`${kind}:${id}`)) id = lastId += 1;
+    taken.add(`${kind}:${id}`);
+    const key = `${kind}:${standIn}`;
+    messages.set(key, [...(messages.get(key) ?? []), { id, words: nameWords(name), users: 0 }]);
+    return id;
+  });
+
+  fragments.forEach((fragment, index) => {
+    const words = nameWords(fragment.name);
+    const ids = new Map<string, number>();
+    const ownId = ownIds[index];
+    if (ownId !== undefined) ids.set(`${fragment.kind}:${headerDefindex(fragment.value)}`, ownId);
+    renumberDefindexes(fragment, (standIn, kind) => {
+      if (standIn >= 0) return standIn;
+      const key = `${kind}:${standIn}`;
+      let id = ids.get(key);
+      if (id === undefined) {
+        const [target] = (messages.get(key) ?? []).toSorted((left, right) => (
+          differingWords(left.words, words) - differingWords(right.words, words) || left.users - right.users
+        ));
+        if (target) target.users += 1;
+        id = target?.id ?? SYNTHETIC_DEFINDEX_BASE - standIn;
+        ids.set(key, id);
+      }
+      return id;
+    });
+  });
+}
+
+/**
+ * Normalizes and classifies the fragments of one import together. A placeholder token gets
+ * the same synthetic id in every file of a pack (an operation's header and the definition
+ * that points at it), and different ids in packs that happen to use the same token.
  *
  * Throws on a fragment that is too large, fails to parse, or matches neither shape:
  * the caller has chosen these files for import, so a bad one should surface as an error.
  */
 export function normalizeProtoDefFragments(fragments: ProtoDefJsonFragment[]): NormalizedProtoDefFragment[] {
   for (const fragment of fragments) checkSize(fragment.name, fragment.text);
-  const trimmed = fragments.map((fragment) => ({ name: fragment.name, text: trimFragment(fragment.text) }));
-
-  const ids = new Map<string, number>();
-  let next = SYNTHETIC_DEFINDEX_BASE;
-  for (const { text } of trimmed) {
-    for (const token of placeholderTokensIn(text)) {
-      if (!ids.has(token)) ids.set(token, (next += 1));
-    }
-  }
-
-  return trimmed.map(({ name, text }) => {
-    const value = parseFragmentJson(name, substitutePlaceholders(text, ids));
+  const standIns = new Map<string, number>();
+  const normalized = fragments.map(({ name, text }) => {
+    const value = parseFragmentJson(name, substitutePlaceholders(trimFragment(text), standIns));
     const kind = classifyShape(value);
     if (!kind) {
       throw new AppError(
@@ -229,4 +278,6 @@ export function normalizeProtoDefFragments(fragments: ProtoDefJsonFragment[]): N
     }
     return { name, kind, value };
   });
+  if (standIns.size > 0) assignPlaceholderIds(normalized, standIns.size);
+  return normalized;
 }

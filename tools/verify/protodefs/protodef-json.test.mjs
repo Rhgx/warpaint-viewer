@@ -39,6 +39,7 @@ test('community fragment packs resolve', (context) => {
     packs.set(prefix, [...(packs.get(prefix) ?? []), { name: file, text: fs.readFileSync(path.join(dir, file), 'utf8') }]);
   }
 
+  assert.ok(packs.size > 0, `No .json fragments in ${dir}`);
   for (const [prefix, fragments] of packs) {
     for (const fragment of fragments) {
       assert.ok(classifyProtoDefFragment(fragment.text), `Unrecognised fragment: ${fragment.name}`);

@@ -1,3 +1,4 @@
+import { isRecord } from '../isRecord';
 import type { ProtoDefKitBundle, ProtoDefOperationScope } from '../protodefs/types';
 
 const DATABASE_NAME = 'warpaint-viewer';
@@ -28,10 +29,6 @@ export interface EditorDraftRecord {
 }
 
 let databasePromise: Promise<IDBDatabase> | null = null;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function recordList(value: unknown): Record<string, unknown>[] | null {
   if (!Array.isArray(value)) return null;
@@ -127,7 +124,10 @@ function openDatabase(): Promise<IDBDatabase> {
       }
     };
     request.onsuccess = () => {
-      request.result.onversionchange = () => request.result.close();
+      request.result.onversionchange = () => {
+        request.result.close();
+        databasePromise = null;
+      };
       resolve(request.result);
     };
     request.onerror = () => reject(request.error ?? new Error('The local draft database could not be opened.'));
@@ -147,7 +147,6 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
 function transactionDone(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('The local draft transaction failed.'));
     transaction.onabort = () => reject(transaction.error ?? new Error('The local draft transaction was cancelled.'));
   });
 }
@@ -158,18 +157,19 @@ export async function readEditorDraft(key: string): Promise<EditorDraftRecord | 
   return parseEditorDraftRecord(value, key);
 }
 
-export async function writeEditorDraft(record: EditorDraftRecord): Promise<void> {
+async function updateStore(storeName: string, update: (store: IDBObjectStore) => void): Promise<void> {
   const database = await openDatabase();
-  const transaction = database.transaction(DRAFT_STORE_NAME, 'readwrite');
-  transaction.objectStore(DRAFT_STORE_NAME).put(record);
+  const transaction = database.transaction(storeName, 'readwrite');
+  update(transaction.objectStore(storeName));
   await transactionDone(transaction);
 }
 
-export async function deleteEditorDraft(key: string): Promise<void> {
-  const database = await openDatabase();
-  const transaction = database.transaction(DRAFT_STORE_NAME, 'readwrite');
-  transaction.objectStore(DRAFT_STORE_NAME).delete(key);
-  await transactionDone(transaction);
+export function writeEditorDraft(record: EditorDraftRecord): Promise<void> {
+  return updateStore(DRAFT_STORE_NAME, (store) => store.put(record));
+}
+
+export function deleteEditorDraft(key: string): Promise<void> {
+  return updateStore(DRAFT_STORE_NAME, (store) => store.delete(key));
 }
 
 export async function readCustomSourceFiles(key: CustomSourceFileKind): Promise<File[] | null> {
@@ -180,25 +180,18 @@ export async function readCustomSourceFiles(key: CustomSourceFileKind): Promise<
   return parseCustomSourceFileRecord(value, key)?.files ?? null;
 }
 
-export async function writeCustomSourceFiles(key: CustomSourceFileKind, files: File[]): Promise<void> {
-  if (files.length === 0) return;
-  const database = await openDatabase();
-  const transaction = database.transaction(CUSTOM_SOURCE_STORE_NAME, 'readwrite');
+export function writeCustomSourceFiles(key: CustomSourceFileKind, files: File[]): Promise<void> {
   const record: CustomSourceFileRecord = {
     version: CUSTOM_SOURCE_VERSION,
     key,
     savedAt: Date.now(),
     files,
   };
-  transaction.objectStore(CUSTOM_SOURCE_STORE_NAME).put(record);
-  await transactionDone(transaction);
+  return updateStore(CUSTOM_SOURCE_STORE_NAME, (store) => store.put(record));
 }
 
-export async function deleteCustomSourceFiles(key: CustomSourceFileKind): Promise<void> {
-  const database = await openDatabase();
-  const transaction = database.transaction(CUSTOM_SOURCE_STORE_NAME, 'readwrite');
-  transaction.objectStore(CUSTOM_SOURCE_STORE_NAME).delete(key);
-  await transactionDone(transaction);
+export function deleteCustomSourceFiles(key: CustomSourceFileKind): Promise<void> {
+  return updateStore(CUSTOM_SOURCE_STORE_NAME, (store) => store.delete(key));
 }
 
 /**
@@ -211,28 +204,15 @@ function selectWorkspaceDraftKeys(keys: readonly IDBValidKey[]): string[] {
   return keys.filter((key): key is string => typeof key === 'string' && key.startsWith(CUSTOM_DRAFT_PREFIX));
 }
 
-export interface WorkspaceClearResult {
-  drafts: number;
-  sources: number;
-}
-
 /** Removes imported sources and imported-paint drafts in one transaction, so a partial delete cannot return on reload. */
-export async function clearCustomWorkspace(): Promise<WorkspaceClearResult> {
+export async function clearCustomWorkspace(): Promise<{ drafts: number }> {
   const database = await openDatabase();
   const transaction = database.transaction([DRAFT_STORE_NAME, CUSTOM_SOURCE_STORE_NAME], 'readwrite');
   const draftStore = transaction.objectStore(DRAFT_STORE_NAME);
-  const sourceStore = transaction.objectStore(CUSTOM_SOURCE_STORE_NAME);
-
-  // Issue both reads before the first await, or the transaction may go inactive.
-  const [draftKeys, sourceKeys] = await Promise.all([
-    requestResult(draftStore.getAllKeys()),
-    requestResult(sourceStore.getAllKeys()),
-  ]);
-
-  const workspaceDraftKeys = selectWorkspaceDraftKeys(draftKeys);
-  for (const key of workspaceDraftKeys) draftStore.delete(key);
-  for (const key of sourceKeys) sourceStore.delete(key);
+  const draftKeys = selectWorkspaceDraftKeys(await requestResult(draftStore.getAllKeys()));
+  for (const key of draftKeys) draftStore.delete(key);
+  transaction.objectStore(CUSTOM_SOURCE_STORE_NAME).clear();
 
   await transactionDone(transaction);
-  return { drafts: workspaceDraftKeys.length, sources: sourceKeys.length };
+  return { drafts: draftKeys.length };
 }

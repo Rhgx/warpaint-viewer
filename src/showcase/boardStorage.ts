@@ -1,14 +1,12 @@
 import { isValidKills } from '../data/statClock';
+import { isRecord } from '../isRecord';
 import type { LayoutPacking, LayoutRows } from './layouts';
 import type { AppliedLayout, ShowcaseItem, ShowcasePaint } from './showcaseTypes';
-
 
 const BOARD_STORAGE_KEY = 'warpaint-viewer:showcase-board';
 const BOARD_VERSION = 1;
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+export { isRecord };
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 

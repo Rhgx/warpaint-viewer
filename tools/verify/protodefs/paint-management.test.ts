@@ -34,7 +34,7 @@ test('deleting a generated paint removes both of its files; generated files neve
     remaining.map((fragment) => fragment.name),
     ['community_operation.json', 'community_definition.json', 'new_paint_444_definition.json'],
   );
-  const communityName = definitionSetName(['community_operation.json', 'community_definition.json']);
+  const communityName = 'community_operation.json, community_definition.json';
   assert.equal(definitionSetName(remaining.map((fragment) => fragment.name)), communityName);
   assert.equal(definitionSetName(fragments.map((fragment) => fragment.name)), communityName);
   assert.equal(definitionSetName(['new_paint_443_operation.json', 'new_paint_443_definition.json']), 'New war paints');

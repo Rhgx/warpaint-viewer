@@ -6,7 +6,7 @@
 
 /** Number of 4x4 blocks needed to cover a dimension, matching the decoder. */
 function blockSpan(size: number): number {
-  return Math.max(1, Math.ceil(size / 4));
+  return Math.ceil(size / 4);
 }
 
 // RGB565 cannot keep every 8-bit value: 96 quantises to 12/31 and expands back to 99. A channel
@@ -89,13 +89,12 @@ function writeColorBlock(texels: Texel[], out: Uint8Array, outOffset: number): v
     const insetR = (maxR - minR) >> 4;
     const insetG = (maxG - minG) >> 4;
     const insetB = (maxB - minB) >> 4;
-    maxR = Math.max(minR, maxR - insetR); minR = Math.min(maxR, minR + insetR);
-    maxG = Math.max(minG, maxG - insetG); minG = Math.min(maxG, minG + insetG);
-    maxB = Math.max(minB, maxB - insetB); minB = Math.min(maxB, minB + insetB);
+    maxR -= insetR; minR += insetR;
+    maxG -= insetG; minG += insetG;
+    maxB -= insetB; minB += insetB;
 
     let hi = quantize565(maxR, maxG, maxB);
     let lo = quantize565(minR, minG, minB);
-    if (hi < lo) { const swap = hi; hi = lo; lo = swap; }
     if (hi === lo) {
       // Both corners quantised to one RGB565 value. Nudge an endpoint so color0 > color1 holds:
       // otherwise the block falls into DXT1's one-colour mode, where index 3 is transparent black.

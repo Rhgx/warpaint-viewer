@@ -1,15 +1,14 @@
+import { isRecord } from '../../isRecord';
 import type { OperationMsg, OperationNodeMsg, VarDefMsg } from '../../protodefs/messages';
 import type { OperationGraphParameterAddress } from './editing/parameters';
 import type { OperationGraph, OperationGraphNode } from './types';
 
-export function isRecordValue(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
+export { isRecord as isRecordValue };
 
 function isOperationNodeMessage(value: unknown): value is OperationNodeMsg {
-  if (!isRecordValue(value)) return false;
-  return (!('stage' in value) || isRecordValue(value.stage))
-    && (!('operation_template' in value) || isRecordValue(value.operation_template));
+  if (!isRecord(value)) return false;
+  return (!('stage' in value) || isRecord(value.stage))
+    && (!('operation_template' in value) || isRecord(value.operation_template));
 }
 
 function isOperationNodeCollection(value: unknown): value is OperationMsg['operation_node'] {
@@ -20,7 +19,7 @@ function isOperationNodeCollection(value: unknown): value is OperationMsg['opera
 /** Narrow the decoder's intentionally open operation record at the graph boundary. */
 export function operationMessageForGraph(value: Record<string, unknown>): OperationMsg | null {
   const header = value.header;
-  if (!isRecordValue(header) || typeof header.defindex !== 'number') return null;
+  if (!isRecord(header) || typeof header.defindex !== 'number') return null;
   if (!isOperationNodeCollection(value.operation_node)) return null;
   const variables = varDefList(header.variables);
   return {
@@ -37,7 +36,7 @@ export function operationMessageForGraph(value: Record<string, unknown>): Operat
 export function varDefList(value: unknown): VarDefMsg[] {
   const list = value === undefined ? [] : Array.isArray(value) ? value : [value];
   return list.filter((entry): entry is VarDefMsg => (
-    isRecordValue(entry) && typeof entry.name === 'string' && entry.name.length > 0
+    isRecord(entry) && typeof entry.name === 'string' && entry.name.length > 0
   ));
 }
 
@@ -88,9 +87,9 @@ export function boundOperationGraphVariable(
     ?? stage.combine_multiply
     ?? stage.combine_lerp
     ?? stage.apply_sticker;
-  if (!isRecordValue(container)) return undefined;
+  if (!isRecord(container)) return undefined;
   const field = container[address.field];
-  return isRecordValue(field) && typeof field.variable === 'string' ? field.variable : undefined;
+  return isRecord(field) && typeof field.variable === 'string' ? field.variable : undefined;
 }
 
 export function graphNodeOperationPath(node: OperationGraphNode): readonly string[] {

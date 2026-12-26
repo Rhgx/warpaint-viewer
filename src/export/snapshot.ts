@@ -7,12 +7,6 @@
 
 const DATA_ROOT = `${import.meta.env.BASE_URL}data`;
 
-const SNAPSHOT_CONTAINER_URL = `${DATA_ROOT}/protodefs-full.bin`;
-
-function snapshotLocalizationUrl(language: string): string {
-  return `${DATA_ROOT}/protodefs-loc/${language}.txt`;
-}
-
 async function fetchBytes(url: string, description: string): Promise<Uint8Array> {
   const response = await fetch(url);
   if (!response.ok) {
@@ -21,30 +15,22 @@ async function fetchBytes(url: string, description: string): Promise<Uint8Array>
   return new Uint8Array(await response.arrayBuffer());
 }
 
-let containerPromise: Promise<Uint8Array> | null = null;
+const cache = new Map<string, Promise<Uint8Array>>();
+
+function loadOnce(url: string, description: string): Promise<Uint8Array> {
+  const cached = cache.get(url);
+  if (cached) return cached;
+  const promise = fetchBytes(url, description).catch((cause: unknown) => {
+    cache.delete(url);
+    throw cause;
+  });
+  cache.set(url, promise);
+  return promise;
+}
 
 /** The shipped proto_defs container, fetched once per session. */
 export function loadSnapshotContainer(): Promise<Uint8Array> {
-  if (!containerPromise) {
-    containerPromise = fetchBytes(SNAPSHOT_CONTAINER_URL, 'base war paint definitions').catch((cause: unknown) => {
-      containerPromise = null;
-      throw cause;
-    });
-  }
-  return containerPromise;
-}
-
-const localizationCache = new Map<string, Promise<Uint8Array>>();
-
-function loadSnapshotLocalization(language: string): Promise<Uint8Array> {
-  const cached = localizationCache.get(language);
-  if (cached) return cached;
-  const promise = fetchBytes(snapshotLocalizationUrl(language), `${language} name list`).catch((cause: unknown) => {
-    localizationCache.delete(language);
-    throw cause;
-  });
-  localizationCache.set(language, promise);
-  return promise;
+  return loadOnce(`${DATA_ROOT}/protodefs-full.bin`, 'base war paint definitions');
 }
 
 /**
@@ -61,7 +47,9 @@ const SNAPSHOT_LANGUAGES = [
 export async function loadSnapshotLocalizations(): Promise<Map<string, Uint8Array>> {
   const loaded = new Map<string, Uint8Array>();
   const results = await Promise.allSettled(
-    SNAPSHOT_LANGUAGES.map(async (language) => [language, await loadSnapshotLocalization(language)] as const),
+    SNAPSHOT_LANGUAGES.map(async (language) => (
+      [language, await loadOnce(`${DATA_ROOT}/protodefs-loc/${language}.txt`, `${language} name list`)] as const
+    )),
   );
   for (const result of results) {
     if (result.status === 'fulfilled') loaded.set(result.value[0], result.value[1]);

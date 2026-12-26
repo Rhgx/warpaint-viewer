@@ -3,6 +3,7 @@
 // tools/verify/editor/example-warpaints.test.ts.
 
 import type { OperationTemplateInfo, OperationTemplateVariable } from '../data/types';
+import { isRecord } from '../isRecord';
 import { normalizeProtoDefFragments } from './jsonFragments';
 import type { ProtoDefJsonFragment, ProtoDefKitMessages } from './types';
 import { texturePublicPath } from './values';
@@ -140,10 +141,6 @@ export function generatedPaintDefindex(fileName: string): number | null {
 /** The fragments without both files of one generated paint. */
 export function withoutGeneratedPaint(fragments: ProtoDefJsonFragment[], defindex: number): ProtoDefJsonFragment[] {
   return fragments.filter((fragment) => generatedPaintDefindex(fragment.name) !== defindex);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

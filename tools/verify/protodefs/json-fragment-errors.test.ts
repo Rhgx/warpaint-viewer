@@ -56,3 +56,27 @@ test('community placeholders and outer trailing commas retain native JSON values
   assert.equal(Object.hasOwn(fragment.value, '__proto__'), true);
   assert.equal(Object.getPrototypeOf(fragment.value), Object.prototype);
 });
+
+test('packs sharing placeholder tokens keep their own ids, clear of authored ones', () => {
+  const operation = (name: string, defindex: string) => ({ name, text: `{"header": {"defindex": ${defindex}}, "operation_node": [{}]}` });
+  const definition = (name: string, defindex: string, reference: string) => ({
+    name,
+    text: `{"header": {"defindex": ${defindex}, "prefabs": [{"defindex": 41}]}, "operation_template": {"defindex": ${reference}}, "item": {"item_definition_template": {"defindex": 7}}}`,
+  });
+  const normalized = normalizeProtoDefFragments([
+    operation('skull_dev_operation.json', '###'),
+    operation('skull_operation.json', '###'),
+    definition('skull_definition.json', '&&&', '###'),
+    definition('skull_dev_definition.json', '&&&', '###'),
+    definition('exported_definition.json', '900000002', '900000001'),
+    operation('exported_operation.json', '900000001'),
+  ]);
+  assert.deepEqual(normalized.map(({ value }) => [value.header, value.operation_template]), [
+    [{ defindex: 900_000_003 }, undefined],
+    [{ defindex: 900_000_004 }, undefined],
+    [{ defindex: 900_000_005, prefabs: [{ defindex: 41 }] }, { defindex: 900_000_004 }],
+    [{ defindex: 900_000_006, prefabs: [{ defindex: 41 }] }, { defindex: 900_000_003 }],
+    [{ defindex: 900_000_002, prefabs: [{ defindex: 41 }] }, { defindex: 900_000_001 }],
+    [{ defindex: 900_000_001 }, undefined],
+  ]);
+});

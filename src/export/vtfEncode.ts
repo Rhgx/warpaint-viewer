@@ -28,7 +28,7 @@ const RESOURCE_HIGH_RES = 0x30;
 /** Where the resource directory starts once the compiler's padding is applied. */
 const RESOURCE_DIRECTORY_OFFSET = 80;
 
-export interface VtfEncodeFlags {
+interface VtfEncodeFlags {
   clampS?: boolean;
   clampT?: boolean;
   pointSample?: boolean;
@@ -44,10 +44,10 @@ export interface VtfEncodeOptions {
   /** Unpremultiplied RGBA, 4 bytes per pixel, first row is the top. */
   pixels: Uint8Array;
   /**
-   * 'auto' and 'dxt' pick DXT5 when the image has alpha, DXT1 when not. 'bgra8888'
+   * 'auto' (the default) picks DXT5 when the image has alpha, DXT1 when not. 'bgra8888'
    * stays uncompressed, for data that must survive byte for byte.
    */
-  format?: 'auto' | 'dxt' | 'bgra8888';
+  format?: 'auto' | 'bgra8888';
   /** Sampling flags, normally copied from the texture being replaced. */
   flags?: VtfEncodeFlags;
 }
@@ -154,9 +154,7 @@ export function encodeVtf(options: VtfEncodeOptions): Uint8Array {
   }
 
   const alpha = hasTransparency(pixels);
-  const requested = options.format ?? 'auto';
-  const format = requested === 'bgra8888' ? FORMAT_BGRA8888 : alpha ? FORMAT_DXT5 : FORMAT_DXT1;
-  const eightBitAlpha = format === FORMAT_DXT5 || (format === FORMAT_BGRA8888 && alpha);
+  const format = options.format === 'bgra8888' ? FORMAT_BGRA8888 : alpha ? FORMAT_DXT5 : FORMAT_DXT1;
 
   const mipCount = options.flags?.noMip
     ? 1
@@ -175,7 +173,7 @@ export function encodeVtf(options: VtfEncodeOptions): Uint8Array {
   view.setUint32(12, headerSize, true);
   view.setUint16(16, width, true);
   view.setUint16(18, height, true);
-  view.setUint32(20, flagBits(options.flags, eightBitAlpha), true);
+  view.setUint32(20, flagBits(options.flags, alpha), true);
   view.setUint16(24, 1, true); // numFrames
   view.setUint16(26, 0, true); // startFrame
   const reflectivity = reflectivityOf(levels[0]);

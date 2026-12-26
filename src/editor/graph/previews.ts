@@ -1,9 +1,9 @@
 import type * as THREE from 'three';
 import type { Compositor, ComposeDimensions } from '../../compositor/compositor';
 import type { PaintSeed, RecipeNode } from '../../compositor/types';
-import { encodeVtf, type VtfEncodeFlags } from '../../export/vtfEncode';
+import { encodeVtf } from '../../export/vtfEncode';
 import { findOperationGraphNode, operationGraphChildren } from './operationGraph';
-import type { OperationGraph, OperationGraphNode } from './types';
+import type { OperationGraph } from './types';
 
 /** Why a graph node cannot be associated with a resolved recipe subtree. */
 type OperationGraphRecipeUnavailableReason =
@@ -14,25 +14,18 @@ type OperationGraphRecipeUnavailableReason =
   | 'recipe-root-mismatch'
   | 'node-kind-mismatch'
   | 'child-count-mismatch'
-  | 'shared-authored-node'
-  | 'recipe-tree-cycle'
   | 'ambiguous-template-expansion'
   | 'target-not-reached';
 
 export interface OperationGraphRecipeUnavailable {
   readonly ok: false;
-  readonly nodeId: string;
   readonly reason: OperationGraphRecipeUnavailableReason;
-  readonly message: string;
 }
 
 interface OperationGraphRecipeMapping {
   readonly ok: true;
-  readonly nodeId: string;
   /** The resolved recipe subtree corresponding to the requested authored node. */
   readonly recipe: RecipeNode;
-  /** Authored graph nodes represented by the complete resolved recipe tree. */
-  readonly nodeIds: readonly string[];
 }
 
 export interface OperationGraphRenderResult extends OperationGraphRecipeMapping {
@@ -55,74 +48,12 @@ function recipeRootList(recipeRoots: RecipeNode | readonly RecipeNode[]): readon
   return recipeRoots;
 }
 
-function recipeTypeFor(kind: OperationGraphNode['kind']): RecipeNode['type'] | undefined {
-  switch (kind) {
-    case 'texture_lookup': return 'texture_lookup';
-    case 'select': return 'select';
-    case 'combine_add': return 'combine_add';
-    case 'combine_multiply': return 'combine_multiply';
-    case 'combine_lerp': return 'combine_lerp';
-    case 'apply_sticker': return 'apply_sticker';
-    default: return undefined;
-  }
-}
-
-function childRecipes(recipe: RecipeNode): readonly RecipeNode[] {
-  switch (recipe.type) {
-    case 'combine_add':
-    case 'combine_multiply':
-    case 'combine_lerp':
-    case 'apply_sticker':
-      return recipe.nodes;
-    case 'texture_lookup':
-    case 'select':
-      return [];
-  }
-}
-
-function unavailable(
-  nodeId: string,
-  reason: OperationGraphRecipeUnavailableReason,
-  message: string,
-): OperationGraphRecipeUnavailable {
-  return { ok: false, nodeId, reason, message };
+function unavailable(reason: OperationGraphRecipeUnavailableReason): OperationGraphRecipeUnavailable {
+  return { ok: false, reason };
 }
 
 interface RecipeMappingState {
-  readonly nodeIds: string[];
-  readonly seenGraphNodes: Set<string>;
-  readonly activeGraphNodes: Set<string>;
   targetRecipe?: RecipeNode;
-}
-
-interface MappingSnapshot {
-  readonly nodeIds: readonly string[];
-  readonly seenGraphNodes: ReadonlySet<string>;
-  readonly activeGraphNodes: ReadonlySet<string>;
-  readonly targetRecipe?: RecipeNode;
-}
-
-function snapshotMappingState(state: RecipeMappingState): MappingSnapshot {
-  return {
-    nodeIds: [...state.nodeIds],
-    seenGraphNodes: new Set(state.seenGraphNodes),
-    activeGraphNodes: new Set(state.activeGraphNodes),
-    ...(state.targetRecipe ? { targetRecipe: state.targetRecipe } : {}),
-  };
-}
-
-function restoreMappingState(state: RecipeMappingState, snapshot: MappingSnapshot): void {
-  state.nodeIds.splice(0, state.nodeIds.length, ...snapshot.nodeIds);
-  state.seenGraphNodes.clear();
-  for (const nodeId of snapshot.seenGraphNodes) state.seenGraphNodes.add(nodeId);
-  state.activeGraphNodes.clear();
-  for (const nodeId of snapshot.activeGraphNodes) state.activeGraphNodes.add(nodeId);
-  state.targetRecipe = snapshot.targetRecipe;
-}
-
-interface ChildMappingSearchResult {
-  readonly failure: OperationGraphRecipeUnavailable | null;
-  readonly snapshot?: MappingSnapshot;
 }
 
 function mapAuthoredChildren(
@@ -133,86 +64,35 @@ function mapAuthoredChildren(
   resolvedIndex: number,
   targetNodeId: string,
   state: RecipeMappingState,
-): ChildMappingSearchResult {
+): OperationGraphRecipeUnavailable | null {
   if (childIndex === graphChildren.length) {
-    if (resolvedIndex === resolvedChildren.length) return { failure: null, snapshot: snapshotMappingState(state) };
-    return {
-      failure: unavailable(
-        targetNodeId,
-        'child-count-mismatch',
-        `The resolved recipe has ${resolvedChildren.length - resolvedIndex} unmatched inputs after the authored graph children.`,
-      ),
-    };
+    return resolvedIndex === resolvedChildren.length ? null : unavailable('child-count-mismatch');
   }
 
   const childId = graphChildren[childIndex]!;
   const childNode = findOperationGraphNode(graph, childId);
-  if (!childNode) return { failure: unavailable(targetNodeId, 'missing-node', `Graph node ${childId} is missing.`) };
+  if (!childNode) return unavailable('missing-node');
 
   if (childNode.kind === 'operation_template') {
-    const maxConsumed = resolvedChildren.length - resolvedIndex;
-    const successes: MappingSnapshot[] = [];
-    let lastFailure: OperationGraphRecipeUnavailable | null = null;
-    for (let consumed = 0; consumed <= maxConsumed; consumed += 1) {
-      const before = snapshotMappingState(state);
-      state.seenGraphNodes.add(childId);
-      state.nodeIds.push(childId);
-      const rest = mapAuthoredChildren(
-        graph,
-        graphChildren,
-        resolvedChildren,
-        childIndex + 1,
-        resolvedIndex + consumed,
-        targetNodeId,
-        state,
-      );
-      if (rest.snapshot) successes.push(rest.snapshot);
-      else if (rest.failure) lastFailure = rest.failure;
-      restoreMappingState(state, before);
+    const before = state.targetRecipe;
+    const successes: (RecipeNode | undefined)[] = [];
+    let lastFailure = unavailable('child-count-mismatch');
+    for (let next = resolvedIndex; next <= resolvedChildren.length; next += 1) {
+      const failure = mapAuthoredChildren(graph, graphChildren, resolvedChildren, childIndex + 1, next, targetNodeId, state);
+      if (failure) lastFailure = failure;
+      else successes.push(state.targetRecipe);
+      state.targetRecipe = before;
     }
-    if (successes.length === 1) {
-      restoreMappingState(state, successes[0]!);
-      return { failure: null, snapshot: successes[0] };
-    }
-    if (successes.length > 1) {
-      return {
-        failure: unavailable(
-          targetNodeId,
-          'ambiguous-template-expansion',
-          `${childNode.label} could consume multiple resolved recipe input ranges; the node identity is not unambiguous.`,
-        ),
-      };
-    }
-    return { failure: lastFailure ?? unavailable(targetNodeId, 'child-count-mismatch', `${childNode.label} could not be aligned with the resolved recipe inputs.`) };
+    if (successes.length === 0) return lastFailure;
+    if (successes.length > 1) return unavailable('ambiguous-template-expansion');
+    state.targetRecipe = successes[0];
+    return null;
   }
 
-  if (resolvedIndex >= resolvedChildren.length) {
-    return {
-      failure: unavailable(
-        targetNodeId,
-        'child-count-mismatch',
-        `${childNode.label} has no corresponding resolved recipe input.`,
-      ),
-    };
-  }
-  const before = snapshotMappingState(state);
+  if (resolvedIndex >= resolvedChildren.length) return unavailable('child-count-mismatch');
   const childFailure = mapBranch(graph, childId, resolvedChildren[resolvedIndex]!, targetNodeId, state);
-  if (childFailure) {
-    restoreMappingState(state, before);
-    return { failure: childFailure };
-  }
-  const rest = mapAuthoredChildren(
-    graph,
-    graphChildren,
-    resolvedChildren,
-    childIndex + 1,
-    resolvedIndex + 1,
-    targetNodeId,
-    state,
-  );
-  if (rest.snapshot) return rest;
-  restoreMappingState(state, before);
-  return rest;
+  if (childFailure) return childFailure;
+  return mapAuthoredChildren(graph, graphChildren, resolvedChildren, childIndex + 1, resolvedIndex + 1, targetNodeId, state);
 }
 
 function mapBranch(
@@ -223,57 +103,20 @@ function mapBranch(
   state: RecipeMappingState,
 ): OperationGraphRecipeUnavailable | null {
   const graphNode = findOperationGraphNode(graph, graphNodeId);
-  if (!graphNode) return unavailable(targetNodeId, 'missing-node', `Graph node ${graphNodeId} is missing.`);
-  if (graphNode.kind === 'output') return unavailable(targetNodeId, 'output-node', 'The synthetic Paint Output has no recipe subtree.');
-  if (state.activeGraphNodes.has(graphNodeId)) {
-    return unavailable(targetNodeId, 'recipe-tree-cycle', `The graph contains a cycle at ${graphNode.label}.`);
-  }
-  if (state.seenGraphNodes.has(graphNodeId)) {
-    return unavailable(targetNodeId, 'shared-authored-node', `${graphNode.label} is shared by more than one authored branch.`);
-  }
-  if (graphNode.kind === 'operation_template') {
-    // The resolved recipe already holds the template's expansion, so treat it as a wildcard and keep mapping siblings.
-    state.seenGraphNodes.add(graphNodeId);
-    state.nodeIds.push(graphNodeId);
-    return null;
-  }
-  if (graphNode.kind === 'invalid') {
-    return unavailable(targetNodeId, 'invalid-authored-node', `${graphNode.label} has no recognized recipe stage.`);
-  }
-  const expectedType = recipeTypeFor(graphNode.kind);
-  if (!expectedType || recipe.type !== expectedType) {
-    return unavailable(
-      targetNodeId,
-      'node-kind-mismatch',
-      `${graphNode.label} maps to ${recipe.type}, not ${expectedType ?? 'a supported recipe stage'}.`,
-    );
-  }
+  if (!graphNode) return unavailable('missing-node');
+  if (graphNode.kind === 'output') return unavailable('output-node');
+  // The resolved recipe already holds the template's expansion, so treat it as a wildcard and keep mapping siblings.
+  if (graphNode.kind === 'operation_template') return null;
+  if (graphNode.kind === 'invalid') return unavailable('invalid-authored-node');
+  if (recipe.type !== graphNode.kind) return unavailable('node-kind-mismatch');
 
   const graphChildren = operationGraphChildren(graph, graphNodeId);
-  const resolvedChildren = childRecipes(recipe);
+  const resolvedChildren = 'nodes' in recipe ? recipe.nodes : [];
   const hasOpaqueChild = graphChildren.some((childId) => findOperationGraphNode(graph, childId)?.kind === 'operation_template');
-  if (!hasOpaqueChild && graphChildren.length !== resolvedChildren.length) {
-    return unavailable(
-      targetNodeId,
-      'child-count-mismatch',
-      `${graphNode.label} has ${graphChildren.length} authored inputs but its resolved recipe has ${resolvedChildren.length}.`,
-    );
-  }
+  if (!hasOpaqueChild && graphChildren.length !== resolvedChildren.length) return unavailable('child-count-mismatch');
 
-  state.activeGraphNodes.add(graphNodeId);
-  state.seenGraphNodes.add(graphNodeId);
-  state.nodeIds.push(graphNodeId);
   if (graphNodeId === targetNodeId) state.targetRecipe = recipe;
-  let childFailure: OperationGraphRecipeUnavailable | null = null;
-  if (hasOpaqueChild) {
-    childFailure = mapAuthoredChildren(graph, graphChildren, resolvedChildren, 0, 0, targetNodeId, state).failure;
-  } else {
-    for (let index = 0; index < graphChildren.length && !childFailure; index += 1) {
-      childFailure = mapBranch(graph, graphChildren[index]!, resolvedChildren[index]!, targetNodeId, state);
-    }
-  }
-  state.activeGraphNodes.delete(graphNodeId);
-  return childFailure;
+  return mapAuthoredChildren(graph, graphChildren, resolvedChildren, 0, 0, targetNodeId, state);
 }
 
 /**
@@ -286,36 +129,20 @@ export function mapOperationGraphNodeToRecipe(
   options: MapOperationGraphRecipeOptions,
 ): OperationGraphRecipeResult {
   const targetNode = findOperationGraphNode(graph, nodeId);
-  if (!targetNode) return unavailable(nodeId, 'missing-node', `Graph node ${nodeId} is missing.`);
-  if (nodeId === graph.outputId) return unavailable(nodeId, 'output-node', 'The synthetic Paint Output has no recipe subtree.');
-  if (targetNode.kind === 'operation_template') {
-    return unavailable(
-      nodeId,
-      'opaque-operation-template',
-      `${targetNode.label} is an opaque operation-template reference; expand it before previewing this subtree.`,
-    );
-  }
+  if (!targetNode) return unavailable('missing-node');
+  if (nodeId === graph.outputId) return unavailable('output-node');
+  if (targetNode.kind === 'operation_template') return unavailable('opaque-operation-template');
 
   const roots = recipeRootList(options.recipeRoots);
-  if (roots.length !== graph.roots.length) {
-    return unavailable(
-      nodeId,
-      'recipe-root-mismatch',
-      `The graph has ${graph.roots.length} authored roots but the resolved recipe has ${roots.length}.`,
-    );
-  }
+  if (roots.length !== graph.roots.length) return unavailable('recipe-root-mismatch');
 
-  const state: RecipeMappingState = {
-    nodeIds: [],
-    seenGraphNodes: new Set<string>(),
-    activeGraphNodes: new Set<string>(),
-  };
+  const state: RecipeMappingState = {};
   for (let index = 0; index < graph.roots.length; index += 1) {
     const failure = mapBranch(graph, graph.roots[index]!, roots[index]!, nodeId, state);
     if (failure) return failure;
   }
-  if (!state.targetRecipe) return unavailable(nodeId, 'target-not-reached', `Graph node ${nodeId} is not reachable from Paint Output.`);
-  return { ok: true, nodeId, recipe: state.targetRecipe, nodeIds: state.nodeIds };
+  if (!state.targetRecipe) return unavailable('target-not-reached');
+  return { ok: true, recipe: state.targetRecipe };
 }
 
 export interface OperationGraphRenderRequest extends MapOperationGraphRecipeOptions {
@@ -327,45 +154,26 @@ export interface OperationGraphRenderRequest extends MapOperationGraphRecipeOpti
 
 /** A composed target whose lifetime is owned explicitly by the caller. */
 export interface OperationGraphRenderLease {
-  readonly nodeId: string;
-  readonly recipe: RecipeNode;
-  readonly target: THREE.WebGLRenderTarget;
-  readonly texture: THREE.Texture;
   readonly width: number;
   readonly height: number;
-  readonly previewDataUrl: (maxDimension?: number, forceOpaque?: boolean) => string;
   readonly previewBlob: (maxDimension?: number, forceOpaque?: boolean) => Promise<Blob>;
   /** Read compositor bytes in top-to-bottom RGBA order for texture export. */
   readonly readbackRgba: () => Uint8Array;
-  /** Return the target to the compositor pool. Safe to call more than once. */
+  /** Return the target to the compositor pool. Call once: the pool does not check for repeats. */
   readonly dispose: () => void;
-  readonly isDisposed: () => boolean;
 }
 
 function makeRenderLease(
   compositor: Compositor,
-  nodeId: string,
-  recipe: RecipeNode,
   result: { target: THREE.WebGLRenderTarget; texture: THREE.Texture },
 ): OperationGraphRenderLease {
-  let disposed = false;
   return {
-    nodeId,
-    recipe,
-    target: result.target,
-    texture: result.texture,
     width: result.target.width,
     height: result.target.height,
-    previewDataUrl: (maxDimension = 1024, forceOpaque = true) => {
-      if (disposed) throw new Error('The operation graph render lease has already been disposed.');
-      return compositor.toPreviewDataUrl(result.target, maxDimension, forceOpaque);
-    },
-    previewBlob: (maxDimension = 1024, forceOpaque = true) => {
-      if (disposed) return Promise.reject(new Error('The operation graph render lease has already been disposed.'));
-      return compositor.toPreviewBlob(result.target, maxDimension, forceOpaque);
-    },
+    previewBlob: (maxDimension = 1024, forceOpaque = true) => (
+      compositor.toPreviewBlob(result.target, maxDimension, forceOpaque)
+    ),
     readbackRgba: () => {
-      if (disposed) throw new Error('The operation graph render lease has already been disposed.');
       const transfer = compositor.toTransferTexture(result.target);
       try {
         const data = transfer.image.data;
@@ -375,12 +183,7 @@ function makeRenderLease(
         transfer.dispose();
       }
     },
-    dispose: () => {
-      if (disposed) return;
-      disposed = true;
-      compositor.releaseResult(result);
-    },
-    isDisposed: () => disposed,
+    dispose: () => compositor.releaseResult(result),
   };
 }
 
@@ -392,14 +195,7 @@ export async function composeOperationGraphNode(
   const mapping = mapOperationGraphNodeToRecipe(request.graph, request.nodeId, request);
   if (!mapping.ok) return mapping;
   const result = await compositor.compose(mapping.recipe, request.seed, request.dimensions);
-  return {
-    ...mapping,
-    render: makeRenderLease(compositor, mapping.nodeId, mapping.recipe, result),
-  };
-}
-
-function assertRenderActive(render: OperationGraphRenderLease): void {
-  if (render.isDisposed()) throw new Error('The operation graph render lease has already been disposed.');
+  return { ...mapping, render: makeRenderLease(compositor, result) };
 }
 
 export interface OperationGraphPreviewOptions {
@@ -437,7 +233,6 @@ export async function operationGraphPreviewObjectUrl(
   render: OperationGraphRenderLease,
   options: OperationGraphPreviewOptions = {},
 ): Promise<OperationGraphObjectUrlLease> {
-  assertRenderActive(render);
   const blob = await render.previewBlob(options.maxDimension ?? 1024, options.forceOpaque ?? true);
   return createOperationGraphObjectUrl(blob);
 }
@@ -447,27 +242,11 @@ export async function exportOperationGraphPng(
   render: OperationGraphRenderLease,
   options: OperationGraphPreviewOptions = {},
 ): Promise<Uint8Array> {
-  assertRenderActive(render);
   const blob = await render.previewBlob(options.maxDimension ?? 1024, options.forceOpaque ?? false);
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-export interface OperationGraphVtfOptions {
-  readonly format?: 'auto' | 'dxt' | 'bgra8888';
-  readonly flags?: VtfEncodeFlags;
-}
-
 /** Encode compositor readback bytes as a single-frame VTF. */
-export function exportOperationGraphVtf(
-  render: OperationGraphRenderLease,
-  options: OperationGraphVtfOptions = {},
-): Uint8Array {
-  assertRenderActive(render);
-  return encodeVtf({
-    width: render.width,
-    height: render.height,
-    pixels: render.readbackRgba(),
-    format: options.format,
-    flags: options.flags,
-  });
+export function exportOperationGraphVtf(render: OperationGraphRenderLease): Uint8Array {
+  return encodeVtf({ width: render.width, height: render.height, pixels: render.readbackRgba() });
 }
