@@ -17,6 +17,8 @@ export interface NormalizedProtoDefFragment {
   name: string;
   kind: ProtoDefFragmentKind;
   value: Record<string, unknown>;
+  /** Files that fit a placeholder reference in this one equally well, the one that was used first. */
+  tiedFiles?: string[];
 }
 
 // Generous next to real packs (the largest sample is about 250 KB). This bounds
@@ -89,6 +91,13 @@ export function renumberDefindexes(
 
 export function headerDefindex(value: Record<string, unknown>): number | undefined {
   return isRecord(value.header) && typeof value.header.defindex === 'number' ? value.header.defindex : undefined;
+}
+
+/** A definition's name, then the ones it had before renames. `former_names` is the viewer's own field. */
+export function paintNames(value: Record<string, unknown>): unknown[] {
+  if (!isRecord(value.header)) return [];
+  const { name, former_names: former } = value.header;
+  return [name, ...(Array.isArray(former) ? former : [])];
 }
 
 function coerceEnumStrings(value: unknown): unknown {
@@ -205,11 +214,14 @@ export function classifyProtoDefFragment(text: string): ProtoDefFragmentKind | n
 
 interface PlaceholderMessage {
   id: number;
+  name: string;
   words: Set<string>;
   users: number;
 }
 
-const nameWords = (name: string): Set<string> => new Set(name.toLowerCase().match(/[a-z0-9]+/g));
+const nameWords = (name: string): Set<string> => new Set(name.toLowerCase().match(/[a-z]+|\d+/g));
+
+const folderOf = (name: string): string => name.slice(0, name.lastIndexOf('/') + 1);
 
 const differingWords = (left: ReadonlySet<string>, right: ReadonlySet<string>): number => (
   [...left, ...right].filter((word) => !left.has(word) || !right.has(word)).length
@@ -217,8 +229,8 @@ const differingWords = (left: ReadonlySet<string>, right: ReadonlySet<string>): 
 
 /**
  * Gives stand-ins their final ids. A token names one message of each kind in a pack, so a second message
- * with the same token is from another pack and gets its own id. A reference to such a token goes to the
- * message with the most similar file name, then to the one with the fewest users.
+ * with the same token is from another pack and gets its own id. A reference to such a token goes to a message
+ * in the same folder, then to the most similar file name. A tie goes to the one with the fewest users.
  */
 function assignPlaceholderIds(fragments: readonly NormalizedProtoDefFragment[], tokenCount: number): void {
   const taken = new Set(fragments.map(({ kind, value }) => `${kind}:${headerDefindex(value)}`));
@@ -231,12 +243,13 @@ function assignPlaceholderIds(fragments: readonly NormalizedProtoDefFragment[], 
     while (taken.has(`${kind}:${id}`)) id = lastId += 1;
     taken.add(`${kind}:${id}`);
     const key = `${kind}:${standIn}`;
-    messages.set(key, [...(messages.get(key) ?? []), { id, words: nameWords(name), users: 0 }]);
+    messages.set(key, [...(messages.get(key) ?? []), { id, name, words: nameWords(name), users: 0 }]);
     return id;
   });
 
   fragments.forEach((fragment, index) => {
     const words = nameWords(fragment.name);
+    const folder = folderOf(fragment.name);
     const ids = new Map<string, number>();
     const ownId = ownIds[index];
     if (ownId !== undefined) ids.set(`${fragment.kind}:${headerDefindex(fragment.value)}`, ownId);
@@ -245,9 +258,14 @@ function assignPlaceholderIds(fragments: readonly NormalizedProtoDefFragment[], 
       const key = `${kind}:${standIn}`;
       let id = ids.get(key);
       if (id === undefined) {
-        const [target] = (messages.get(key) ?? []).toSorted((left, right) => (
-          differingWords(left.words, words) - differingWords(right.words, words) || left.users - right.users
-        ));
+        const candidates = messages.get(key) ?? [];
+        const neighbors = candidates.filter(({ name }) => folderOf(name) === folder);
+        const ranked = (neighbors.length > 0 ? neighbors : candidates)
+          .map((message) => ({ message, distance: differingWords(message.words, words) }))
+          .toSorted((left, right) => left.distance - right.distance || left.message.users - right.message.users);
+        const target = ranked[0]?.message;
+        const tied = ranked.filter(({ distance }) => distance === ranked[0].distance);
+        if (tied.length > 1) fragment.tiedFiles = tied.map(({ message }) => message.name);
         if (target) target.users += 1;
         id = target?.id ?? SYNTHETIC_DEFINDEX_BASE - standIn;
         ids.set(key, id);

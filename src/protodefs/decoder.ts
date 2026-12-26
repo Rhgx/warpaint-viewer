@@ -186,9 +186,11 @@ export function overlayJsonFragments(
     else fragmentDefs.push(fragment.value as PaintkitDefinitionMsg);
   }
 
-  return assembleDecoded({
+  const decoded = assembleDecoded({
     operations: mergeByDefindex(base.operations, fragmentOperations),
     itemDefs: mergeByDefindex(base.itemDefs, fragmentItemDefs),
     defs: mergeByDefindex(base.defs, fragmentDefs),
   }, options);
+  decoded.index.tiedReferences = normalized.flatMap(({ name, tiedFiles }) => (tiedFiles ? [{ name, files: tiedFiles }] : []));
+  return decoded;
 }

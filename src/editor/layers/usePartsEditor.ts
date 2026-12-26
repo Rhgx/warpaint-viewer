@@ -15,7 +15,7 @@ import {
   loadGroupNameReference,
   lookupGroupNameForBucket,
   normalizeGroupTextureReference,
-  preferredAlbedoGroupIds,
+  unassignedAlbedoGroupIds,
 } from './groupNames';
 import {
   groupBucketsInImage,
@@ -101,9 +101,7 @@ function loadGroupImage(
 /** The conventional Albedo parts of a group map that no layer owns yet, and the layer to give them to. */
 function unassignedAlbedoParts(groupsRef: string, targets: EditorLayers['groupAssignmentTargets']) {
   return {
-    groupIds: preferredAlbedoGroupIds(groupsRef).filter((groupId) => (
-      !targets.some((target) => target.selectedGroupIds.includes(groupId))
-    )),
+    groupIds: unassignedAlbedoGroupIds(groupsRef, targets.flatMap((target) => target.selectedGroupIds)),
     albedoTarget: targets.find((target) => target.canAssign && target.label.trim().toLowerCase() === 'albedo'),
   };
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { exportEditedPackage } from '../../../src/editor/export/packageExport';
 import { normalizeProtoDefFragments } from '../../../src/protodefs/jsonFragments';
+import { renameGeneratedPaint } from '../../../src/protodefs/templatePaint';
 import type { ProtoDefKitBundle } from '../../../src/protodefs/types';
 import type { SourcePackage } from '../../../src/source/contracts';
 import { unzip } from '../fixtures';
@@ -57,4 +58,19 @@ test('a paint loaded from the package replaces its own files', async () => {
 
   assert.deepEqual(Object.keys(exported).sort(), Object.keys(files).sort());
   assert.equal(JSON.parse(exported['defs/definition.json']).header.defindex, 900_000_002);
+});
+
+test('a paint renamed after it was loaded from the package still replaces its own files', async () => {
+  const files = {
+    'new_paint_123_operation.json': '{"header": {"defindex": 5, "name": "template"}, "operation_node": [{}]}',
+    'new_paint_123_definition.json': '{"header": {"defindex": 123, "name": "First"}, "operation_template": {"defindex": 5}, "item": {"item_definition_template": {"defindex": 7}}}',
+  };
+  const loaded = Object.entries(files).map(([name, text]) => ({ name, text }));
+  const renamed = renameGeneratedPaint(renameGeneratedPaint(loaded, 123, 'Second'), 123, 'Third');
+  const [operation, definition] = normalizeProtoDefFragments(renamed);
+  const bundle = { definition: definition.value, operations: [operation.value], itemDefinitions: [], scopes: [] };
+  const exported = await unzipText((await exportEditedPackage(bundle, { package: packageOf(files), name: 'Third' })).blob);
+
+  assert.deepEqual(Object.keys(exported).sort(), Object.keys(files).sort());
+  assert.deepEqual(JSON.parse(exported['new_paint_123_definition.json']).header, { defindex: 123, name: 'Third' });
 });

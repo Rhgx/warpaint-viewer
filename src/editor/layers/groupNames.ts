@@ -1,4 +1,4 @@
-import { rawGroupIdForBucket } from './groupSampling';
+import { groupByteToCompositorBucket, rawGroupIdForBucket } from './groupSampling';
 
 interface GroupNameEntry {
   readonly weapon: string;
@@ -52,15 +52,19 @@ const PAINTKIT_TOOL_GROUP_NAMES: Readonly<Record<string, Readonly<Record<string,
   },
 };
 
-/** Conventional Albedo assignments used by the stock War Paint preview item. */
-export function preferredAlbedoGroupIds(groupsRef: string): readonly number[] {
+/** The conventional Albedo parts of the stock War Paint preview item that no assigned id already covers. */
+export function unassignedAlbedoGroupIds(groupsRef: string, assignedIds: readonly number[]): number[] {
   const normalized = normalizeGroupTextureReference(groupsRef);
   const groups = PAINTKIT_TOOL_GROUP_NAMES[normalized];
   if (!groups) return [];
   const defaults = normalized.endsWith('/p_paintkit_tool_groups_four')
     ? [144, 160, 176, 192, 255]
     : [144, 160, 176, 192];
-  return defaults.filter((groupId) => groups[String(groupId)] !== undefined);
+  // A layer can own a part under any raw id in its bucket.
+  const assigned = new Set(assignedIds.map(groupByteToCompositorBucket));
+  return defaults.filter((groupId) => (
+    groups[String(groupId)] !== undefined && !assigned.has(groupByteToCompositorBucket(groupId))
+  ));
 }
 
 /** Compact chip label for a guide name. The guide keeps full wording for titles and assistive labels. */

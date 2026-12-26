@@ -1,7 +1,8 @@
 import type { ProtoDefKitMessages } from '../../protodefs/types';
 import {
-  many, type Many, type OperationNodeMsg, type StickerStageMsg, type VarDefMsg,
+  many, type Many, type OperationNodeMsg, type OperationStageMsg, type StickerStageMsg, type VarDefMsg, type VarFieldMsg,
 } from '../../protodefs/messages';
+import { literalFieldValue } from '../../protodefs/values';
 import {
   EditorMutationAmbiguityError, cloneMessages, collectStages, editableHeaders, fieldWithLiteralLike, readAtPath,
   replaceMany, setVariableFieldAtSourcePath,
@@ -434,7 +435,65 @@ export function equalizeStickerVariantWeights(
   return next;
 }
 
-/** Swaps a logical sticker with the one it is painted over (-1) or the one painted over it (1). */
+/**
+ * The sticker stages that can trade places, in paint order: each sibling's stack from the inside out.
+ * A sticker belongs to its wrapper's stack only as the whole of the wrapped paint.
+ */
+export function stickerPaintOrder(nodes: Many<OperationNodeMsg>): OperationStageMsg[] {
+  return many(nodes).flatMap(({ stage }) => {
+    if (!stage?.apply_sticker) return [];
+    const paint = stage.apply_sticker.operation_node;
+    return [...(many(paint).length === 1 ? stickerPaintOrder(paint) : []), stage];
+  });
+}
+
+/** The same for every stage that authors one logical sticker. Null when literal corners keep a stage on its own. */
+export function logicalStickerKey(stage: StickerStageMsg): string | null {
+  const destinationVariables = [stage.dest_tl, stage.dest_tr, stage.dest_bl].map((field) => field?.variable);
+  if (destinationVariables.some((name) => !name)) return null;
+  const fieldKey = (field: VarFieldMsg | undefined) => (
+    field?.variable ? `variable:${field.variable}` : `literal:${literalFieldValue(field) ?? ''}`
+  );
+  return JSON.stringify({
+    destinationVariables,
+    stickers: many(stage.sticker).map(({ base, weight, spec }) => [base, weight, spec].map(fieldKey)),
+  });
+}
+
+/**
+ * The next sticker in paint order that this one trades places with. The editor lists a logical sticker once,
+ * at its first stage, so later stages of the same sticker are passed over.
+ */
+export function stickerNeighbor(
+  order: readonly OperationStageMsg[],
+  stage: OperationStageMsg,
+  direction: -1 | 1,
+): OperationStageMsg | undefined {
+  const keys = order.map(({ apply_sticker: sticker }) => (sticker ? logicalStickerKey(sticker) : null));
+  const isListed = (_: OperationStageMsg, index: number) => keys[index] === null || keys.indexOf(keys[index]) === index;
+  const position = order.indexOf(stage);
+  return direction < 0
+    ? order.findLast((entry, index) => index < position && isListed(entry, index))
+    : order.find((entry, index) => index > position && isListed(entry, index));
+}
+
+/** The sibling collection that holds the stack this sticker is part of. */
+function stickerStackLocation(operation: Record<string, unknown>, stagePath: readonly string[]): StickerNodeLocation {
+  const location = stickerNodeLocation(operation, stagePath);
+  const ownerPath = stagePath.slice(0, stagePath.lastIndexOf('operation_node'));
+  return location.nodes.length === 1 && ownerPath.at(-1) === 'apply_sticker'
+    ? stickerStackLocation(operation, ownerPath)
+    : location;
+}
+
+function stickerOverPaintOf(sticker: StickerStageMsg, place: StickerStageMsg): StickerStageMsg {
+  const placed = { ...sticker };
+  if (place.operation_node) placed.operation_node = place.operation_node;
+  else delete placed.operation_node;
+  return placed;
+}
+
+/** Swaps a logical sticker with the one listed just before it (-1) or just after it (1). The paint under each stays. */
 export function moveStickerStages(
   messages: ProtoDefKitMessages,
   target: StickerStructureTarget,
@@ -442,19 +501,22 @@ export function moveStickerStages(
 ): ProtoDefKitMessages {
   if (target.stagePaths.length === 0) throw new EditorMutationAmbiguityError('No authored sticker stage is available to reorder.');
   const next = cloneMessages(messages);
+  const swapped = new Set<OperationStageMsg>();
   for (const path of target.stagePaths) {
-    // A sticker paints over what its stage wraps, so the wrapped sticker is the earlier one.
-    const wrapperPath = direction < 0 ? path : path.slice(0, path.lastIndexOf('operation_node'));
-    const wrapper = wrapperPath.at(-1) === 'apply_sticker' ? stickerNodeLocation(next.operation, wrapperPath).node.stage : undefined;
-    const paint = many(wrapper?.apply_sticker?.operation_node);
-    const wrapped = paint.length === 1 ? paint[0].stage : undefined;
-    if (!wrapper?.apply_sticker || !wrapped?.apply_sticker) {
+    const order = stickerPaintOrder(stickerStackLocation(next.operation, path).nodes);
+    const moved = stickerNodeLocation(next.operation, path).node.stage;
+    const other = moved && stickerNeighbor(order, moved, direction);
+    if (!moved?.apply_sticker || !other?.apply_sticker) {
       throw new EditorMutationAmbiguityError(`This sticker is already ${direction < 0 ? 'first' : 'last'} in its group.`);
     }
-    const over = wrapper.apply_sticker;
-    const under = wrapped.apply_sticker;
-    wrapper.apply_sticker = { ...under, operation_node: over.operation_node };
-    wrapped.apply_sticker = { ...over, operation_node: under.operation_node };
+    if (swapped.has(moved) || swapped.has(other)) {
+      throw new EditorMutationAmbiguityError('Repeated logical stickers in one operation branch cannot be reordered safely.');
+    }
+    swapped.add(moved).add(other);
+    [moved.apply_sticker, other.apply_sticker] = [
+      stickerOverPaintOf(other.apply_sticker, moved.apply_sticker),
+      stickerOverPaintOf(moved.apply_sticker, other.apply_sticker),
+    ];
   }
   return next;
 }

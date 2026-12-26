@@ -8,6 +8,7 @@ import {
   loadGroupNameReference,
   lookupGroupNameForBucket,
   normalizeGroupTextureReference,
+  unassignedAlbedoGroupIds,
 } from '../../../src/editor/layers/groupNames';
 import {
   groupBucketsInImage,
@@ -18,6 +19,12 @@ import {
 } from '../../../src/editor/layers/groupSampling';
 import { texturePublicPath } from '../../../src/protodefs/values';
 import { EDITOR_LAYER_MAP_COLORS, chooseEditorLayerColors } from '../../../src/editor/layers/layerMap';
+
+test('a part another layer owns under a different raw id is not given to Albedo', () => {
+  const groups = 'models/items/paintkit_tool/p_paintkit_tool_groups_four';
+  assert.deepEqual(unassignedAlbedoGroupIds(groups, [16]), [192, 255]);
+  assert.deepEqual(unassignedAlbedoGroupIds(groups, [16, 193]), [255]);
+});
 
 test('CPU group-map sampling parity', () => {
   // Deliberately asymmetric rows prove V is source-image-down, not flipped.

@@ -16,7 +16,7 @@ import { literalFieldValue } from '../../protodefs/values';
 import { sourceTextureIdentity } from '../../source/paths';
 import type { StickerTarget } from './stickerMutations';
 import { editableHeaders } from '../mutationCore';
-import { setStickerDestQuad } from './stickerMutations';
+import { logicalStickerKey, setStickerDestQuad, stickerNeighbor, stickerPaintOrder } from './stickerMutations';
 import type { StickerPlacementQuad } from './viewerStickerPlacement';
 
 /** A field as authored in the operation, alongside the value the resolver uses. */
@@ -56,27 +56,12 @@ export interface StickerPlacementTarget {
   readonly reason?: string;
 }
 
-function logicalStickerKey(target: StickerPlacementTarget): string | null {
-  const destinationVariables = [target.destTl, target.destTr, target.destBl].map((field) => field.variableName);
-  if (destinationVariables.some((name) => !name)) return null;
-  const fieldKey = (field: StickerResolvedField) => (
-    field.variableName ? `variable:${field.variableName}` : `literal:${field.authoredValue ?? ''}`
-  );
-  return JSON.stringify({
-    destinationVariables,
-    stickers: target.stickers.map((sticker) => [
-      fieldKey(sticker.base),
-      fieldKey(sticker.weight),
-      fieldKey(sticker.spec),
-    ]),
-  });
-}
-
-function coalesceLogicalStickerTargets(targets: readonly StickerPlacementTarget[]): StickerPlacementTarget[] {
+function coalesceLogicalStickerTargets(
+  targets: readonly { key: string | null; target: StickerPlacementTarget }[],
+): StickerPlacementTarget[] {
   const output: StickerPlacementTarget[] = [];
   const indexes = new Map<string, number>();
-  for (const target of targets) {
-    const key = logicalStickerKey(target);
+  for (const { key, target } of targets) {
     const existingIndex = key === null ? undefined : indexes.get(key);
     if (existingIndex === undefined) {
       if (key !== null) indexes.set(key, output.length);
@@ -170,20 +155,24 @@ export function discoverStickerPlacementTargets(
   messages: ProtoDefKitMessages,
   resolved?: Pick<ProtoDefRecipeWithProvenance, 'provenance'> | null,
 ): StickerPlacementTarget[] {
-  const output: StickerPlacementTarget[] = [];
+  const output: { key: string | null; target: StickerPlacementTarget }[] = [];
   let occurrence = 0;
   const traces = resolved?.provenance;
 
-  const visitNodes = (nodes: Many<OperationNodeMsg>, root: readonly string[], underSticker = false) => {
+  const visitNodes = (
+    nodes: Many<OperationNodeMsg>,
+    root: readonly string[],
+    paintOrder: readonly OperationStageMsg[] = stickerPaintOrder(nodes),
+  ) => {
     many(nodes).forEach((node, index) => {
-      if (node.stage) visitStage(node.stage, [...manyEntryPath(root, nodes, index), 'stage'], underSticker);
+      if (node.stage) visitStage(node.stage, [...manyEntryPath(root, nodes, index), 'stage'], paintOrder);
     });
   };
 
   const visitStage = (
     stage: OperationStageMsg,
     stagePath: readonly string[],
-    underSticker: boolean,
+    paintOrder: readonly OperationStageMsg[],
   ) => {
     if (stage.apply_sticker) {
       const stickerStage = stage.apply_sticker;
@@ -235,16 +224,15 @@ export function discoverStickerPlacementTargets(
           if (reason) quad = undefined;
         }
       }
-      const paint = many(stickerStage.operation_node);
       // The wrapped paint is drawn first, so its stickers are listed before this one.
-      visitNodes(stickerStage.operation_node, [...stickerPath, 'operation_node'], paint.length === 1);
-      output.push({
+      visitNodes(stickerStage.operation_node, [...stickerPath, 'operation_node'], many(stickerStage.operation_node).length === 1 ? paintOrder : undefined);
+      output.push({ key: logicalStickerKey(stickerStage), target: {
         id: `sticker:${currentOccurrence}:${stickerPath.join('/')}`,
         target,
         occurrences: [currentOccurrence],
         stagePaths: [stickerPath],
-        canMoveEarlier: paint.length === 1 && Boolean(paint[0].stage?.apply_sticker),
-        canMoveLater: underSticker,
+        canMoveEarlier: stickerNeighbor(paintOrder, stage, -1) !== undefined,
+        canMoveLater: stickerNeighbor(paintOrder, stage, 1) !== undefined,
         stickers,
         destTl,
         destTr,
@@ -252,7 +240,7 @@ export function discoverStickerPlacementTargets(
         ...(quad ? { quad } : {}),
         editable: quad !== undefined,
         ...(reason ? { reason } : {}),
-      });
+      } });
       return;
     }
     for (const [name, combine] of [

@@ -134,6 +134,37 @@ test('add, reorder and remove whole sticker stages', () => {
     'removing a sticker with siblings preserves both the siblings and its wrapped paint recipe');
 });
 
+test('sibling stickers, as earlier versions added them, still reorder, also past a stacked one', () => {
+  const siblings = kit(multiply([primary(), literalSticker('patterns/surface')]));
+  const [first, last] = targetsOf(siblings);
+  assert.deepEqual([first, last].map((target) => [target.canMoveEarlier, target.canMoveLater]), [[false, true], [true, false]]);
+  assert.ok(last.quad);
+
+  const stacked = addStickerStages(siblings, { stagePaths: last.stagePaths }, last.quad, 'stickers/new_artwork');
+  const bases = (messages: ProtoDefKitMessages) => targetsOf(messages).map((target) => target.stickers[0].base.resolvedValue);
+  assert.deepEqual(bases(stacked), ['stickers/weapon_base', 'stickers/only', 'stickers/new_artwork']);
+  // The editor keeps the moved sticker selected by stepping one place in this list.
+  const once = moveStickerStages(stacked, { stagePaths: first.stagePaths }, 1);
+  assert.deepEqual(bases(once), ['stickers/only', 'stickers/weapon_base', 'stickers/new_artwork']);
+  const back = moveStickerStages(once, { stagePaths: targetsOf(once)[1].stagePaths }, -1);
+  assert.deepEqual(back, stacked);
+});
+
+test('a sibling added over a stack trades places with the sticker listed beside it, not with a copy of the shared one', () => {
+  const overShared = (base: string) => primary({
+    sticker: { base: { string: base } },
+    dest_tl: { string: '0 0' }, dest_tr: { string: '1 0' }, dest_bl: { string: '0 1' },
+    operation_node: primary(),
+  });
+  const messages = kit(multiply([overShared('stickers/first'), overShared('stickers/added')]));
+  const [shared, , added] = targetsOf(messages);
+  const basesAfter = (target: typeof shared, direction: -1 | 1) => (
+    targetsOf(moveStickerStages(messages, { stagePaths: target.stagePaths }, direction)).map(({ stickers }) => stickers[0].base.resolvedValue)
+  );
+  assert.deepEqual(basesAfter(added, -1), ['stickers/weapon_base', 'stickers/added', 'stickers/first']);
+  assert.deepEqual(basesAfter(shared, 1), ['stickers/first', 'stickers/weapon_base', 'stickers/added']);
+});
+
 // Stickers with the same artwork and corners are matched to their resolved stages by order alone.
 test('an added sticker is listed in the same order by discovery and by the resolved recipe', () => {
   const first = targetsOf(original)[0];

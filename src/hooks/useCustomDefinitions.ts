@@ -284,6 +284,13 @@ export function useCustomDefinitions({
           'Use Remove to discard the saved source files, or Replace to import corrected files.',
         ));
       }
+      for (const { name: file, files } of index.tiedReferences ?? []) {
+        notes.push(diagnostic(
+          'warning',
+          `${file} could belong with ${files.join(' or ')}. ${files[0]} was used.`,
+          'If the war paint looks wrong, import its files on their own.',
+        ));
+      }
       const teamButtonsHidden = index.kits.filter((kit) => kit.teamButtonsHidden);
       for (const kit of teamButtonsHidden) {
         notes.push(diagnostic(

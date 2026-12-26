@@ -2,7 +2,6 @@ import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip
 
 import { sanitizePackName } from '../../export/plan';
 import { spliceProtoDefBundle } from '../../export/protoWrite';
-import { isRecord } from '../../isRecord';
 import { decodeBaseContainer } from '../../protodefs/decodeContainer';
 import {
   classifyProtoDefFragment,
@@ -10,6 +9,7 @@ import {
   MAX_FRAGMENT_BYTES,
   MAX_FRAGMENT_ENTRIES,
   normalizeProtoDefFragments,
+  paintNames,
   renumberDefindexes,
   SYNTHETIC_DEFINDEX_BASE,
 } from '../../protodefs/jsonFragments';
@@ -50,13 +50,9 @@ const sameId = (left: KitMessage, right: KitMessage): boolean => (
   left.kind === right.kind && headerDefindex(left.value) === headerDefindex(right.value)
 );
 
-const headerName = (value: Record<string, unknown>): unknown => (
-  isRecord(value.header) ? value.header.name : undefined
-);
-
 /**
  * The bundle as it can be written into the package. An id alone does not identify a paint, since placeholders
- * are always numbered from one base and new paints take the next free id. So a paint whose names differ from
+ * are always numbered from one base and new paints take the next free id. So a paint that never had the names in
  * the package's files is another paint, and gets new ids where the two clash.
  */
 function bundleForPackage(bundle: ProtoDefKitBundle, packaged: readonly NormalizedProtoDefFragment[]): ProtoDefKitBundle {
@@ -64,7 +60,7 @@ function bundleForPackage(bundle: ProtoDefKitBundle, packaged: readonly Normaliz
   const messages = kitMessages(copy);
   const clashes = messages.map((message) => packaged.filter((entry) => sameId(entry, message)));
   const inPackage = clashes.flat().some(({ kind }) => kind === 'definition') && messages.every(({ value }, index) => (
-    clashes[index].every((entry) => headerName(entry.value) === headerName(value))
+    clashes[index].every((entry) => paintNames(value).includes(paintNames(entry.value)[0]))
   ));
   if (inPackage) return bundle;
 
@@ -104,7 +100,7 @@ export async function exportEditedPackage(
     const targetDefindex = headerDefindex(bundle.definition);
     // Another paint can hold the same id, so the name must match too before it is overwritten.
     const inPackage = decodeBaseContainer(baseBytes).defs.some(({ header }) => (
-      header.defindex === targetDefindex && header.name === headerName(bundle.definition)
+      header.defindex === targetDefindex && paintNames(bundle.definition).includes(header.name)
     ));
     let result;
     if (inPackage) {

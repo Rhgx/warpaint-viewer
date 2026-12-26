@@ -4,7 +4,7 @@
 
 import type { OperationTemplateInfo, OperationTemplateVariable } from '../data/types';
 import { isRecord } from '../isRecord';
-import { normalizeProtoDefFragments } from './jsonFragments';
+import { normalizeProtoDefFragments, paintNames } from './jsonFragments';
 import type { ProtoDefJsonFragment, ProtoDefKitMessages } from './types';
 import { texturePublicPath } from './values';
 
@@ -144,8 +144,8 @@ export function withoutGeneratedPaint(fragments: ProtoDefJsonFragment[], definde
 }
 
 /**
- * Renames one generated paint by changing only its definition's header name, which is
- * what the viewer shows.
+ * Renames one generated paint by changing its definition's header name, which is what the
+ * viewer shows. The earlier names stay beside it, so a package export still finds the paint.
  */
 export function renameGeneratedPaint(
   fragments: ProtoDefJsonFragment[],
@@ -159,6 +159,7 @@ export function renameGeneratedPaint(
     if (!isRecord(definition) || !isRecord(definition.header)) {
       throw new Error(`${fragment.name} has no header to rename.`);
     }
+    definition.header.former_names = paintNames(definition);
     definition.header.name = name;
     return { name: fragment.name, text: JSON.stringify(definition, null, 2) };
   });

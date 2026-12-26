@@ -98,6 +98,17 @@ test('provenance names the scope each field resolves from', () => {
   assert.equal(sourceFor('dest_tl')?.scope, 'global');
 });
 
+test('a loop under a stage kind the game never reads does not discard the recipe', () => {
+  const loop: OperationNodeMsg = { operation_template: { defindex: 700 } };
+  const texture = { texture: { string: 'patterns/blackbox' } };
+  const resolves = (stage: OperationNodeMsg['stage']) => (
+    resolveKitRecipeWithProvenance(decodedFor(kit([{ stage }])), 900, 'blackbox', 'red', 0) !== null
+  );
+  assert.equal(resolves({ combine_add: { operation_node: loop } }), false);
+  assert.equal(resolves({ texture_lookup: texture, combine_add: { operation_node: loop } }), true);
+  assert.equal(resolves({ select: { select: { uint32: 16 } }, apply_sticker: { operation_node: loop } }), true);
+});
+
 test('toggling a literal group adds it, removes it in place, and fills padding first', () => {
   const added = toggleSelectGroupId(original, { groupsValue: GROUPS, occurrence: 0 }, 224);
   assert.deepEqual(selectAt(original, 1), { string: '16' }, 'group edit must not mutate original');

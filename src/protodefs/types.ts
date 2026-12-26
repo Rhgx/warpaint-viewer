@@ -64,6 +64,8 @@ export interface ProtoDefKit {
 
 export interface ProtoDefIndex {
   kits: ProtoDefKit[];
+  /** JSON files whose placeholder fits several others equally well. The first of `files` was used. */
+  tiedReferences?: { name: string; files: string[] }[];
 }
 
 export interface ProtoDefRecipe {

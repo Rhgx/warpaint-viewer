@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
   classifyProtoDefFragment,
+  headerDefindex,
   normalizeProtoDefFragments,
 } from '../../../src/protodefs/jsonFragments';
 import { AppError, ERROR_CODES } from '../../../src/errors';
+import { dig } from '../fixtures';
 
 function importBroken(text: string): AppError {
   try {
@@ -55,6 +57,32 @@ test('community placeholders and outer trailing commas retain native JSON values
   assert.equal(fragment.value.type, 7);
   assert.equal(Object.hasOwn(fragment.value, '__proto__'), true);
   assert.equal(Object.getPrototypeOf(fragment.value), Object.prototype);
+});
+
+test('a placeholder names the file beside it, and files that fit equally well are reported', () => {
+  const operation = (name: string) => ({ name, text: '{"header": {"defindex": ###}, "operation_node": [{}]}' });
+  const definition = (name: string) => ({
+    name,
+    text: '{"header": {"defindex": &&&}, "operation_template": {"defindex": ###}, "item": {"item_definition_template": {"defindex": 7}}}',
+  });
+  const pairs = (files: { name: string; text: string }[]) => {
+    const normalized = normalizeProtoDefFragments(files);
+    return normalized.filter(({ kind }) => kind === 'definition').map(({ name, value, tiedFiles }) => [
+      name,
+      normalized.find((entry) => entry.kind === 'operation'
+        && headerDefindex(entry.value) === dig(value, 'operation_template', 'defindex'))?.name,
+      tiedFiles,
+    ]);
+  };
+  assert.deepEqual(pairs([
+    operation('red-blue/operation.json'), operation('blue-red/operation.json'),
+    definition('blue-red/definition.json'), definition('red-blue/definition.json'),
+  ]), [
+    ['blue-red/definition.json', 'blue-red/operation.json', undefined],
+    ['red-blue/definition.json', 'red-blue/operation.json', undefined],
+  ]);
+  assert.deepEqual(pairs([operation('op1.json'), operation('op2.json'), definition('def2.json')]), [['def2.json', 'op2.json', undefined]]);
+  assert.deepEqual(pairs([operation('a.json'), operation('b.json'), definition('c.json')]), [['c.json', 'a.json', ['a.json', 'b.json']]]);
 });
 
 test('packs sharing placeholder tokens keep their own ids, clear of authored ones', () => {

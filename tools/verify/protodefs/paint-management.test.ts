@@ -8,8 +8,8 @@ import {
   withoutGeneratedPaint,
 } from '../../../src/protodefs/templatePaint';
 
-function definitionText(defindex: number, name: string): string {
-  return JSON.stringify({ header: { defindex, name, variables: [] }, has_team_textures: false }, null, 2);
+function definitionText(defindex: number, name: string, renamed?: { former_names: string[] }): string {
+  return JSON.stringify({ header: { defindex, name, variables: [], ...renamed }, has_team_textures: false }, null, 2);
 }
 
 const fragments: ProtoDefJsonFragment[] = [
@@ -47,7 +47,7 @@ test('renaming a generated paint rewrites only its definition header name', () =
     const original = fragments[index];
     assert.equal(fragment.name, original.name);
     if (fragment.name === 'new_paint_443_definition.json') {
-      assert.equal(fragment.text, definitionText(443, 'Yeti Glow'));
+      assert.equal(fragment.text, definitionText(443, 'Yeti Glow', { former_names: ['New war paint'] }));
     } else {
       assert.equal(fragment.text, original.text, `${fragment.name} should be untouched`);
     }

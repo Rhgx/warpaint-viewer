@@ -85,12 +85,21 @@ function kitFragments(bundle: ProtoDefKitBundle, stringify: (value: JsonObject) 
   });
 }
 
+/** `former_names` is only for the viewer, so it never leaves in an export. */
+function withoutFormerNames(bundle: ProtoDefKitBundle): ProtoDefKitBundle {
+  if (!isRecord(bundle.definition.header)) return bundle;
+  const header = { ...bundle.definition.header };
+  delete header.former_names;
+  return { ...bundle, definition: { ...bundle.definition, header } };
+}
+
 /**
  * Serializes a kit bundle into one strict JSON fragment per operation, item definition and the definition.
  * Absent, string, fractional or mismatched ids are rejected, so no importer placeholders such as `###` are emitted.
  * `name` only sets the file-name stem.
  */
-export function serializeProtoDefKitBundle(bundle: ProtoDefKitBundle, name?: string): ProtoDefKitFragment[] {
+export function serializeProtoDefKitBundle(source: ProtoDefKitBundle, name?: string): ProtoDefKitFragment[] {
+  const bundle = withoutFormerNames(source);
   const fragments = kitFragments(bundle, (value) => `${JSON.stringify(value, dumpStyleValue, '\t')}\n`, name);
   if (isTopLevel(bundle)) {
     const [{ defindex }] = fragments;

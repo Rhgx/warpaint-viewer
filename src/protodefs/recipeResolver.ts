@@ -152,7 +152,9 @@ function hasTemplateCycle(nodes: Many<OperationNodeMsg>, ctx: ResolveCtx, open: 
       return open.includes(template) || hasTemplateCycle(ctx.opByIdx.get(template)?.operation_node, ctx, [...open, template]);
     }
     const stage = node.stage;
-    const parent = stage?.combine_multiply ?? stage?.combine_add ?? stage?.combine_lerp ?? stage?.apply_sticker;
+    // resolveStage reads one kind per stage, in this order, so nodes under the others are never expanded.
+    if (!stage || stage.texture_lookup) return false;
+    const parent = stage.combine_multiply ?? stage.combine_add ?? stage.combine_lerp ?? (stage.select ? undefined : stage.apply_sticker);
     return hasTemplateCycle(parent?.operation_node, ctx, open);
   });
 }
