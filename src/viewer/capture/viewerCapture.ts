@@ -10,7 +10,7 @@ import type { SheenOverlay } from '../overlays/sheenOverlay';
 import type { WeaponAttachments } from '../weaponAttachments';
 import type { StatClock } from '../statClock';
 import { TOUCH_ONLY_DEVICE } from '../../device';
-import { TurntableStoppedError } from '../../export/turntableFormats';
+import { turntableFrameCount, TurntableStoppedError } from '../../export/turntableFormats';
 import {
   fitScreenshotCapture,
   resolveScreenshotCapture,
@@ -37,7 +37,7 @@ export interface TurntableOptions {
 /** Receives a turntable capture as it renders. */
 export interface TurntableSink {
   /** Called once, before any frame, with the output size and any palette samples. */
-  start(info: { width: number; height: number; frames: number; fps: number }, samples: Uint8Array[]): void;
+  start(info: { width: number; height: number; fps: number }, samples: Uint8Array[]): void;
   /** Each output frame in order (ownership passes on); resolves when more may follow. */
   frame(rgba: Uint8Array): Promise<void>;
 }
@@ -200,7 +200,7 @@ export class ViewerCapture {
       if (this.host.controls.getCameraMode() !== cameraMode) throw new TurntableStoppedError('The camera mode changed');
       if (this.host.isContextLost()) throw new TurntableStoppedError('The graphics context was lost');
     };
-    const frameCount = Math.max(2, Math.round(seconds * fps));
+    const frameCount = turntableFrameCount(seconds, fps);
     const dt = 1 / fps;
     const sheenActive = this.host.sheen.active && this.host.sheen.meshes.length > 0;
     const animated = !!this.host.getActiveUnusual() || sheenActive || this.host.emissive.stepEmissive(0) || this.host.weaponAttachments.stepAttachments(0) || this.host.statClock.step(0);
@@ -322,7 +322,7 @@ export class ViewerCapture {
         }
         advance();
       }
-      sink.start({ width, height, frames: frameCount, fps }, samples);
+      sink.start({ width, height, fps }, samples);
 
       // Output: the turn from `seamFrames` on, then overrun frames blended into the held
       // opening frames, so both loop joins are continuous.

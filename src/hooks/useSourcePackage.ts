@@ -203,7 +203,6 @@ export function useSourcePackage(
     provider,
     packageGeneration: provider.generation,
     suggestedPaintkitId,
-    removePackage: onRemove,
     sourcePackage: useMemo<SourcePackageState>(() => ({ ...state, onImport, onRemove }), [state, onImport, onRemove]),
   };
 }

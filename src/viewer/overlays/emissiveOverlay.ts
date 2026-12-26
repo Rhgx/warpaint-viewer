@@ -15,7 +15,6 @@ export interface EmissiveOverlayHost {
   readonly texLoader: THREE.TextureLoader;
   /** The array is replaced on every model load, so read it on each use. */
   readonly getPaintableMeshes: () => THREE.Mesh[];
-  readonly getMaterialSide: () => THREE.Side;
   /** Each material load captures the token it started with, so stale loads can stop. */
   readonly getMaterialLoadToken: () => number;
   readonly getFirstPerson: () => FirstPersonPreview | null;
@@ -71,7 +70,7 @@ export class EmissiveOverlay {
       this.teardownEmissiveMeshes();
       return;
     }
-    if (!this.emissiveMaterial) this.emissiveMaterial = createEmissiveMaterial(this.host.getMaterialSide());
+    if (!this.emissiveMaterial) this.emissiveMaterial = createEmissiveMaterial();
     const u = this.emissiveMaterial.uniforms;
     u.uEmissiveStrength.value = strength;
     u.uEmissiveTint.value.setRGB(...(mat.emissiveBlendTint ?? [1, 1, 1]));

@@ -18,7 +18,6 @@ interface UseWorkspaceOptions {
   editorDirty: boolean;
   selectedKit: PaintkitEntry | null;
   assetOverrideCache: Record<string, WarpaintAssetOverrides>;
-  removePackage: () => void;
   clearAssetOverrideCache: () => void;
   setWorkbenchExpanded: (expanded: boolean) => void;
   setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>;
@@ -33,7 +32,6 @@ export function useWorkspace({
   editorDirty,
   selectedKit,
   assetOverrideCache,
-  removePackage,
   clearAssetOverrideCache,
   setWorkbenchExpanded,
   setWorkbenchTab,
@@ -66,7 +64,7 @@ export function useWorkspace({
     setClearingWorkspace(true);
     setClearWorkspaceError(null);
     void clearCustomWorkspace().then((result) => {
-      removePackage();
+      sourcePackage.onRemove();
       definitions.state.onRemove();
       clearAssetOverrideCache();
       setWorkbenchExpanded(false);

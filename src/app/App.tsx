@@ -64,7 +64,7 @@ const loadWorkbench = () => import('../ui/workbench/CustomWarpaintWorkbench').th
 const CustomWarpaintWorkbench = lazy(loadWorkbench);
 const ShowcaseMode = lazy(() => import('../ui/showcase/ShowcaseMode'));
 
-const EMPTY_OVERRIDES: WarpaintAssetOverrides = { revision: 0, assets: {} };
+const EMPTY_OVERRIDES: WarpaintAssetOverrides = { assets: {} };
 
 const PAGE = '[--catalog-width:340px] [--controls-width:260px] grid h-full grid-cols-[var(--catalog-width)_minmax(0,1fr)_var(--controls-width)] overflow-hidden [transition:grid-template-columns_190ms_ease] motion-reduce:transition-none data-catalog-hidden:[--catalog-width:0px] data-controls-hidden:[--controls-width:0px] docked:grid-cols-[var(--catalog-width)_minmax(0,1fr)] docked:grid-rows-[1fr_auto] mobile:[--mobile-tabstrip-bottom:calc(var(--mobile-tabstrip-h)+env(safe-area-inset-bottom))] mobile:grid-cols-[1fr] mobile:grid-rows-[1fr] mobile-landscape:[--mobile-tabstrip-h:44px]';
 // data-hidden applies on desktop only. On mobile a panel overlays the stage and is closed unless its tab opened it, so one hidden on desktop still opens from its tab.
@@ -103,7 +103,7 @@ export default function App() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('selftest') === '1') {
     return (
-      <Suspense fallback={<div className="loading">Loading selftest...</div>}>
+      <Suspense fallback={<div className="flex h-full items-center justify-center text-dim">Loading selftest...</div>}>
         <SelfTestPage />
       </Suspense>
     );
@@ -191,7 +191,7 @@ function MainApp() {
     });
   }, []);
 
-  const { provider: sourceProvider, sourcePackage, packageGeneration, suggestedPaintkitId, removePackage } = useSourcePackage(
+  const { provider: sourceProvider, sourcePackage, packageGeneration, suggestedPaintkitId } = useSourcePackage(
     data?.resolveTexture ?? ((ref) => ref),
     clearAssetOverrideCache,
     (ref) => !!data?.manifest.textures?.[ref] || isStockMaterialCubemap(ref),
@@ -385,7 +385,6 @@ function MainApp() {
     contextRestores,
     sourceProvider,
     packageGeneration,
-    assetOverrides,
     activeTextureOverrides,
     manualTextureOverrides,
     packageStickerSpecularOverrides,
@@ -517,7 +516,6 @@ function MainApp() {
     selectedAssetKey,
     loadedAssetKey,
     state,
-    assetOverrides,
     packageGeneration,
     definitionGeneration: editorDefinitionGeneration,
     retryToken: loadRetryToken,
@@ -571,7 +569,6 @@ function MainApp() {
     editorDirty,
     selectedKit,
     assetOverrideCache,
-    removePackage,
     clearAssetOverrideCache,
     setWorkbenchExpanded,
     setWorkbenchTab,
@@ -716,7 +713,7 @@ function MainApp() {
     disabled={!hasSelectedKit || !state.weaponKey || editorTabActive || lightingPanelOpen}
   />, [editorTabActive, engineViewer, firstPersonActive, firstPersonBarSlot, hasSelectedKit, lightingPanelOpen, state.team, state.weaponKey]);
 
-  if (error) return <div className="fatal">Failed to start: {error}</div>;
+  if (error) return <div className="flex h-full items-center justify-center text-fail">Failed to start: {error}</div>;
   if (!data) return <BootLoader boot={boot} />;
 
   // selectedKit is set before boot finishes, so the header also waits on the boot overlay.
@@ -903,7 +900,7 @@ function MainApp() {
                   setAssetOverrideCache((cache) => ({ ...cache, [assetOverrideScope]: overrides }));
                 }}
                 onResetAll={() => {
-                  removePackage();
+                  sourcePackage.onRemove();
                   clearAssetOverrideCache();
                 }}
                 onClearWorkspace={hasWorkspace ? openClearWorkspace : undefined}

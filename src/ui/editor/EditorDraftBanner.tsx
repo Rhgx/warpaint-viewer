@@ -5,8 +5,6 @@ import type { EditorDraftState } from '../../editor/useEditorDraft';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 
-const DISCARD_CONFIRM_MS = 3000;
-
 const BANNER = 'mx-3 mt-2 flex flex-none items-start gap-2 rounded-md border px-2.5 py-2 text-text max-[720px]:flex-wrap';
 const COPY = 'grid min-w-0 flex-1 gap-0.5';
 const TITLE = 'text-11.5 font-[650]';
@@ -20,7 +18,7 @@ export function EditorDraftBanner({
   draft: EditorDraftState;
   onDownloadRecovery: () => void;
 }) {
-  const [confirmDiscard, armDiscard, disarmDiscard] = useArmedConfirm(DISCARD_CONFIRM_MS);
+  const [confirmDiscard, armDiscard, disarmDiscard] = useArmedConfirm();
   const recovery = draft.recovery;
 
   useEffect(() => disarmDiscard(), [recovery, disarmDiscard]);

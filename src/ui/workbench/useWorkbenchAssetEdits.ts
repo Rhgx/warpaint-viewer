@@ -30,7 +30,6 @@ export function useWorkbenchAssetEdits({
 }) {
   // Async imports read and commit edits after awaits, ahead of the next render.
   const assetsRef = useRef(overrides.assets);
-  const revisionRef = useRef(overrides.revision);
   // The import each slot is waiting for. An older one, or one whose slot was reset meanwhile, is dropped.
   const importsRef = useRef(new Map<string, symbol>());
   // Edits of one slot rebuild in turn, so that each starts from what the one before it committed.
@@ -55,8 +54,7 @@ export function useWorkbenchAssetEdits({
   const commit = (next: Record<string, WarpaintAssetState>) => {
     const previous = assetsRef.current;
     assetsRef.current = next;
-    revisionRef.current += 1;
-    onChange({ revision: revisionRef.current, assets: next });
+    onChange({ assets: next });
     revokeReleasedAssetUrls(previous, next);
   };
 

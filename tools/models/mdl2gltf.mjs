@@ -8,18 +8,15 @@
 // Writes LOD0 geometry with one primitive per material, bodygroup 0 and skin 0. No textures.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseMDL, resolveMaterialName, rootFrameTransforms } from './lib/mdl.mjs';
 import { parseVVD } from './lib/vvd.mjs';
 import { parseVTX } from './lib/vtx.mjs';
 import { buildGLB } from './lib/glb.mjs';
 import { extractBatch, MISC_VPK } from '../lib/vpk.mjs';
+import { ROOT } from '../lib/paths.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.resolve(__dirname, '..', '..');
-
-const STAGING = path.join(REPO, 'staging', 'models');
-const MANIFEST = path.join(REPO, 'staging', 'weapon_models.json');
+const STAGING = path.join(ROOT, 'staging', 'models');
+const MANIFEST = path.join(ROOT, 'staging', 'weapon_models.json');
 
 function parseArgs(argv) {
   const out = { mdlPaths: [], outDir: null, fromManifest: false };
@@ -181,7 +178,7 @@ function fixWinding(g) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
-  const outDir = path.resolve(REPO, args.outDir || 'public/data/models');
+  const outDir = path.resolve(ROOT, args.outDir || 'public/data/models');
   fs.mkdirSync(outDir, { recursive: true });
 
   let jobs = []; // { outName, mdlPath }
@@ -216,7 +213,7 @@ function main() {
         `${stats.multiBoneWeighted} multi-bone verts`,
       );
       console.log(`  materials: ${stats.materials.join(', ')}`);
-      console.log(`  wrote ${path.relative(REPO, outPath)} (${glb.length} bytes)`);
+      console.log(`  wrote ${path.relative(ROOT, outPath)} (${glb.length} bytes)`);
     } catch (err) {
       failures++;
       console.error(`  FAILED ${job.mdlPath}: ${err.message}`);

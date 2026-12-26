@@ -44,7 +44,7 @@ export function LightTypeBadge({ type }: { type: CustomLightType }) {
   );
 }
 
-const READOUT = 'h-5 min-h-0 w-11 flex-none px-1.25 py-0 [font-family:inherit] text-10.5 text-text tabular-nums focus:border-accent touch:h-8 touch:w-15';
+const READOUT = 'h-5 min-h-0 w-11 flex-none px-1.25 py-0 text-10.5 text-text tabular-nums focus:border-accent touch:h-8 touch:w-15';
 
 /** Exact entry for a scalar control. The slider keeps the coarse gesture; invalid drafts revert. */
 function NumberReadout({

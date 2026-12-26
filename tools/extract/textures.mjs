@@ -4,7 +4,7 @@ import sharp from 'sharp';
 
 import { packMips } from '../lib/dxt.mjs';
 import { encodePNG } from '../lib/png.mjs';
-import { decodeVTF, decodeVTFCubemap, parseVTFHeader } from '../lib/vtf.mjs';
+import { decodeVTF, decodeVTFCubemap, parseVTFHeader } from '../lib/vtf-core.mjs';
 import { extractBatch, listVPK, MISC_VPK, TEXTURES_VPK } from '../lib/vpk.mjs';
 import { sha1 } from './state.mjs';
 
@@ -90,9 +90,7 @@ export async function extractAndDecodeTextures({
       const header = parseVTFHeader(buffer);
       metadata[item.pub] = sourceUnchanged ? previousMetadata[item.pub] : {
         width: header.width, height: header.height, mipCount: header.mipCount,
-        clampS: !!(header.flags & 0x4), clampT: !!(header.flags & 0x8),
-        pointSample: !!(header.flags & 0x1), trilinear: !!(header.flags & 0x2),
-        anisotropic: !!(header.flags & 0x10), noMip: !!(header.flags & 0x100), noLod: !!(header.flags & 0x200),
+        ...header.sampling,
       };
       hashes[item.pub] = hash;
       const image = sharp(decoded.rgba, { raw: { width: decoded.width, height: decoded.height, channels: 4 } });

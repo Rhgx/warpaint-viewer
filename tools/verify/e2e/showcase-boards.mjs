@@ -187,8 +187,8 @@ try {
     const b = window.__showcase;
     await b.addImage(await t.picture(), 'Logo');
     const items = b.getSnapshot().items.filter((item) => !item.image);
-    b.update(items[0].id, { roll: 45, tilt: 12, turn: -8, flipped: true, scale: 0.7 }); b.settle(items[0].id);
-    b.setPaint(items[1].id, { wearIndex: 3, team: 'blu', seed: '777' });
+    b.update(items[0].id, { roll: 45, tilt: 12, turn: -8, flipped: true, scale: 0.7 }); b.settleMany([items[0].id]);
+    b.setPaintMany([items[1].id], { wearIndex: 3, team: 'blu', seed: '777' });
     b.setHiddenMany([items[2].id], true);
     b.select(null);
     await t.settle();
@@ -227,7 +227,7 @@ try {
 
   // Changing the board offers to update the slot.
   check('no update offered while the board matches', await evaluate(`!t.q('[data-slot="slot-update"]')`));
-  await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); b.setPaint(item.id, { seed: '4242' }); await t.sleep(300); })()`);
+  await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); b.setPaintMany([item.id], { seed: '4242' }); await t.sleep(300); })()`);
   check('a change marks the slot and offers an update', await until(`!!t.q('[data-slot="slot-update"]') && !!t.tile(1).querySelector('[data-slot="slot-modified"]')`));
   check('a changed slot says so to screen readers', (await evaluate(`t.tile(1).querySelector('[data-slot="slot-load"]').getAttribute('aria-label')`)).includes('changed since saved'));
   // Selecting a weapon hides the section; that must not cost the slot's Undo.
@@ -309,9 +309,9 @@ try {
   check('a note does not time out', (await evaluate(`t.status()`))?.includes('Restored'), await evaluate(`t.status()`));
   await click(`([...document.querySelectorAll('[data-note-action]')].find((b) => b.textContent === 'Undo'))`);
   check('undoing a restore brings back what it replaced', (await evaluate(`t.slot(2)`)).savedAt === overAt);
-  await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); const seed = item.paint.seed; b.setPaint(item.id, { seed: '4243' }); await t.sleep(300); window.seedBack = [item.id, seed]; })()`);
+  await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); const seed = item.paint.seed; b.setPaintMany([item.id], { seed: '4243' }); await t.sleep(300); window.seedBack = [item.id, seed]; })()`);
   check('a note goes once the board changes', await until(`!(t.status() ?? '').includes('Restored')`), await evaluate(`t.status()`));
-  await evaluate(`(async () => { window.__showcase.setPaint(window.seedBack[0], { seed: window.seedBack[1] }); await t.sleep(300); })()`);
+  await evaluate(`(async () => { window.__showcase.setPaintMany([window.seedBack[0]], { seed: window.seedBack[1] }); await t.sleep(300); })()`);
   await openMenu(2);
   await click(`(t.menuItem('Delete'))`);
   await sleep(200);
@@ -526,7 +526,7 @@ try {
   await key('Escape', 27);
   await evaluate(`t.btn('Show Footprints').click()`);
   await sleep(200);
-  await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); b.setPaint(item.id, { seed: '4244' }); await t.sleep(300); })()`);
+  await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); b.setPaintMany([item.id], { seed: '4244' }); await t.sleep(300); })()`);
   await openMenu(3);
   await evaluate(`(() => { window.realSetItem = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (key.endsWith('-previous')) throw new DOMException('full', 'QuotaExceededError'); return window.realSetItem.call(this, key, value); }; })()`);
   await click(`(t.menuItem('Replace with Current Board'))`);
@@ -596,7 +596,7 @@ try {
   check('Undo is offered after a load', await evaluate(`!!t.undoStatus()`));
   await sleep(7000);
   check('Undo waits, however long the board takes to paint', await evaluate(`!!t.undoStatus()`));
-  await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); b.setPaint(item.id, { seed: '31337' }); await t.sleep(300); })()`);
+  await evaluate(`(async () => { const b = window.__showcase; const item = b.getSnapshot().items.find((i) => !i.image && !i.hidden); b.setPaintMany([item.id], { seed: '31337' }); await t.sleep(300); })()`);
   check('editing the board withdraws Undo, so it cannot undo the edit by mistake', await until(`!t.undoStatus()`));
 
   // Reading and writing layout files stays quick, whatever is on the board.

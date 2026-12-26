@@ -13,12 +13,12 @@ import {
   stickerPlacementContainsPoint,
   stickerPlacementFromQuad,
   stickerPlacementToQuad,
-  type StickerAffineQuad,
   type StickerCorner,
   type StickerEdge,
   type StickerPlacement,
   type StickerPoint,
 } from '../../editor/sticker/stickerGeometry';
+import type { StickerGizmoTool } from '../../editor/sticker/stickerGizmo';
 import {
   DEFAULT_STICKER_VIEWPORT,
   clampStickerViewportZoom,
@@ -28,6 +28,7 @@ import {
   type StickerViewport,
   type StickerViewportSize,
 } from '../../editor/sticker/stickerViewport';
+import type { StickerPlacementQuad } from '../../editor/sticker/viewerStickerPlacement';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { useCopyText } from '../catalog/useCopyText';
 import { ControlLabel } from '../common/controls';
@@ -59,7 +60,6 @@ import {
   TOOL_SHORTCUTS,
   type PointerInteraction,
   type StickerSelectionTarget,
-  type StickerTransformTool,
 } from './stickerPlacementEditorTypes';
 
 // Quieter than a pressed tool until hovered, as with the other editor toggles.
@@ -84,7 +84,7 @@ const EDGE_HANDLE: Record<StickerEdge, string> = {
 const TURN_HANDLE = "-top-9.5 left-[calc(50%-16px)] cursor-crosshair before:rounded-full after:pointer-events-none after:absolute after:-bottom-1.5 after:left-3.75 after:h-3.75 after:w-px after:bg-accent after:content-['']";
 
 export interface StickerPlacementEditorProps {
-  readonly draftStore: StoreApi<StickerAffineQuad | null>;
+  readonly draftStore: StoreApi<StickerPlacementQuad | null>;
   /** The unwrapped weapon texture the decal is positioned on. URLs may be object URLs. */
   readonly textureSrc: string | null;
   /** The decal artwork. URLs may be object URLs. */
@@ -96,12 +96,10 @@ export interface StickerPlacementEditorProps {
   /** Controlled, normalized texture-space placement. */
   readonly placement: StickerPlacement;
   /** Exact authored destination coordinates, edited under the Proto mode. */
-  readonly quad?: StickerAffineQuad;
+  readonly quad?: StickerPlacementQuad;
   readonly onPlacementChange: (placement: StickerPlacement) => void;
-  readonly onQuadChange: (quad: StickerAffineQuad) => void;
+  readonly onQuadChange: (quad: StickerPlacementQuad) => void;
   readonly protoVariableNames?: Partial<Record<'tl' | 'tr' | 'bl', string>>;
-  /** Changes when the owner picks another sticker; the view then frames it, as a wide drawer cannot show atlas and decal together. */
-  readonly focusKey?: string;
   /** Lets the owner make one history item for a drag rather than one per frame. */
   readonly onInteractionStart: () => void;
   readonly onInteractionEnd: () => void;
@@ -113,14 +111,15 @@ export interface StickerPlacementEditorProps {
   /** Creates a valid authored quad when the current one is writable but degenerate. */
   readonly onCreatePlacement?: () => void;
   readonly notice?: string | null;
-  readonly activeTool: StickerTransformTool;
-  readonly onActiveToolChange: (tool: StickerTransformTool) => void;
+  readonly activeTool: StickerGizmoTool;
+  readonly onActiveToolChange: (tool: StickerGizmoTool) => void;
   /** Keeps width and height proportional while scaling. Shift temporarily inverts it. */
   readonly aspectLocked: boolean;
   readonly onAspectLockedChange: (locked: boolean) => void;
   /** Other placed stickers that can be selected directly from the UV surface. */
   readonly selectionTargets: readonly StickerSelectionTarget[];
-  readonly activeSelectionId?: string;
+  /** Changing it frames that sticker, as a wide drawer cannot show atlas and decal together. */
+  readonly activeTargetId: string;
   readonly onSelectionChange: (id: string) => void;
   readonly modelPartPickingActive: boolean;
   readonly hiddenModelPartCount: number;
@@ -142,7 +141,6 @@ export function StickerPlacementEditor({
   onPlacementChange,
   onQuadChange,
   protoVariableNames,
-  focusKey,
   onInteractionStart,
   onInteractionEnd,
   onInteractionCancel,
@@ -156,7 +154,7 @@ export function StickerPlacementEditor({
   aspectLocked: isAspectLocked,
   onAspectLockedChange,
   selectionTargets,
-  activeSelectionId,
+  activeTargetId,
   onSelectionChange,
   modelPartPickingActive,
   hiddenModelPartCount,
@@ -175,7 +173,7 @@ export function StickerPlacementEditor({
   const pendingFrameRef = useRef(false);
   const frameRef = useRef<(() => void) | null>(null);
   const typingTimerRef = useRef<number | null>(null);
-  const revertRef = useRef<{ placement: StickerPlacement; quad: StickerAffineQuad } | null>(null);
+  const revertRef = useRef<{ placement: StickerPlacement; quad: StickerPlacementQuad } | null>(null);
   // Numbers show by default; they are hidden only when the surface is wanted clear.
   const [valuesOpen, setValuesOpen] = useState(true);
   const [valueMode, setValueMode] = useState<'simple' | 'proto' | 'variants'>('simple');
@@ -241,7 +239,7 @@ export function StickerPlacementEditor({
     onPlacementChange(snap ? snapStickerPlacement(limited, snapStep) : limited);
   };
 
-  const setTool = useCallback((nextTool: StickerTransformTool) => {
+  const setTool = useCallback((nextTool: StickerGizmoTool) => {
     onActiveToolChange(nextTool);
     onModelPartPickingChange(false);
   }, [onActiveToolChange, onModelPartPickingChange]);
@@ -284,7 +282,7 @@ export function StickerPlacementEditor({
     if (!surface || tool !== 'move' || event.button !== 0) return;
     const point = stickerViewportPointToUv(pointerInSurface(event, surface), viewport, surfaceSize(surface));
     const selected = selectionAtPoint(point);
-    if (selected && selected.id !== activeSelectionId) {
+    if (selected && selected.id !== activeTargetId) {
       finishTyping();
       event.preventDefault();
       event.stopPropagation();
@@ -348,7 +346,7 @@ export function StickerPlacementEditor({
       if (!surface || !selection || selection.pointerId !== event.pointerId || selection.moved) return;
       const point = stickerViewportPointToUv(pointerInSurface(event, surface), viewport, surfaceSize(surface));
       const selected = selectionAtPoint(point);
-      if (selected && selected.id !== activeSelectionId) onSelectionChange(selected.id);
+      if (selected && selected.id !== activeTargetId) onSelectionChange(selected.id);
       return;
     }
     interactionRef.current = null;
@@ -490,7 +488,7 @@ export function StickerPlacementEditor({
       setCornerError(null);
       return;
     }
-    const next: StickerAffineQuad = { tl: [tlX, tlY], tr: [trX, trY], bl: [blX, blY] };
+    const next: StickerPlacementQuad = { tl: [tlX, tlY], tr: [trX, trY], bl: [blX, blY] };
     if (!stickerPlacementFromQuad(next).editable) {
       setCornerError('The three corner points must make a shape with a width and height.');
       return;
@@ -612,15 +610,14 @@ export function StickerPlacementEditor({
   const focusRef = useRef<string | null>(null);
   useEffect(() => {
     if (unavailable) return;
-    const key = focusKey ?? null;
-    if (focusRef.current === key) return;
-    focusRef.current = key;
+    if (focusRef.current === activeTargetId) return;
+    focusRef.current = activeTargetId;
     // The drawer and surface may still be settling, so stay armed until the box stops changing.
     pendingFrameRef.current = true;
     frameSticker();
     // Frame on sticker change, not every placement edit, so the view stays still while dragging.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusKey, unavailable]);
+  }, [activeTargetId, unavailable]);
 
   const fitPercent = texturePixels && surfaceRef.current
     ? surfaceSize(surfaceRef.current).width / texturePixels.width

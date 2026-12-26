@@ -1,5 +1,6 @@
 import { DEFAULT_KILLS } from '../../data/statClock';
-import { boardSaveFields, isRecord, parseSavedBoard, parseSavedLayout } from '../../showcase/boardStorage';
+import { isRecord } from '../../isRecord';
+import { boardSaveFields, parseSavedBoard, parseSavedLayout } from '../../showcase/boardStorage';
 import type { AppliedLayout, ShowcaseItem, ShowcasePaint } from '../../showcase/showcaseTypes';
 import { parseSettings, sameBoardSettings, type ShowcaseSettings } from './showcaseSettings';
 

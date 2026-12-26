@@ -133,7 +133,7 @@ const LayerRow = memo(function LayerRow({ board, item, index, icon, grade, selec
         aria-label={item.hidden ? `Show ${item.weaponName}` : `Hide ${item.weaponName}`}
         onClick={(event) => {
           event.stopPropagation();
-          board.setHidden(item.id, !item.hidden);
+          board.setHiddenMany([item.id], !item.hidden);
         }}>
         {item.hidden ? EYE_OFF_ICON : EYE_ICON}
       </Button>

@@ -91,7 +91,7 @@ test('sticker coverage preserves perpendicular quads and squares sheared quads',
     { tl: [0.2, 0.3], tr: [0.6, 0.3], bl: [0.2, 0.7] },
     { tl: [0.5, 0.5], tr: [0.5 + 0.3 * s, 0.5 + 0.3 * s], bl: [0.5 - 0.2 * s, 0.5 + 0.2 * s] },
     { tl: [0, 0], tr: [0.3, 0], bl: [0, 0] },
-  ] as geometry.StickerAffineQuad[]) {
+  ] as StickerPlacementQuad[]) {
     const c = geometry.stickerCoverageQuad(quad);
     close(c.tr, quad.tr, 'tr');
     close(c.bl, quad.bl, 'bl');

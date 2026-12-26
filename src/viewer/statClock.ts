@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 import { joinData } from '../data/loader';
-import type { WeaponMaterial } from '../data/types';
+import type { Team, WeaponMaterial } from '../data/types';
 import { configureTf2Material, createTf2Uniforms, type Tf2Uniforms } from './materialConfig';
 import { ModelLoader, type ModelPart } from './modelLoader';
 import { applyTf2VertexLit } from './shaders/vertexlit';
@@ -10,10 +10,8 @@ import { applyTf2VertexLit } from './shaders/vertexlit';
 // bone at the size items_game gives that weapon, as the game's bone merge does (tools/extract/stat-clock.mjs).
 // Its own materials have no sheen or wear pass, so it takes neither. Nothing here loads until a clock goes on.
 
-type StatClockTeam = 'red' | 'blu';
-
 export interface WantedClock {
-  team: StatClockTeam;
+  team: Team;
   kills: number;
 }
 
@@ -26,7 +24,7 @@ interface StatClockPlacement {
 interface StatClockData {
   model: string;
   dial: { texture: string; frames: number; digits: number };
-  teams: Record<StatClockTeam, { body: string; face: string }>;
+  teams: Record<Team, { body: string; face: string }>;
   lines: string;
   lightwarp: string;
   materials: Record<'body' | 'dial' | 'face', WeaponMaterial>;
@@ -67,7 +65,7 @@ async function loadMap(ref: string, wrap: THREE.Wrapping): Promise<THREE.Texture
 
 // Loaded once and kept for every renderer: the whole set is smaller than one weapon's maps.
 let sharedAssets: Promise<SharedAssets> | null = null;
-const teamMaps = new Map<StatClockTeam, Promise<TeamMaps>>();
+const teamMaps = new Map<Team, Promise<TeamMaps>>();
 
 function loadShared(): Promise<SharedAssets> {
   sharedAssets ??= (async () => {
@@ -89,7 +87,7 @@ function loadShared(): Promise<SharedAssets> {
   return sharedAssets;
 }
 
-function loadTeamMaps(data: StatClockData, team: StatClockTeam): Promise<TeamMaps> {
+function loadTeamMaps(data: StatClockData, team: Team): Promise<TeamMaps> {
   let pending = teamMaps.get(team);
   if (!pending) {
     pending = Promise.all([loadMap(data.teams[team].body, THREE.RepeatWrapping), loadMap(data.teams[team].face, THREE.RepeatWrapping)])

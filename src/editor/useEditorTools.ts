@@ -25,7 +25,6 @@ type EditorToolsOptions = {
   contextRestores: TransformOptions['contextRestores'];
   sourceProvider: PartsOptions['sourceProvider'];
   packageGeneration: PartsOptions['packageGeneration'];
-  assetOverrides: PartsOptions['assetOverrides'];
   activeTextureOverrides: PartsOptions['activeTextureOverrides'];
   manualTextureOverrides: StickerOptions['manualTextureOverrides'];
   packageStickerSpecularOverrides: StickerOptions['packageStickerSpecularOverrides'];
@@ -55,7 +54,6 @@ export function useEditorTools({
   contextRestores,
   sourceProvider,
   packageGeneration,
-  assetOverrides,
   activeTextureOverrides,
   manualTextureOverrides,
   packageStickerSpecularOverrides,
@@ -149,7 +147,6 @@ export function useEditorTools({
     viewerRef,
     sourceProvider,
     packageGeneration,
-    assetOverrides,
     activeTextureOverrides,
     editableKitId,
     editorStatus,

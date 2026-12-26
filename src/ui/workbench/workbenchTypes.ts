@@ -5,7 +5,7 @@ import type { CustomDefinitionsState } from '../../protodefs/types';
 import type { SourcePackageState } from '../../source/contracts';
 import type { WarpaintAssetOverrides, WearRecipe, WorkbenchTab } from '../../workbench/types';
 import type { ExportDefinitionsContext } from '../../workbench/exportTypes';
-import type { OperationGraphEditorProps } from '../editor/OperationGraphEditor';
+import type { OperationGraphEditorProps } from '../editor/operationGraphTypes';
 import type { VisualWarpaintEditorPanelProps } from '../editor/VisualWarpaintEditorPanel';
 import type { StickerPlacementEditorProps } from '../editor/StickerPlacementEditor';
 import type { TextureTransformPanelProps } from '../editor/TextureTransformPanel';
@@ -122,8 +122,6 @@ export type WorkbenchSticker = StickerPlacementEditorProps & {
   onEqualizeVariantWeights: () => void;
   onAddVariant: (baseReference: string) => void;
   onRemoveVariant: (index: number) => void;
-  activeTargetId: string;
-  onActiveTargetChange: (id: string) => void;
   textureChoices: readonly { ref: string; label: string; thumbnail?: string | null }[];
   allTextureChoices: readonly { ref: string; label: string; thumbnail?: string | null }[];
   onAddTarget: (baseReference: string) => void;

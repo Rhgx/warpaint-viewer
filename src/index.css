@@ -351,18 +351,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.loading,
-.fatal {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: var(--text-dim);
-}
-.fatal {
-  color: var(--fail);
-}
-
 @font-face {
   font-family: 'Barlow Semi Condensed';
   src: url('/fonts/barlow-semi-condensed/BarlowSemiCondensed-Regular.ttf') format('truetype');

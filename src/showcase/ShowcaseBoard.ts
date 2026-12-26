@@ -8,7 +8,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 import { Compositor } from '../compositor/compositor';
-import { createTf2Uniforms } from '../viewer/materialConfig';
+import { createTf2Uniforms, LENS_MATERIAL_NAME } from '../viewer/materialConfig';
 import { DEFAULT_KILLS, supportsStatClock } from '../data/statClock';
 import { StatClock } from '../viewer/statClock';
 import { loadEditorEnvCube, makeEnvCube } from '../viewer/env';
@@ -787,14 +787,6 @@ export class ShowcaseBoard {
     return this.#drag?.id ?? null;
   }
 
-  nudge(id: string, dx: number, dy: number): void {
-    this.nudgeMany([id], dx, dy);
-  }
-
-  remove(id: string): void {
-    this.removeMany([id]);
-  }
-
   async duplicate(id: string): Promise<void> {
     const source = this.#runtimes.get(id)?.item;
     if (!source) return;
@@ -994,11 +986,6 @@ export class ShowcaseBoard {
     await this.applyLayout(rows, pack, inward, upright, logoSpace);
   }
 
-  /** Change one item's paint, wear, team or pattern seed, as one undo step. */
-  setPaint(id: string, patch: Partial<ShowcasePaint>): void {
-    this.setPaintMany([id], patch);
-  }
-
   setStatClockMany(ids: readonly string[], patch: Pick<ShowcaseItem, 'statClock' | 'killCount'>): void {
     const runtimes = ids.map((id) => this.#runtimes.get(id)).filter((runtime): runtime is ItemRuntime => !!runtime && !runtime.item.image && !runtime.item.part && supportsStatClock(runtime.item.weaponKey));
     if (!runtimes.length) return;
@@ -1098,7 +1085,7 @@ export class ShowcaseBoard {
         }
         if (object instanceof THREE.Mesh) {
           const sourceMaterial: THREE.Material | THREE.Material[] = object.material;
-          if (!Array.isArray(sourceMaterial) && /(?:^|_)lens(?:$|_)/i.test(sourceMaterial.name)) lenses.add(object);
+          if (!Array.isArray(sourceMaterial) && LENS_MATERIAL_NAME.test(sourceMaterial.name)) lenses.add(object);
           object.material = material;
           object.castShadow = true;
           object.receiveShadow = true;
@@ -1300,10 +1287,6 @@ export class ShowcaseBoard {
     this.#restack();
     this.#checkpoint();
     this.#emit();
-  }
-
-  setHidden(id: string, hidden: boolean): void {
-    this.setHiddenMany([id], hidden);
   }
 
   #disposeRuntime(runtime: ItemRuntime): void {
@@ -1700,10 +1683,6 @@ export class ShowcaseBoard {
     this.#updateCellMarkers();
     this.#emit();
   };
-
-  settle(id: string): void {
-    this.settleMany([id]);
-  }
 
   #rememberValid(runtime: ItemRuntime): void {
     const { roll, tilt, turn, flipped, scale, pose } = runtime.item;

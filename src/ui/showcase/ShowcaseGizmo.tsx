@@ -69,7 +69,7 @@ export function ShowcaseGizmo({ board, item, snap }: { board: ShowcaseBoard; ite
   const end = () => {
     if (!active) return;
     setActive(null);
-    board.settle(item.id);
+    board.settleMany([item.id]);
   };
 
   const handleProps = (handle: Handle) => ({
@@ -172,7 +172,7 @@ export function ShowcasePoseHandles({ board, item }: { board: ShowcaseBoard; ite
     if (!active) return;
     path.current = null;
     setActive(null);
-    board.settle(item.id);
+    board.settleMany([item.id]);
   };
 
   const shown = rig.controls.find((control) => control.id === (active ?? hover));

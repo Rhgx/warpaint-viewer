@@ -88,11 +88,6 @@ export async function decodeImageExact(blob: Blob, width?: number, height?: numb
   }
 }
 
-/** Reads back a small preview of the image at a URL. */
-export async function decodeImageThumbnailExact(url: string, width: number, height: number): Promise<DecodedImage> {
-  return decodeImageExact(await (await fetch(url)).blob(), width, height);
-}
-
 /** Decodes a package's non-VTF texture. `extension` is one of the image formats a package may hold. */
 export async function decodePackageImage(bytes: Uint8Array, extension: string): Promise<DecodedImage> {
   const copy = new Uint8Array(bytes);

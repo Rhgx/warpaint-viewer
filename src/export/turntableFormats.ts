@@ -50,6 +50,11 @@ export function turntablePlaybackFps(format: TurntableFormat, fps: number): numb
   return format === 'gif' ? 100 / Math.round(100 / fps) : fps;
 }
 
+/** Frames in one turn. The capture and the counts shown for it must agree. */
+export function turntableFrameCount(seconds: number, fps: number): number {
+  return Math.max(2, Math.round(seconds * fps));
+}
+
 /** A turntable capture stopped on purpose (cancelled, or the scene changed under it). */
 export class TurntableStoppedError extends Error {
   override name = 'TurntableStoppedError';

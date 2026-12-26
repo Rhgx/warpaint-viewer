@@ -1,4 +1,4 @@
-import { decodeImageExact, decodeImageThumbnailExact } from '../export/decodeImage';
+import { decodeImageExact } from '../export/decodeImage';
 import { createWorkerClient } from '../source/workerClient';
 import { decodePsd, readPsdLayout } from './psd';
 import { encodeTgaPixels, encodeWithAlphaMask } from './texturePixels';
@@ -117,7 +117,7 @@ export async function mergeAlpha(
   alphaUrl: string,
 ): Promise<string> {
   const color = await decodeImageExact(await (await fetch(colorUrl)).blob());
-  const { pixels: mask } = await decodeImageThumbnailExact(alphaUrl, color.width, color.height);
+  const { pixels: mask } = await decodeImageExact(await (await fetch(alphaUrl)).blob(), color.width, color.height);
   const png = await processInWorker(
     { kind: 'merge-alpha', color, mask },
     [],

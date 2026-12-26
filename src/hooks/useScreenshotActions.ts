@@ -7,7 +7,7 @@ import { TURNTABLE_SECONDS, type ControlsState, type TurntableFormat, type Turnt
 import type { TurntableWorkerRequest, TurntableWorkerResponse } from '../export/turntable.worker';
 import { downloadBlob } from '../ui/common/download';
 import type { WebpEncoder } from '../export/animated';
-import { TURNTABLE_FORMATS, TurntableStoppedError, turntablePlaybackFps } from '../export/turntableFormats';
+import { TURNTABLE_FORMATS, turntableFrameCount, TurntableStoppedError, turntablePlaybackFps } from '../export/turntableFormats';
 import { TOUCH_ONLY_DEVICE } from '../device';
 
 type TurntableSettings = Pick<
@@ -155,7 +155,7 @@ export function useScreenshotActions({
   const saveTurntable = useCallback(async (onStatus: (status: TurntableStatus) => void, signal?: AbortSignal) => {
     const format = TURNTABLE_FORMATS[turntableFormat];
     const fps = turntablePlaybackFps(turntableFormat, profile.fps);
-    const frames = Math.max(2, Math.round(TURNTABLE_SECONDS * fps));
+    const frames = turntableFrameCount(TURNTABLE_SECONDS, fps);
     const color = parseInt(turntableColor.slice(1), 16);
     // Progress re-renders the app, so report at most every PROGRESS_INTERVAL_MS.
     let reportedAt = 0;

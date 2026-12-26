@@ -4,8 +4,6 @@ import type { StickerCorner, StickerEdge, StickerPlacement, StickerPoint } from 
 import type { StickerGizmoTool } from '../../editor/sticker/stickerGizmo';
 import type { StickerViewport } from '../../editor/sticker/stickerViewport';
 
-export type { StickerGizmoTool as StickerTransformTool };
-
 export interface StickerSelectionTarget {
   readonly id: string;
   readonly placement: StickerPlacement;

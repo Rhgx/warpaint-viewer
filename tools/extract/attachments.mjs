@@ -8,19 +8,18 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
 
 import { extractBatch, MISC_VPK } from '../lib/vpk.mjs';
+import { ROOT } from '../lib/paths.mjs';
 import { parseMDL, invertAffine3x4, multiplyAffine3x4, rootFrameTransforms } from '../models/lib/mdl.mjs';
 import { readGLB } from '../models/lib/glb.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.resolve(__dirname, '..', '..');
-const STAGING = path.join(REPO, 'staging', 'models'); // shared with mdl2gltf.mjs's cache
-const MANIFEST = path.join(REPO, 'staging', 'weapon_models.json');
-const OUT = path.join(REPO, 'public', 'data', 'effects');
+const STAGING = path.join(ROOT, 'staging', 'models'); // shared with mdl2gltf.mjs's cache
+const MANIFEST = path.join(ROOT, 'staging', 'weapon_models.json');
+const OUT = path.join(ROOT, 'public', 'data', 'effects');
 
 function log(...a) { console.log('[attachments]', ...a); }
 
@@ -141,9 +140,9 @@ function checkBasisConvention(attachments) {
 export function validateAgainstGLB(attachments) {
   let allOk = true;
   for (const key of ['c_rocketlauncher', 'c_flamethrower', 'c_scattergun']) {
-    const glbPath = path.join(REPO, 'public', 'data', 'models', `${key}.glb`);
+    const glbPath = path.join(ROOT, 'public', 'data', 'models', `${key}.glb`);
     if (!fs.existsSync(glbPath)) {
-      log(`  VALIDATION SKIP ${key}: no glb at ${path.relative(REPO, glbPath)}`);
+      log(`  VALIDATION SKIP ${key}: no glb at ${path.relative(ROOT, glbPath)}`);
       continue;
     }
     const { min, max } = parseGLBBoundingBox(glbPath);

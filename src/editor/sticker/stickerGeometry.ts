@@ -32,8 +32,6 @@ export interface StickerResizeOptions {
   readonly preserveAspect?: boolean;
 }
 
-export type StickerAffineQuad = StickerPlacementQuad;
-
 export interface StickerPlacementReadResult {
   readonly placement?: StickerPlacement;
   readonly editable: boolean;

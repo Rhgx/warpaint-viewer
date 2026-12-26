@@ -8,13 +8,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { loadRoot, parseContainer, decodeType, DEF_TYPE } from '../lib/proto.mjs';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(__dirname, '..', '..');
-const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
+import { PUBLIC_DATA } from '../lib/paths.mjs';
 
 // Far fewer templates than this means the container layout changed, not that the game dropped them.
 const MIN_TEMPLATES = 10;

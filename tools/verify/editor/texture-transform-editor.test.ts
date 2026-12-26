@@ -280,7 +280,7 @@ test('texture transform scope, normalization and JSON round trip', () => {
   assert.deepEqual(weaponVariables(promoted, 'rocketlauncher'), []);
   assert.deepEqual(weaponVariables(promoted, 'scattergun'), []);
 
-  const { fragments } = serializeProtoDefKitBundle({ definition: literal.definition, operations: [literal.operation], itemDefinitions: [], scopes: [] });
+  const fragments = serializeProtoDefKitBundle({ definition: literal.definition, operations: [literal.operation], itemDefinitions: [], scopes: [] });
   const imported = normalizeProtoDefFragments(fragments);
   const importedOperation = imported.find((entry) => entry.kind === 'operation');
   assert.ok(importedOperation);

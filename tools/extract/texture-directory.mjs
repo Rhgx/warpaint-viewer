@@ -8,11 +8,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(__dirname, '..', '..');
-const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
+import { PUBLIC_DATA } from '../lib/paths.mjs';
 
 const SOURCE_URL = 'https://pyxell.neocities.org/paintersworkshop/texturedirectory';
 const SECTIONS = ['Base', 'Textures', 'Features', 'Notes'];

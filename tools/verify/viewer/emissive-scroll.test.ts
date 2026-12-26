@@ -11,7 +11,6 @@ test('the emissive scroll never jumps on either axis', async () => {
     texLoader: { loadAsync: async () => new THREE.Texture() },
     renderer: { initTexture: () => undefined },
     getPaintableMeshes: () => [],
-    getMaterialSide: () => THREE.FrontSide,
     getMaterialLoadToken: () => 1,
     getFirstPerson: () => null,
     invalidate: () => undefined,

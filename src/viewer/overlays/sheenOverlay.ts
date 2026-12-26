@@ -16,7 +16,6 @@ export interface SheenOverlayHost {
   readonly centerGroup: THREE.Group;
   /** The array is replaced on every model load, so read it on each use. */
   readonly getPaintableMeshes: () => THREE.Mesh[];
-  readonly getMaterialSide: () => THREE.Side;
   readonly getFirstPerson: () => FirstPersonPreview | null;
   readonly isDisposed: () => boolean;
   readonly invalidate: () => void;
@@ -104,7 +103,7 @@ export class SheenOverlay {
     this.sheenReady ??= loadSheenAssets().then((assets) => {
       if (this.host.isDisposed()) return;
       this.sheenAssets = assets;
-      this.sheenMaterial = createSheenMaterial(assets, this.host.getMaterialSide());
+      this.sheenMaterial = createSheenMaterial(assets);
     }).catch((err) => {
       console.warn('[warpaint-viewer] killstreak sheen assets unavailable; sheen disabled:', err);
       this.sheenReady = null;

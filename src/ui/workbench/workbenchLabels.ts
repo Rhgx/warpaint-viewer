@@ -2,7 +2,6 @@ import type { EditorDraftStatus } from '../../editor/useEditorDraft';
 import { referenceStem } from '../../protodefs/values';
 
 export const MIN_PANEL_HEIGHT = 190;
-export const RESET_CONFIRM_MS = 3000;
 
 export function referenceLabel(reference: string): string {
   return (referenceStem(reference).split('/').at(-1) ?? reference).replaceAll('_', ' ');

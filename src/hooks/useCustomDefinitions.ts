@@ -25,7 +25,7 @@ import type {
   ProtoDefRecipeWithProvenance,
   ProtoDefSource,
 } from '../protodefs/types';
-import { classifyProtoDefFragment } from '../protodefs/jsonFragments';
+import { classifyProtoDefFragment, MAX_FRAGMENT_BYTES, MAX_FRAGMENT_ENTRIES } from '../protodefs/jsonFragments';
 import {
   buildCopiedWarPaint,
   buildTemplateWarPaint,
@@ -51,9 +51,6 @@ import {
 // Stock containers are under 10 MB; this only stops a mis-picked file being read whole.
 const MAX_DEFINITION_BYTES = 64 * 1024 * 1024;
 const DEFINITION_TOO_LARGE = 'Definition files must be 64 MB or smaller.';
-// Bounds on scanning a package for JSON fragments, matching the limits of packageExport.ts.
-const MAX_FRAGMENT_BYTES = 8 * 1024 * 1024;
-const MAX_FRAGMENT_ENTRIES = 128;
 const NO_FRAGMENTS: ProtoDefJsonFragment[] = [];
 const NO_ICONS: Record<number, string> = {};
 

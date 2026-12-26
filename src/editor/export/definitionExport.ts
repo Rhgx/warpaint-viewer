@@ -34,7 +34,7 @@ export async function exportEditorDefinition(
   }
 
   const writer = new ZipWriter(new BlobWriter('application/zip'));
-  for (const fragment of serializeProtoDefKitBundle(bundle, { name }).fragments) {
+  for (const fragment of serializeProtoDefKitBundle(bundle, name)) {
     await writer.add(fragment.name, new TextReader(fragment.text));
   }
   return {

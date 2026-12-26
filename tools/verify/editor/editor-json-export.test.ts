@@ -50,7 +50,7 @@ const kit = {
   },
 };
 const original = structuredClone(kit);
-const { fragments } = serializeProtoDefKitBundle(kit, { name: 'My Paint' });
+const fragments = serializeProtoDefKitBundle(kit, 'My Paint');
 
 assert.deepStrictEqual(kit, original, 'serialization must not mutate the source kit');
 assert.deepStrictEqual(
@@ -58,7 +58,7 @@ assert.deepStrictEqual(
   ['my_paint__operation.json', 'my_paint__definition.json'],
   'result names must be predictable and operation-first',
 );
-const hostileNamed = serializeProtoDefKitBundle(kit, { name: '../My:Paint\\Draft' }).fragments;
+const hostileNamed = serializeProtoDefKitBundle(kit, '../My:Paint\\Draft');
 assert.deepStrictEqual(
   hostileNamed.map((fragment) => fragment.name),
   ['my_paint_draft__operation.json', 'my_paint_draft__definition.json'],

@@ -251,7 +251,7 @@ export interface CustomDefinitionsState {
   /** Add a copy of an exported stock paint (see exportSelectedStockKit). Resolves true once it is loaded. */
   onCreateWarPaintCopy: (messages: ProtoDefKitMessages, name: string) => Promise<boolean>;
   /** The selected paint, when it is a stock paint that a new war paint can copy. */
-  selectedStockKit?: { id: number; name: string };
+  selectedStockKit?: { name: string };
   /** The selected stock paint's definition and operation. Null for a per-wear paint. */
   exportSelectedStockKit?: () => Promise<ProtoDefKitMessages | null>;
   /** Remove a generated war paint's files. Removing the last one clears the set. */

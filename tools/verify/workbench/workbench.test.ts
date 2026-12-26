@@ -95,7 +95,6 @@ test('cache cleanup ignores non-blob sources and deduplicates shared output URLs
   const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
   revokeAssetOverrideCache({
     first: {
-      revision: 1,
       assets: {
         paint: {
           color: { dataUrl: 'blob:shared', fileName: 'paint.png', hasEmbeddedAlpha: false },
@@ -104,7 +103,6 @@ test('cache cleanup ignores non-blob sources and deduplicates shared output URLs
       },
     },
     second: {
-      revision: 1,
       assets: {
         paint: {
           color: { dataUrl: 'https://example.test/stock.webp', fileName: 'stock.webp', hasEmbeddedAlpha: false },

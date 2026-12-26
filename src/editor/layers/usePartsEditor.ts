@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ComponentProps } from 'react';
 
 import type { DataSource } from '../../data/loader';
 import type { useCustomDefinitions } from '../../hooks/useCustomDefinitions';
 import { texturePublicPath } from '../../protodefs/values';
 import type { SourceTextureProvider } from '../../source/provider';
-import type { CustomWarpaintWorkbench } from '../../ui/workbench/CustomWarpaintWorkbench';
+import type { WorkbenchEditor } from '../../ui/workbench/workbenchTypes';
 import type { ControlsState } from '../../viewer/controls';
 import type { Viewer } from '../../viewer/Viewer';
-import type { WarpaintAssetOverrides, WorkbenchTab } from '../../workbench/types';
+import type { WorkbenchTab } from '../../workbench/types';
 import { discoverGroupTextureTarget, discoverLiteralGroupTextureTarget } from './groupTargets';
 import {
   compatibleGroupTextures,
@@ -30,9 +29,6 @@ import { loadRgbaImageData, loadRgbaThumbnail, rgbaThumbnailDataUrl } from './im
 import { chooseEditorLayerColors, fallbackColor, linearLayerColorToCss } from './layerMap';
 import type { EditorCore } from '../useEditorCore';
 import type { EditorLayers } from './useEditorLayers';
-
-/** The `editor` prop the workbench takes, whose slices the editor hooks build. */
-export type WorkbenchEditorProps = NonNullable<ComponentProps<typeof CustomWarpaintWorkbench>['editor']>;
 
 interface UsePartsEditorOptions extends
   Pick<EditorCore,
@@ -76,7 +72,6 @@ interface UsePartsEditorOptions extends
   viewerRef: React.RefObject<Viewer | null>;
   sourceProvider: SourceTextureProvider;
   packageGeneration: number;
-  assetOverrides: WarpaintAssetOverrides;
   activeTextureOverrides: Record<string, string>;
 }
 
@@ -125,7 +120,6 @@ export function usePartsEditor({
   viewerRef,
   sourceProvider,
   packageGeneration,
-  assetOverrides,
   activeTextureOverrides,
   editableKitId,
   editorStatus,
@@ -304,7 +298,7 @@ export function usePartsEditor({
   );
 
   useEffect(() => {
-    const generation = `${packageGeneration}:${definitions.generation}:${assetOverrides.revision}`;
+    const generation = `${packageGeneration}:${definitions.generation}`;
     if (layerThumbnailGenerationRef.current !== generation) {
       layerThumbnailGenerationRef.current = generation;
       layerThumbnailCacheRef.current.clear();
@@ -360,7 +354,6 @@ export function usePartsEditor({
     return () => { cancelled = true; };
   }, [
     activeTextureOverrides,
-    assetOverrides.revision,
     definitions.generation,
     data?.manifest.textures,
     layerColorTextureRefs,
@@ -647,7 +640,7 @@ export function usePartsEditor({
       setWeaponBaseLayerActive(false);
       setActiveEditorSelector(Number(id));
     },
-  } satisfies Partial<WorkbenchEditorProps>;
+  } satisfies Partial<WorkbenchEditor>;
 
   return {
     groupImage,

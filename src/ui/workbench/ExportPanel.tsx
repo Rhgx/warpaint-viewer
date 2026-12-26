@@ -94,10 +94,6 @@ function PaintPicker({
         value={query}
         onChange={setQuery}
         placeholder={selected ? selected.name : 'Filter war paints...'}
-        // SearchField clears on Escape. Marked handled, so that the same key does not also close the drawer.
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && query) event.preventDefault();
-        }}
       />
       {/* Four rows at control height, so the list does not take the column over. */}
       <div className="scrollbar-slim flex max-h-30.5 flex-col gap-px overflow-y-auto rounded-sm border border-border bg-panel-2 p-0.5" role="listbox" aria-label="War paint to replace">

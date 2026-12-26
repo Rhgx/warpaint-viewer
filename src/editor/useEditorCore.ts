@@ -311,9 +311,9 @@ export function useEditorCore({
   };
 
   const downloadEditorRecovery = useCallback(() => {
-    const serialized = serializeEditor({ name: selectedKit?.name });
-    if (!serialized) return;
-    for (const fragment of serialized.fragments) {
+    const fragments = serializeEditor(selectedKit?.name);
+    if (!fragments) return;
+    for (const fragment of fragments) {
       downloadBlob(new Blob([fragment.text], { type: 'application/json' }), fragment.name);
     }
   }, [selectedKit?.name, serializeEditor]);

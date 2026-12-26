@@ -46,7 +46,7 @@ export function useGuardedDefinitionsState({
       if (!confirmDiscard('The copy will include your unsaved edits, which are then discarded from this paint. Create the copy?')) return false;
       return definitionsState.onCreateWarPaintCopy(messages, name);
     },
-    selectedStockKit: stockKit ? { id: stockKit.id, name: stockKit.name } : undefined,
+    selectedStockKit: stockKit ? { name: stockKit.name } : undefined,
     exportSelectedStockKit: stockKit ? () => exportStockKit(stockKit.id) : undefined,
     onRemove: () => {
       if (!confirmDiscard('Discard unsaved edits and remove the imported definitions?')) return;

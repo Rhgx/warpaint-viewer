@@ -7,7 +7,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { listVPK, extractBatch, TEXTURES_VPK, MISC_VPK, HL2_TEXTURES_VPK, HL2_MISC_VPK } from '../lib/vpk.mjs';
 import { decodeVTFAllFrames, decodeVTFCubemap } from '../lib/vtf-core.mjs';
@@ -16,9 +15,8 @@ import { parseKV, kvGet } from '../lib/kv.mjs';
 import { parsePCF } from '../lib/pcf.mjs';
 import { extractAttachments, validateAgainstGLB } from './attachments.mjs';
 import { EFFECT_PCF_KEY, buildBundlesForEffect, transitiveClosure } from '../lib/unusual-pack.mjs';
+import { ROOT } from '../lib/paths.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(__dirname, '..', '..');
 const STAGING = path.join(ROOT, 'staging', 'effects');
 const OUT = path.join(ROOT, 'public', 'data', 'effects');
 

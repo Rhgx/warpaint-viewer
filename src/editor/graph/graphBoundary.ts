@@ -3,8 +3,6 @@ import type { OperationMsg, OperationNodeMsg, VarDefMsg } from '../../protodefs/
 import type { OperationGraphParameterAddress } from './editing/parameters';
 import type { OperationGraph, OperationGraphNode } from './types';
 
-export { isRecord as isRecordValue };
-
 function isOperationNodeMessage(value: unknown): value is OperationNodeMsg {
   if (!isRecord(value)) return false;
   return (!('stage' in value) || isRecord(value.stage))

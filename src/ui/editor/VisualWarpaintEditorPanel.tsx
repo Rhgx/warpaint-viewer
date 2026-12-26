@@ -12,7 +12,6 @@ import { EmptyState } from '../primitives/EmptyState';
 import { Select, SelectItem, SelectItemText, SelectPopup, SelectTrigger, SelectValue } from '../primitives/Select';
 import { EDITOR_BUTTON, EDITOR_HEAD, EDITOR_NOTE, EDITOR_TITLE } from './editorStyles';
 
-const CLEAR_CONFIRM_MS = 3000;
 const PANEL = 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden';
 const LAYOUT_OPTION = 'flex min-w-0 items-baseline gap-1.25 whitespace-nowrap';
 const LAYOUT_OPTION_FILE = 'min-w-0 overflow-hidden text-9.5 text-ellipsis text-dim group-data-highlighted:text-inherit group-data-highlighted:opacity-72';
@@ -84,7 +83,7 @@ export function VisualWarpaintEditorPanel({
   headerSlot,
   headerActions,
 }: VisualWarpaintEditorPanelProps) {
-  const [confirmClear, armClear, disarmClear] = useArmedConfirm(CLEAR_CONFIRM_MS);
+  const [confirmClear, armClear, disarmClear] = useArmedConfirm();
   const clearButtonRef = useRef<HTMLButtonElement>(null);
   const areaCount = selectedGroupIds.length;
   const layerLabel = activeLayerLabel ?? `Layer ${(activeLayerIndex ?? 0) + 1}`;

@@ -6,15 +6,12 @@
 // Thumbnails are transcoded to lossless WebP on write.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import sharp from 'sharp';
 
 import { loadSwatchedIds, saveSwatchedIds } from './icons.mjs';
+import { PUBLIC_DATA, STAGING } from '../lib/paths.mjs';
 
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
-const STAGING = path.join(ROOT, 'staging');
 const MANIFEST_PATH = path.join(PUBLIC_DATA, 'manifest.json');
 const SWATCH_STATE_PATH = path.join(STAGING, 'swatch_icons.json');
 const API = 'https://wiki.teamfortress.com/w/api.php';

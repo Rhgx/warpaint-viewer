@@ -15,8 +15,6 @@ import { decodeImageExact, decodePackageImage } from './decodeImage';
 import { encodeVtf } from './vtfEncode';
 import { writeVpk, type VpkFileEntry } from './vpkWrite';
 
-export type { VpkFileEntry as ExportExtraFile };
-
 export interface ExportTextureInput {
   /** Viewer texture ref, e.g. "textures/patterns/workshop/mypaint/base.webp". */
   ref: string;

@@ -5,9 +5,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+import { ROOT } from '../lib/paths.mjs';
+
 const OUTPUT = path.join(ROOT, 'src', 'editor', 'layers', 'groupNames.generated.json');
 const GUIDE_URL = 'https://steamcommunity.com/sharedfiles/filedetails/?id=3035470027&l=english';
 

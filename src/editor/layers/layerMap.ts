@@ -1,3 +1,4 @@
+import { srgbByteToLinear } from '../../srgb';
 import type { RgbaImageDataLike } from './groupSampling';
 
 /** Restrained categorical tints shared by the editor UI and Viewer overlay. */
@@ -57,11 +58,6 @@ export function linearLayerColorToCss([r, g, b]: Rgb, saturation: number): strin
   return `rgb(${vivid[0]}, ${vivid[1]}, ${vivid[2]})`;
 }
 
-function srgbToLinear(value: number): number {
-  const channel = value / 255;
-  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-}
-
 function toOklab(color: Rgb): Oklab {
   const [r, g, b] = color;
   const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
@@ -102,9 +98,9 @@ function textureSamples(thumbnail: RgbaImageDataLike | null | undefined): Array<
     const neutral = 0.04;
     output.push({
       color: [
-        srgbToLinear(thumbnail.data[offset]) * alpha + neutral * (1 - alpha),
-        srgbToLinear(thumbnail.data[offset + 1]) * alpha + neutral * (1 - alpha),
-        srgbToLinear(thumbnail.data[offset + 2]) * alpha + neutral * (1 - alpha),
+        srgbByteToLinear(thumbnail.data[offset]) * alpha + neutral * (1 - alpha),
+        srgbByteToLinear(thumbnail.data[offset + 1]) * alpha + neutral * (1 - alpha),
+        srgbByteToLinear(thumbnail.data[offset + 2]) * alpha + neutral * (1 - alpha),
       ],
       weight: 0.25 + 0.75 * alpha,
     });

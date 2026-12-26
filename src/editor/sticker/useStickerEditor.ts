@@ -8,7 +8,7 @@ import type { ResolvedNode } from '../../compositor/resolve';
 import type { DataSource } from '../../data/loader';
 import { applyTextureOverrides, compositeDimensions } from '../../hooks/useComposedPaint';
 import type { SourceTextureProvider } from '../../source/provider';
-import type { StickerTransformTool } from '../../ui/editor/stickerPlacementEditorTypes';
+import type { WorkbenchSticker } from '../../ui/workbench/workbenchTypes';
 import type { ControlsState } from '../../viewer/controls';
 import type { StickerGizmoDrag } from '../../viewer/overlays/stickerOverlay';
 import type { Viewer } from '../../viewer/Viewer';
@@ -37,14 +37,11 @@ import {
   prepareStickerArtwork,
   stickerArtworkNeedsComposedPreview,
 } from './stickerArtwork';
+import type { StickerGizmoTool } from './stickerGizmo';
 import { showStickerPreview } from './stickerPreview';
 import { constrainStickerQuadToTexture, stickerQuadsEqual, type StickerPlacementQuad } from './viewerStickerPlacement';
 import type { EditorCore } from '../useEditorCore';
 import type { TransformEditor } from '../transform/useTransformEditor';
-import type { WorkbenchEditorProps } from '../layers/usePartsEditor';
-
-/** The sticker slice of the workbench editor props. */
-type StickerEditorProps = NonNullable<WorkbenchEditorProps['sticker']>;
 
 interface UseStickerEditorOptions extends
   Pick<EditorCore,
@@ -179,7 +176,7 @@ export function useStickerEditor({
   setHintDismissed,
 }: UseStickerEditorOptions) {
   // One mode for both UV and on-model controls, so a handle in one view never moves the other.
-  const [stickerTransformTool, setStickerTransformTool] = useState<StickerTransformTool>('move');
+  const [stickerTransformTool, setStickerTransformTool] = useState<StickerGizmoTool>('move');
   const [stickerAspectLocked, setStickerAspectLocked] = useState(true);
   const [modelPartPickingActive, setModelPartPickingActive] = useState(false);
   const [hiddenModelPartCount, setHiddenModelPartCount] = useState(0);
@@ -839,7 +836,7 @@ export function useStickerEditor({
   const stickerThumbnailByRef = new Map<string, string | null | undefined>(
     currentStickerTextureChoices.map((choice) => [choice.ref, choice.thumbnail]),
   );
-  const stickerEditorProps: StickerEditorProps | undefined = selectedStickerTarget ? {
+  const stickerEditorProps: WorkbenchSticker | undefined = selectedStickerTarget ? {
     targets: (() => {
       // Repeated labels get an ordinal, so stickers sharing a source stay distinguishable.
       const seen = new Map<string, number>();
@@ -874,10 +871,8 @@ export function useStickerEditor({
       if (!read.editable || !read.placement) return [];
       return [{ id: target.id, placement: read.placement }];
     }),
-    activeSelectionId: selectedStickerTarget.id,
-    onSelectionChange: selectStickerTarget,
     activeTargetId: selectedStickerTarget.id,
-    onActiveTargetChange: selectStickerTarget,
+    onSelectionChange: selectStickerTarget,
     onAddTarget: (baseReference: string) => {
       if (!selectedStickerTarget.quad) return;
       if (addSessionSticker(

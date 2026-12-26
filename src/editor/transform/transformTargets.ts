@@ -68,8 +68,8 @@ export interface TextureTransformTargetInfo {
 }
 
 export interface TextureTransformDiscovery {
-  /** Aligned by position with discoverGroupSelectTargets().targets (same traversal order). Never null in practice. */
-  targets: (TextureTransformTargetInfo | null)[];
+  /** Aligned by position with discoverGroupSelectTargets().targets (same traversal order). */
+  targets: TextureTransformTargetInfo[];
 }
 
 export interface BaseTextureTransformTarget {
@@ -358,7 +358,7 @@ export function discoverTextureTransformTargets(
 ): TextureTransformDiscovery {
   const variables = collectVariables(messages);
   const weaponOverridePath = findWeaponOverrideCollectionPath(provenance);
-  const targets: (TextureTransformTargetInfo | null)[] = [];
+  const targets: TextureTransformTargetInfo[] = [];
   walkStages(messages.operation.operation_node, ['operation', 'operation_node'], ({ select }, _current, preceding) => {
     if (!select) return;
     const child = preceding ? combineLayerChild(preceding, select) : null;

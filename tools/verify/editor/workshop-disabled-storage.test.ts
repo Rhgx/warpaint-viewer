@@ -126,7 +126,7 @@ test('a disabled workshop never reads, writes, or deletes saved drafts and custo
   await flushEffects();
   // An import that ran would have left a problem here, as these files are not valid.
   assert.deepEqual([pkg().sourcePackage.diagnostics, definitions().state.diagnostics], [[], []]);
-  pkg().removePackage();
+  pkg().sourcePackage.onRemove();
   definitions().state.onRemove();
   await flushEffects();
   assert.equal(Object.values(storage).reduce((total, mock) => total + mock.mock.calls.length, 0), 0);

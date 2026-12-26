@@ -111,7 +111,7 @@ export function EditorLayerList({
             className={ROW}
             role="option"
             aria-selected={active}
-            onClick={() => editor.sticker?.onActiveTargetChange(target.id)}
+            onClick={() => editor.sticker?.onSelectionChange(target.id)}
           >
             <span className={STICKER_THUMB} aria-hidden="true">
               {target.thumbnail ? <img src={target.thumbnail} alt="" draggable={false} /> : null}

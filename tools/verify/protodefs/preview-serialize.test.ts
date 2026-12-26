@@ -30,8 +30,8 @@ function recipesOf(decoded: DecodedContainer, defindex: number): unknown[] {
 for (const defindex of [80, 109]) {
   test(`compact preview fragments decode to the same recipes as strict fragments for kit ${defindex}`, () => {
     const bundle = bundleOf(defindex);
-    const strict = decodeProtoDefsFromJson(baseBytes, serializeProtoDefKitBundle(bundle).fragments, options);
-    const preview = decodeProtoDefsFromJson(baseBytes, serializeProtoDefKitBundlePreview(bundle).fragments, options);
+    const strict = decodeProtoDefsFromJson(baseBytes, serializeProtoDefKitBundle(bundle), options);
+    const preview = decodeProtoDefsFromJson(baseBytes, serializeProtoDefKitBundlePreview(bundle), options);
     const expected = recipesOf(strict, defindex);
     assert.ok(expected.some((recipe) => recipe !== null), 'at least one recipe should resolve');
     assert.deepStrictEqual(recipesOf(preview, defindex), expected);

@@ -13,16 +13,6 @@ interface ProtoDefKitFragment extends ProtoDefJsonFragment {
   defindex: number;
 }
 
-export interface ProtoDefKitBundleJsonExport {
-  /** JSON per message, in kitMessages order. */
-  fragments: ProtoDefKitFragment[];
-}
-
-export interface SerializeProtoDefKitOptions {
-  /** File-name stem for the returned names. Message content is never changed. */
-  name?: string;
-}
-
 type JsonObject = Record<string, unknown>;
 
 function defindexAt(value: JsonObject, path: string): number {
@@ -98,12 +88,10 @@ function kitFragments(bundle: ProtoDefKitBundle, stringify: (value: JsonObject) 
 /**
  * Serializes a kit bundle into one strict JSON fragment per operation, item definition and the definition.
  * Absent, string, fractional or mismatched ids are rejected, so no importer placeholders such as `###` are emitted.
+ * `name` only sets the file-name stem.
  */
-export function serializeProtoDefKitBundle(
-  bundle: ProtoDefKitBundle,
-  options: SerializeProtoDefKitOptions = {},
-): ProtoDefKitBundleJsonExport {
-  const fragments = kitFragments(bundle, (value) => `${JSON.stringify(value, dumpStyleValue, '\t')}\n`, options.name);
+export function serializeProtoDefKitBundle(bundle: ProtoDefKitBundle, name?: string): ProtoDefKitFragment[] {
+  const fragments = kitFragments(bundle, (value) => `${JSON.stringify(value, dumpStyleValue, '\t')}\n`, name);
   if (isTopLevel(bundle)) {
     const [{ defindex }] = fragments;
     const referenced = operationReference(bundle.definition);
@@ -124,10 +112,10 @@ export function serializeProtoDefKitBundle(
     throw new Error('The supplied kit bundle cannot round-trip through the proto_defs JSON fragment importer.');
   }
 
-  return { fragments };
+  return fragments;
 }
 
 /** Compact fragments for the live preview. Skips pretty-printing and the round-trip guard, since the preview decoder rejects bad fragments itself. */
-export function serializeProtoDefKitBundlePreview(bundle: ProtoDefKitBundle): ProtoDefKitBundleJsonExport {
-  return { fragments: kitFragments(bundle, (value) => JSON.stringify(value)) };
+export function serializeProtoDefKitBundlePreview(bundle: ProtoDefKitBundle): ProtoDefKitFragment[] {
+  return kitFragments(bundle, (value) => JSON.stringify(value));
 }

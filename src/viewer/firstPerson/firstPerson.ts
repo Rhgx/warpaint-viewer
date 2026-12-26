@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { WeaponMaterial, Team } from '../../data/types';
-import { configureTf2Material, createTf2Uniforms, type Tf2Uniforms } from '../materialConfig';
+import { configureTf2Material, createTf2Uniforms, LENS_MATERIAL_NAME, type Tf2Uniforms } from '../materialConfig';
 import { applyTf2VertexLit } from '../shaders/vertexlit';
 import { advanceTimeline, createTimeline, locateOnTimeline, timelineBoundaries, type AnimationTimeline } from './animationTimeline';
 import { FishBonePhysics, updateChildren, type FishJiggleSettings } from './fishPhysics';
@@ -160,7 +160,7 @@ export class FirstPersonPreview {
         object.frustumCulled = false;
         const original = Array.isArray(object.material) ? object.material : [object.material];
         const materials = original.map(material => {
-          if (index === 1 && /(?:^|_)lens(?:$|_)/i.test(material.name)) return lens;
+          if (index === 1 && LENS_MATERIAL_NAME.test(material.name)) return lens;
           if (index === 1 && weapon.paintMaterials.includes(material.name)) return paint;
           const asset = assets[index];
           const params = (team === 'blu' ? asset.blu?.[material.name] : undefined) ?? asset.materials[material.name];

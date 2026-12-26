@@ -1,7 +1,7 @@
 import { many, type VarFieldMsg } from '../../../protodefs/messages';
 import type { OperationGraph, OperationGraphNode } from '../types';
 import { findOperationGraphNode } from '../operationGraph';
-import { isRecordValue } from '../graphBoundary';
+import { isRecord } from '../../../isRecord';
 import {
   diagnosticResult,
   editFailure,
@@ -74,10 +74,10 @@ function parameterLocation(
 ): ParameterLocation | OperationGraphEditDiagnostic {
   const field = address.field;
   const stage = node.raw.stage;
-  const record = isRecordValue(stage) ? stage[node.kind] : undefined;
-  if (!isRecordValue(record)) return { code: 'invalid-stage', severity: 'error', message: `${node.label} has no authored stage.`, nodeId: node.id };
+  const record = isRecord(stage) ? stage[node.kind] : undefined;
+  if (!isRecord(record)) return { code: 'invalid-stage', severity: 'error', message: `${node.label} has no authored stage.`, nodeId: node.id };
   const existingValue = record[field];
-  if (existingValue !== undefined && !isRecordValue(existingValue)) {
+  if (existingValue !== undefined && !isRecord(existingValue)) {
     return { code: 'invalid-parameter', severity: 'error', message: `${field} is not a variable field.`, nodeId: node.id };
   }
   return {

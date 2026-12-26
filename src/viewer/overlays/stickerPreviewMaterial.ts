@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { Tf2Uniforms } from '../materialConfig';
 
 /** The placement uniforms are the weapon material's own, so both previews move together. */
-export function createStickerPreviewMaterial(side: THREE.Side, tf2Uniforms: Tf2Uniforms): THREE.ShaderMaterial {
+export function createStickerPreviewMaterial(tf2Uniforms: Tf2Uniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uStickerMap: { value: null },
@@ -79,6 +79,5 @@ export function createStickerPreviewMaterial(side: THREE.Side, tf2Uniforms: Tf2U
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
-    side,
   });
 }

@@ -216,7 +216,7 @@ function FilledSlot({ slot, disabled, active, modified, unchanged, canSave, rena
         </TooltipPopup>
       </Tooltip>
       {renaming && (
-        <input data-slot="slot-rename" className="absolute inset-y-0 right-8 left-0 rounded-sm border border-accent bg-panel-2 px-2 [font-family:inherit] text-12 text-text outline-none" aria-label={`New name for ${slot.name}`} defaultValue={slot.name} maxLength={SLOT_NAME_LIMIT} autoFocus
+        <input data-slot="slot-rename" className="absolute inset-y-0 right-8 left-0 rounded-sm border border-accent bg-panel-2 px-2 text-12 text-text outline-none" aria-label={`New name for ${slot.name}`} defaultValue={slot.name} maxLength={SLOT_NAME_LIMIT} autoFocus
           onFocus={(event) => {
             event.currentTarget.select();
             // Selecting scrolls to the end of a long name, which hides how it starts.

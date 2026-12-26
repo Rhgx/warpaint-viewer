@@ -56,7 +56,7 @@ export const WeaponSection = memo(function WeaponSection({ board, item, problem,
   useEffect(() => {
     poseRef.current = item.pose;
   }, [item.pose]);
-  const settle = useCallback(() => board.settle(id), [board, id]);
+  const settle = useCallback(() => board.settleMany([id]), [board, id]);
   const setRoll = useCallback((roll: number) => board.update(id, { roll }), [board, id]);
   const setTilt = useCallback((tilt: number) => board.update(id, { tilt }), [board, id]);
   const setTurn = useCallback((turn: number) => board.update(id, { turn }), [board, id]);
@@ -77,7 +77,7 @@ export const WeaponSection = memo(function WeaponSection({ board, item, problem,
       canReset={changed}
       onReset={() => {
         board.update(id, { roll: restRoll, tilt: 0, turn: 0, flipped: restFlipped, scale: 1, pose: restPose });
-        board.settle(id);
+        board.settleMany([id]);
       }}
     >
       {problem && <InlineNotice tone="error">{describeProblem(problem)}</InlineNotice>}
@@ -140,10 +140,10 @@ export const WeaponSection = memo(function WeaponSection({ board, item, problem,
         <Button title={`Rotate ${rotationStep}° clockwise (E)`}
           onClick={() => board.rotateBy(id, -rotationStep)}>{ROTATE_CW_ICON}</Button>
         <Button title="Show the other side (F)"
-          onClick={() => { board.update(id, { flipped: !item.flipped }); board.settle(id); }}>{FLIP_ICON}</Button>
+          onClick={() => { board.update(id, { flipped: !item.flipped }); board.settleMany([id]); }}>{FLIP_ICON}</Button>
         <Button title="Duplicate" onClick={() => void board.duplicate(id)}>{DUPLICATE_ICON}</Button>
         <span className="flex-1" />
-        <Button variant="danger" title="Remove (Delete)" onClick={() => board.remove(id)}>{REMOVE_ICON}</Button>
+        <Button variant="danger" title="Remove (Delete)" onClick={() => board.removeMany([id])}>{REMOVE_ICON}</Button>
       </div>
     </Section>
   );
@@ -158,7 +158,7 @@ export const ImageSection = memo(function ImageSection({ board, item, problem, r
   rotationStep: number;
 }) {
   const { id } = item;
-  const settle = useCallback(() => board.settle(id), [board, id]);
+  const settle = useCallback(() => board.settleMany([id]), [board, id]);
   const setRoll = useCallback((roll: number) => board.update(id, { roll }), [board, id]);
   return (
     <Section
@@ -168,7 +168,7 @@ export const ImageSection = memo(function ImageSection({ board, item, problem, r
       canReset={item.roll !== 0 || item.flipped || item.scale !== 1}
       onReset={() => {
         board.update(id, { roll: 0, flipped: false, scale: 1 });
-        board.settle(id);
+        board.settleMany([id]);
       }}
     >
       {problem && <InlineNotice tone="error">{describeProblem(problem)}</InlineNotice>}
@@ -181,10 +181,10 @@ export const ImageSection = memo(function ImageSection({ board, item, problem, r
         <Button title={`Rotate ${rotationStep}° clockwise (E)`}
           onClick={() => board.rotateBy(id, -rotationStep)}>{ROTATE_CW_ICON}</Button>
         <Button title="Mirror (F)"
-          onClick={() => { board.update(id, { flipped: !item.flipped }); board.settle(id); }}>{FLIP_ICON}</Button>
+          onClick={() => { board.update(id, { flipped: !item.flipped }); board.settleMany([id]); }}>{FLIP_ICON}</Button>
         <Button title="Duplicate" onClick={() => void board.duplicate(id)}>{DUPLICATE_ICON}</Button>
         <span className="flex-1" />
-        <Button variant="danger" title="Remove (Delete)" onClick={() => board.remove(id)}>{REMOVE_ICON}</Button>
+        <Button variant="danger" title="Remove (Delete)" onClick={() => board.removeMany([id])}>{REMOVE_ICON}</Button>
       </div>
     </Section>
   );
@@ -301,26 +301,26 @@ const PaintRows = memo(function PaintRows({ board, id, paint, kit, wearNames }: 
 }) {
   const seedDraft = useDraftInput(paint.seed, (text) => {
     const seed = parseSeed(text);
-    if (seed !== null && seed !== paint.seed) board.setPaint(id, { seed });
+    if (seed !== null && seed !== paint.seed) board.setPaintMany([id], { seed });
   }, /\D/g);
   return (
     <>
       {kit?.perWear && (
         <SliderRow label="Wear" value={wearNames[paint.wearIndex]}>
           <WearSliderField value={paint.wearIndex} names={wearNames}
-            onChange={(wearIndex) => { if (wearIndex !== paint.wearIndex) board.setPaint(id, { wearIndex }); }} />
+            onChange={(wearIndex) => { if (wearIndex !== paint.wearIndex) board.setPaintMany([id], { wearIndex }); }} />
         </SliderRow>
       )}
       {kit?.hasTeamTextures && (
         <SliderRow label="Team" value={null}>
-          <TeamToggle team={paint.team} onChange={(team) => { if (team !== paint.team) board.setPaint(id, { team }); }} />
+          <TeamToggle team={paint.team} onChange={(team) => { if (team !== paint.team) board.setPaintMany([id], { team }); }} />
         </SliderRow>
       )}
       <Control group label="Seed">
         <SeedInput
           aria-label="Pattern seed"
           randomizeLabel="Random seed"
-          onRandomize={() => board.setPaint(id, { seed: randomSeed() })}
+          onRandomize={() => board.setPaintMany([id], { seed: randomSeed() })}
           onFocus={(event) => event.currentTarget.select()}
           {...seedDraft}
         />
@@ -332,7 +332,7 @@ const PaintRows = memo(function PaintRows({ board, id, paint, kit, wearNames }: 
 const SizeSlider = memo(function SizeSlider({ board, id, scale }: { board: ShowcaseBoard; id: string; scale: number }) {
   const size = Math.round(scale * 100);
   const setSize = (value: number) => board.update(id, { scale: value / 100 });
-  const settle = () => board.settle(id);
+  const settle = () => board.settleMany([id]);
   return (
     <SliderRow label="Size" value={<PercentInput value={size} min={SIZE_TYPED.min} max={SIZE_TYPED.max} label="Size in percent" onCommit={(value) => { setSize(value); settle(); }} />}>
       <Slider value={Math.min(SIZE_SLIDER.max, Math.max(SIZE_SLIDER.min, size))} min={SIZE_SLIDER.min} max={SIZE_SLIDER.max}

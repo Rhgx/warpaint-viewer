@@ -24,14 +24,13 @@ import { joinData } from '../data/loader';
 import type { ScreenshotSize } from './capture/capture';
 import { computeModelBounds, ModelLoader, type ModelPart } from './modelLoader';
 import { CullableGeometry } from './modelCulling';
-import { createTf2Uniforms } from './materialConfig';
+import { createTf2Uniforms, LENS_MATERIAL_NAME } from './materialConfig';
 import type { StickerPlacementQuad } from '../editor/sticker/viewerStickerPlacement';
 import type { StickerGizmoTool } from '../editor/sticker/stickerGizmo';
 import {
   StickerOverlay,
   type GroupStickerPreviewResources,
   type StickerGizmoDrag,
-  type StickerGizmoDragResult,
   type StickerPreviewOptions,
 } from './overlays/stickerOverlay';
 import { GroupOverlays, type GroupLayerOverlayMap } from './overlays/groupOverlays';
@@ -225,7 +224,6 @@ export class Viewer {
       centerGroup: this.centerGroup,
       tf2Uniforms: this.tf2Uniforms,
       getPaintableMeshes: () => this.paintableMeshes,
-      getMaterialSide: () => this.material.side,
       getActiveProjectionCamera: () => this.getActiveProjectionCamera(),
       invalidate: () => this.invalidate(),
       isDisposed: () => this.disposed,
@@ -261,7 +259,6 @@ export class Viewer {
     this.groupOverlays = new GroupOverlays({
       centerGroup: this.centerGroup,
       getPaintableMeshes: () => this.paintableMeshes,
-      getMaterialSide: () => this.material.side,
       invalidate: () => this.invalidate(),
     });
     this.transformIsolation = new TransformIsolation({
@@ -287,7 +284,6 @@ export class Viewer {
     this.sheenOverlay = new SheenOverlay({
       centerGroup: this.centerGroup,
       getPaintableMeshes: () => this.paintableMeshes,
-      getMaterialSide: () => this.material.side,
       getFirstPerson: () => this.firstPersonStage.preview,
       isDisposed: () => this.disposed,
       invalidate: () => this.invalidate(),
@@ -297,7 +293,6 @@ export class Viewer {
       renderer: this.renderer,
       texLoader: this.texLoader,
       getPaintableMeshes: () => this.paintableMeshes,
-      getMaterialSide: () => this.material.side,
       getMaterialLoadToken: () => this.materialLoadToken,
       getFirstPerson: () => this.firstPersonStage.preview,
       invalidate: () => this.invalidate(),
@@ -1014,7 +1009,7 @@ export class Viewer {
     clientX: number,
     clientY: number,
     preserveAspect: boolean,
-  ): StickerGizmoDragResult | null {
+  ): StickerPlacementQuad | null {
     return this.stickers.updateStickerGizmoDrag(drag, clientX, clientY, preserveAspect);
   }
 
@@ -1181,7 +1176,7 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
       this.centerGroup.remove(mesh);
     }
     for (const cullable of this.cullableGeometries) cullable.dispose();
-    const meshIsLens = parts.map(({ materialName }) => /(?:^|_)lens(?:$|_)/i.test(materialName));
+    const meshIsLens = parts.map(({ materialName }) => LENS_MATERIAL_NAME.test(materialName));
     this.cullableGeometries = parts.map(({ geometry }) => new CullableGeometry(geometry));
     this.meshes = this.cullableGeometries.map(({ geometry }, i) => (
       new THREE.Mesh(geometry, meshIsLens[i] ? this.lensMaterial : this.material)

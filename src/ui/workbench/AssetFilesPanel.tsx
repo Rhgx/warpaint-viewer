@@ -115,7 +115,7 @@ function TexturePreview({
 }: {
   refPath: string | undefined;
   fallbackUrl: string;
-  resolvePackageTexture?: (ref: string) => Promise<string>;
+  resolvePackageTexture: (ref: string) => Promise<string>;
   packageGeneration: number;
 }) {
   const { elementRef, nearViewport } = useNearViewport();
@@ -131,7 +131,7 @@ function TexturePreview({
   useEffect(() => {
     if (!nearViewport) return;
     let cancelled = false;
-    if (!refPath || !resolvePackageTexture) return;
+    if (!refPath) return;
     void resolvePackageTexture(refPath)
       .then((url) => {
         if (!cancelled) setResolved({ refPath, packageGeneration, url });
@@ -178,8 +178,8 @@ export function AssetFilesPanel({
   dropRef: string | null;
   textureMetadata?: Record<string, TextureMetadata>;
   resolveTexture: (ref: string) => string;
-  resolvePackageTexture?: (ref: string) => Promise<string>;
-  hasPackageTexture?: (ref: string) => boolean;
+  resolvePackageTexture: (ref: string) => Promise<string>;
+  hasPackageTexture: (ref: string) => boolean;
   packageGeneration: number;
   sourceMounted: boolean;
   confirmReset: boolean;
@@ -222,10 +222,6 @@ export function AssetFilesPanel({
           value={filter}
           onChange={setFilter}
           placeholder="Filter inputs..."
-          // SearchField clears on Escape. Marked handled, so that the same key does not also close the drawer.
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && filter) event.preventDefault();
-          }}
         />
         <div className="ml-auto flex items-center gap-2 text-11 whitespace-nowrap text-dim">
           <span>
@@ -278,7 +274,7 @@ export function AssetFilesPanel({
                   const asset = assets[slot.ref];
                   const specularAsset = specularRef ? assets[specularRef] : undefined;
                   const specularOriginal = specularRef ? textureMetadata?.[specularRef] : undefined;
-                  const specularInPackage = Boolean(specularRef && hasPackageTexture?.(specularRef));
+                  const specularInPackage = Boolean(specularRef && hasPackageTexture(specularRef));
                   const original = textureMetadata?.[slot.ref];
                   const showOriginal = comparing[slot.ref] && asset?.output;
                   const previewOutput = showOriginal ? undefined : asset?.output;

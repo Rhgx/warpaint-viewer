@@ -38,7 +38,6 @@ export interface GroupOverlayHost {
   readonly centerGroup: THREE.Group;
   /** The array is replaced on every model load, so read it on each use. */
   readonly getPaintableMeshes: () => THREE.Mesh[];
-  readonly getMaterialSide: () => THREE.Side;
   readonly invalidate: () => void;
 }
 
@@ -131,7 +130,6 @@ export class GroupOverlays {
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-      side: this.host.getMaterialSide(),
     });
   }
 
@@ -216,7 +214,6 @@ export class GroupOverlays {
       // while retaining depth testing against the rest of the weapon.
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-      side: this.host.getMaterialSide(),
     });
     return this.groupHighlightMaterial;
   }
@@ -229,7 +226,6 @@ export class GroupOverlays {
   private rebuildGroupHighlightMeshes() {
     this.teardownGroupHighlightMeshes();
     if (!this.groupHighlightTexture || !this.groupHighlightMaterial) return;
-    this.groupHighlightMaterial.side = this.host.getMaterialSide();
     for (const mesh of this.host.getPaintableMeshes()) {
       const overlay = new THREE.Mesh(mesh.geometry, this.groupHighlightMaterial);
       overlay.renderOrder = 2;

@@ -21,7 +21,7 @@ for (const [defindex, expectedCounts] of [
   test(`per-wear kit ${defindex} serializes to fragments that re-decode like the full container`, () => {
     const bundle = bundleOf(defindex);
     const original = structuredClone(bundle);
-    const { fragments } = serializeProtoDefKitBundle(bundle, { name: 'Per Wear' });
+    const fragments = serializeProtoDefKitBundle(bundle, 'Per Wear');
     assert.deepStrictEqual(bundle, original, 'serialization must not mutate the source bundle');
 
     const names = fragments.map((fragment) => fragment.name);

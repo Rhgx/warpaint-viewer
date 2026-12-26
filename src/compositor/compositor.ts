@@ -8,6 +8,7 @@ import { ConstantTextures } from './constantTextures';
 import { LatestComposeScheduler } from './latestCompose';
 import { RenderTargetPool } from './renderTargets';
 import type { TextureMetadata } from '../data/types';
+import { srgbByteToLinear } from '../srgb';
 import { ONE_REPEAT, scaleRepeat, stickerRepeat, type TextureRepeat } from './mipRange';
 import { textureUvMatrix } from './transforms';
 import { compositorReadbackToEditorPixels } from '../editor/sticker/stickerSurface';
@@ -582,10 +583,7 @@ export class Compositor {
     this.renderer.readRenderTargetPixels(target, 0, 0, width, height, bytes);
     const out = new Float32Array(bytes.length);
     for (let i = 0; i < bytes.length; i += 4) {
-      for (let c = 0; c < 3; c++) {
-        const s = bytes[i + c] / 255;
-        out[i + c] = s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-      }
+      for (let c = 0; c < 3; c++) out[i + c] = srgbByteToLinear(bytes[i + c]);
       out[i + 3] = bytes[i + 3] / 255;
     }
     return out;

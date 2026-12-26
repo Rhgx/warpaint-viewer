@@ -37,7 +37,6 @@ import {
   draftStatusLabel,
   MIN_PANEL_HEIGHT,
   referenceLabel,
-  RESET_CONFIRM_MS,
 } from './workbenchLabels';
 import { EDITOR_BUTTON, EDITOR_HEAD } from '../editor/editorStyles';
 import { Button } from '../primitives/Button';
@@ -115,8 +114,8 @@ export function CustomWarpaintWorkbench({
   const { assets } = overrides;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const [confirmReset, armReset] = useArmedConfirm(RESET_CONFIRM_MS);
-  const [confirmRevert, armRevert, disarmRevert] = useArmedConfirm(RESET_CONFIRM_MS);
+  const [confirmReset, armReset] = useArmedConfirm();
+  const [confirmRevert, armRevert, disarmRevert] = useArmedConfirm();
   // Materials is not a `mode` value: the app owns `mode`, which only holds paint or sticker.
   const [materialsActive, setMaterialsActive] = useState(false);
   const [editorDownloadFormat, setEditorDownloadFormat] = useState<EditorDownloadFormat>('zip');
@@ -579,7 +578,6 @@ export function CustomWarpaintWorkbench({
                       <StickerPlacementEditor
                         {...sticker}
                         label={active?.label ?? sticker.label}
-                        focusKey={sticker.activeTargetId}
                         variantsPanel={variantsPanel}
                         variantCount={sticker.variants.length}
                       />

@@ -21,6 +21,7 @@ import {
   stickerGizmoTurnHandle,
 } from '../../editor/sticker/stickerGizmo';
 import { createStickerPreviewMaterial } from './stickerPreviewMaterial';
+import { aimRaycaster } from '../pointerRay';
 import { StickerGizmoChartResolver } from './stickerGizmoChart';
 
 /** Controls the temporary UV-space sticker shown during an editor gesture. */
@@ -66,8 +67,6 @@ export interface StickerGizmoDrag {
   readonly startAngleRadians: number;
 }
 
-export type StickerGizmoDragResult = StickerPlacementQuad;
-
 function configureStickerTexture(texture: THREE.Texture, colorSpace: THREE.ColorSpace): void {
   texture.colorSpace = colorSpace;
   texture.flipY = false; // Same convention as the composited weapon texture.
@@ -92,7 +91,6 @@ export interface StickerOverlayHost {
   readonly tf2Uniforms: Tf2Uniforms;
   /** The array is replaced on every model load, so read it on each use. */
   readonly getPaintableMeshes: () => THREE.Mesh[];
-  readonly getMaterialSide: () => THREE.Side;
   /** The camera the canvas renders with, already synced for the current projection. */
   readonly getActiveProjectionCamera: () => THREE.Camera;
   readonly invalidate: () => void;
@@ -105,7 +103,6 @@ export class StickerOverlay {
   private readonly host: StickerOverlayHost;
   private texLoader = new THREE.TextureLoader();
   private raycaster = new THREE.Raycaster();
-  private pickNdc = new THREE.Vector2();
 
   // Preview is a copy of the actual weapon geometry, not a world-space plane. The fragment shader
   // maps each mesh UV back to the sticker's local UV, matching the placement that gets exported.
@@ -188,20 +185,7 @@ export class StickerOverlay {
    */
   pickWeaponUv(clientX: number, clientY: number): { uv: [number, number]; chartId: number | null } | null {
     if (this.host.isDisposed() || this.host.getPaintableMeshes().length === 0) return null;
-    const rect = this.host.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0
-      || clientX < rect.left || clientX > rect.right
-      || clientY < rect.top || clientY > rect.bottom) return null;
-
-    this.pickNdc.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    // Input can arrive between renders, so refresh matrixWorld before hit-testing.
-    this.host.scene.updateMatrixWorld(true);
-    const camera = this.host.getActiveProjectionCamera();
-    camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(this.pickNdc, camera);
+    if (!aimRaycaster(this.raycaster, this.host, clientX, clientY)) return null;
     const hit = this.raycaster.intersectObjects<THREE.Mesh>(this.host.getPaintableMeshes(), false)[0];
     if (!hit?.uv || !Number.isFinite(hit.uv.x) || !Number.isFinite(hit.uv.y)) return null;
     return { uv: [hit.uv.x, hit.uv.y], chartId: this.chartResolver.chartIdForRaycastHit(hit) };
@@ -364,7 +348,7 @@ export class StickerOverlay {
       return;
     }
     this.setStickerGizmo(quad, options.tool);
-    const { uniforms } = this.stickerPreviewMaterial ??= createStickerPreviewMaterial(this.host.getMaterialSide(), this.host.tf2Uniforms);
+    const { uniforms } = this.stickerPreviewMaterial ??= createStickerPreviewMaterial(this.host.tf2Uniforms);
     uniforms.uSelectorBase.value = resources.selectorBase;
     uniforms.uEndpointZero.value = resources.endpointZero;
     uniforms.uEndpointOne.value = resources.endpointOne;
@@ -502,7 +486,6 @@ export class StickerOverlay {
   private rebuildStickerPreviewMeshes() {
     this.teardownStickerPreviewMeshes();
     if (this.stickerPreviewMode !== 'group' || !this.stickerPreviewTexture || !this.stickerPreviewMaterial) return;
-    this.stickerPreviewMaterial.side = this.host.getMaterialSide();
     for (const mesh of this.host.getPaintableMeshes()) {
       const preview = new THREE.Mesh(mesh.geometry, this.stickerPreviewMaterial);
       // Draw above the all-layer cue (1) and group cue (2), keeping normal depth testing.

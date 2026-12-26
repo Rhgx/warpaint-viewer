@@ -9,11 +9,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { loadRoot } from '../lib/proto.mjs';
+import { ROOT } from '../lib/paths.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(__dirname, '..', '..');
 const OUT_PATH = path.join(ROOT, 'src', 'protodefs', 'schema.generated.json');
 
 fs.writeFileSync(OUT_PATH, JSON.stringify(loadRoot().toJSON()));

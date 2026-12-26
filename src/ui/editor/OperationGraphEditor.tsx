@@ -73,12 +73,6 @@ import { ToggleGroup } from '../primitives/ToggleGroup';
 import { EDITOR_BUTTON, EDITOR_HEAD, EDITOR_NOTE, EDITOR_TITLE } from './editorStyles';
 import './operationGraph.css';
 
-export type {
-  OperationGraphEditorChange,
-  OperationGraphEditorProps,
-  OperationGraphExportFormat,
-} from './operationGraphTypes';
-
 const NODE_TYPES = Object.freeze({ operation: OperationFlowNode });
 
 const EDGE_TYPES = Object.freeze({ operation: OperationFlowEdge });

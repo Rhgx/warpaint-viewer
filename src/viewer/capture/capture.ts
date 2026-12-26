@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { srgbByteToLinear } from '../../srgb';
 
 export interface ScreenshotSize {
   readonly maxEdge: number;
@@ -286,18 +287,14 @@ export class TurntableFrameResolver {
       depthWrite: false,
     });
     this.filter = pass(FILTER_SHADER, { source: { value: null }, factor: { value: factor } });
-    const linear = (channel: number) => {
-      const c = channel / 255;
-      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    };
     const back = background ?? 0;
     this.flatten = pass(FLATTEN_SHADER, {
       filtered: { value: this.filtered.texture },
       held: { value: this.filtered.texture },
       blend: { value: 0 },
       mode: { value: background !== null ? 0 : alpha === 'full' ? 1 : 2 },
-      background: { value: new THREE.Vector3(linear((back >> 16) & 0xff), linear((back >> 8) & 0xff), linear(back & 0xff)) },
-      glowCutoff: { value: linear(Math.round(TURNTABLE_GLOW_CUTOFF * 255)) },
+      background: { value: new THREE.Vector3(srgbByteToLinear((back >> 16) & 0xff), srgbByteToLinear((back >> 8) & 0xff), srgbByteToLinear(back & 0xff)) },
+      glowCutoff: { value: srgbByteToLinear(Math.round(TURNTABLE_GLOW_CUTOFF * 255)) },
       outHeight: { value: height },
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.filter);

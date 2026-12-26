@@ -35,7 +35,6 @@ import {
 import { SECTION_TITLE } from '../primitives/textStyles';
 
 const INTENSITY_MAX = 10;
-const RESET_ARM_MS = 3000;
 
 const HEAD_BUTTON = 'size-5.5 flex-none touch:size-9';
 const ADD_GROUP = 'text-10 text-dim not-first:mt-0.75';
@@ -72,7 +71,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
   const { apply: onChange, preview: onPreviewChange, undo: onUndo, redo: onRedo,
     select: onSelectedLightIdChange, setOpen, deleteSelected, duplicateSelected } = store.getState();
   const [addOpen, setAddOpen] = useState(false);
-  const [resetArmed, armReset, disarmReset] = useArmedConfirm(RESET_ARM_MS);
+  const [resetArmed, armReset, disarmReset] = useArmedConfirm();
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => disarmReset(), [open, disarmReset]);

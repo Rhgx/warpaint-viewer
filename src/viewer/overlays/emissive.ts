@@ -62,7 +62,7 @@ void main() {
 `;
 
 /** The pass material, with textures and constants swapped in per applied material. */
-export function createEmissiveMaterial(side: THREE.Side): THREE.ShaderMaterial {
+export function createEmissiveMaterial(): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uEmissiveBaseMap: { value: null },
@@ -84,7 +84,6 @@ export function createEmissiveMaterial(side: THREE.Side): THREE.ShaderMaterial {
     blendSrc: THREE.OneFactor,
     blendDst: THREE.OneFactor,
     depthWrite: false,
-    side,
   });
   // Every renderer that drew the shared white texture stays reachable from it until it is disposed.
   // One still in use is just uploaded again.

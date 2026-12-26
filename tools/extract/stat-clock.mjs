@@ -9,19 +9,18 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { Matrix4, Quaternion } from 'three';
 
 import { fromItemOrPrefabs, readItemsGameKV } from '../lib/items-game.mjs';
 import { kvGet } from '../lib/kv.mjs';
-import { decodeVTFAllFrames } from '../lib/vtf.mjs';
+import { decodeVTFAllFrames } from '../lib/vtf-core.mjs';
 import { extractBatch, MISC_VPK, TEXTURES_VPK } from '../lib/vpk.mjs';
+import { ROOT } from '../lib/paths.mjs';
 import { invertAffine3x4, multiplyAffine3x4, parseMDL } from '../models/lib/mdl.mjs';
 import { ensureMdl, round } from './attachments.mjs';
 import { parseMaterialBody, readVmtBody } from './materials.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const STAGING = path.join(ROOT, 'staging', 'stat-clock');
 const MANIFEST = path.join(ROOT, 'staging', 'weapon_models.json');
 const OUT = path.join(ROOT, 'public', 'data', 'stat-clock');

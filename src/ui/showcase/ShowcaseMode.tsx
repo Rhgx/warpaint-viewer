@@ -200,14 +200,14 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
           case 'f': case 'F': {
             const item = board.getSnapshot().items.find((entry) => entry.id === id);
             if (item) board.update(id, { flipped: !item.flipped });
-            board.settle(id);
+            board.settleMany([id]);
             return true;
           }
-          case 'Delete': case 'Backspace': board.remove(id); return true;
-          case 'ArrowLeft': board.nudge(id, -1, 0); return true;
-          case 'ArrowRight': board.nudge(id, 1, 0); return true;
-          case 'ArrowUp': board.nudge(id, 0, 1); return true;
-          case 'ArrowDown': board.nudge(id, 0, -1); return true;
+          case 'Delete': case 'Backspace': board.removeMany([id]); return true;
+          case 'ArrowLeft': board.nudgeMany([id], -1, 0); return true;
+          case 'ArrowRight': board.nudgeMany([id], 1, 0); return true;
+          case 'ArrowUp': board.nudgeMany([id], 0, 1); return true;
+          case 'ArrowDown': board.nudgeMany([id], 0, -1); return true;
           default: return false;
         }
       })();

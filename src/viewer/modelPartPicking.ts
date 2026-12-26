@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CullableGeometry } from './modelCulling';
 import type { StickerOverlay } from './overlays/stickerOverlay';
+import { aimRaycaster } from './pointerRay';
 
 export interface ModelPartPick {
   readonly meshIndex: number;
@@ -59,7 +60,6 @@ export interface ModelPartPickingHost {
 export class ModelPartPicking {
   private readonly host: ModelPartPickingHost;
   private raycaster = new THREE.Raycaster();
-  private pickNdc = new THREE.Vector2();
   private modelPartOutlines = new Map<string, ModelPartOutline>();
   private modelPartHover: ModelPartPick | null = null;
   private modelPartHoverMesh: THREE.Mesh | null = null;
@@ -83,21 +83,7 @@ export class ModelPartPicking {
 
   pickModelPartAt(clientX: number, clientY: number): ModelPartPick | null {
     if (this.host.isDisposed() || this.host.getMeshes().length === 0) return null;
-    const rect = this.host.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0
-      || clientX < rect.left || clientX > rect.right
-      || clientY < rect.top || clientY > rect.bottom) return null;
-
-    this.pickNdc.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    // Pointer input can arrive before the next render has refreshed the
-    // model/control matrices, so make the hit test use the current pose.
-    this.host.scene.updateMatrixWorld(true);
-    const camera = this.host.getActiveProjectionCamera();
-    camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(this.pickNdc, camera);
+    if (!aimRaycaster(this.raycaster, this.host, clientX, clientY)) return null;
     // Line raycasts use world-space tolerance. Scale it to the framed model so
     // the x-ray remains easy to hit without swallowing nearby surfaces.
     this.raycaster.params.Line.threshold = Math.max(this.host.getFramedRadius() * 0.014, 1e-4);

@@ -5,6 +5,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useArmedConfirm } from '../../hooks/useArmedConfirm';
+import { plural } from '../common/plural';
 import { Button, FileButton } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { InlineNotice } from '../primitives/Notice';
@@ -31,10 +32,6 @@ function countMaterials(summary: SourcePackageSummary): number {
     (total, entry) => total + entry.count,
     0,
   );
-}
-
-function plural(count: number, noun: string): string {
-  return `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 function ImportPicker({

@@ -6,8 +6,6 @@ import type { AppliedLayout, ShowcaseItem, ShowcasePaint } from './showcaseTypes
 const BOARD_STORAGE_KEY = 'warpaint-viewer:showcase-board';
 const BOARD_VERSION = 1;
 
-export { isRecord };
-
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 function parsePaint(value: unknown): ShowcasePaint | null {

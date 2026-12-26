@@ -1,4 +1,4 @@
-import { isRecord } from '../../showcase/boardStorage';
+import { isRecord } from '../../isRecord';
 import type { BoardBackground, FitProblem, GridSize } from '../../showcase/showcaseTypes';
 
 // Board settings and their saved form: defaults, allowed values, and the keys each panel section resets.

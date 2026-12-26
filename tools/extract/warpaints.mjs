@@ -7,7 +7,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { loadRoot, parseContainer, decodeType, DEF_TYPE } from '../lib/proto.mjs';
@@ -21,6 +20,7 @@ import {
 } from '../lib/items-game.mjs';
 import { listVPK, TEXTURES_VPK, MISC_VPK, TF_DIR } from '../lib/vpk.mjs';
 import { buildBundle } from '../lib/recipe-pack.mjs';
+import { PUBLIC_DATA, ROOT, STAGING } from '../lib/paths.mjs';
 import { extractInventoryIcons, generatePaintIcons, pickPaintIconRef } from './icons.mjs';
 import { resolveWeaponMaterials } from './materials.mjs';
 import {
@@ -29,11 +29,6 @@ import {
 import { extractAndDecodeTextures } from './textures.mjs';
 import { verifyExtraction } from './verify.mjs';
 import { extractModelAttachment } from './attachments.mjs';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(__dirname, '..', '..');
-const STAGING = path.join(ROOT, 'staging');
-const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
 
 const TF = `${TF_DIR}/tf`;
 const VPD = `${TF}/scripts/protodefs/proto_defs.vpd`;

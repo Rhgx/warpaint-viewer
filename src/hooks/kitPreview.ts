@@ -36,7 +36,7 @@ export async function openKitPreviewSource(
   ]);
   const source = takeIdleSource() ?? createProtoDefSource();
   try {
-    const index = await source.openJsonFragments(base, serializeProtoDefKitBundlePreview(bundle).fragments, {
+    const index = await source.openJsonFragments(base, serializeProtoDefKitBundlePreview(bundle), {
       weaponsByItemDef: weapons,
       builtInIds,
       computeTeamFlags: false,

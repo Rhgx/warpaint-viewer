@@ -112,7 +112,7 @@ void main() {
 }
 `;
 
-export function createSheenMaterial(assets: SheenAssets, side: THREE.Side): THREE.ShaderMaterial {
+export function createSheenMaterial(assets: SheenAssets): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uSheenModelTransform: { value: new THREE.Matrix4() },
@@ -130,7 +130,6 @@ export function createSheenMaterial(assets: SheenAssets, side: THREE.Side): THRE
     fragmentShader: SHEEN_FRAGMENT,
     transparent: true,
     depthWrite: false,
-    side,
   });
 }
 

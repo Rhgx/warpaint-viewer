@@ -4,7 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 import { kvGet } from '../lib/kv.mjs';
-import { decodeVTF } from '../lib/vtf.mjs';
+import { decodeVTF } from '../lib/vtf-core.mjs';
 import { extractBatch, listVPK, TEXTURES_VPK } from '../lib/vpk.mjs';
 import { sha1 } from './state.mjs';
 

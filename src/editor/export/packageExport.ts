@@ -7,6 +7,8 @@ import { decodeBaseContainer } from '../../protodefs/decodeContainer';
 import {
   classifyProtoDefFragment,
   headerDefindex,
+  MAX_FRAGMENT_BYTES,
+  MAX_FRAGMENT_ENTRIES,
   normalizeProtoDefFragments,
   renumberDefindexes,
   SYNTHETIC_DEFINDEX_BASE,
@@ -17,9 +19,6 @@ import { PACKAGE_PROTO_DEFS_PATH } from '../../protodefs/types';
 import type { SourcePackage } from '../../source/contracts';
 import type { DefinitionExportResult } from './definitionExport';
 import { kitMessages, serializeProtoDefKitBundle, type KitMessage } from './jsonExport';
-
-const MAX_FRAGMENT_ENTRIES = 128;
-const MAX_FRAGMENT_BYTES = 8 * 1024 * 1024;
 
 export interface ExportEditedPackageOptions {
   package?: SourcePackage | null;
@@ -119,13 +118,13 @@ export async function exportEditedPackage(
     replacements.set(PACKAGE_PROTO_DEFS_PATH, result.bytes);
   } else if (pkg) {
     const packaged = await readPackageFragments(pkg);
-    for (const fragment of serializeProtoDefKitBundle(bundleForPackage(bundle, packaged), options).fragments) {
+    for (const fragment of serializeProtoDefKitBundle(bundleForPackage(bundle, packaged), options.name)) {
       const replaced = packaged.filter(({ kind, value }) => kind === fragment.kind && headerDefindex(value) === fragment.defindex);
       for (const { name } of replaced) replacements.set(name, fragment.text);
       if (replaced.length === 0) added.set(freePath(pkg, `definitions/${fragment.name}`), fragment.text);
     }
   } else {
-    for (const fragment of serializeProtoDefKitBundle(bundle, options).fragments) added.set(`definitions/${fragment.name}`, fragment.text);
+    for (const fragment of serializeProtoDefKitBundle(bundle, options.name)) added.set(`definitions/${fragment.name}`, fragment.text);
   }
 
   const writer = new ZipWriter(new BlobWriter('application/zip'));

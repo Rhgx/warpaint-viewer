@@ -3,12 +3,9 @@
 // three.js GLTFLoader load. Usage: node tools/models/check.mjs [glbPath...] (default: every .glb in public/data/models)
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { readGLB } from './lib/glb.mjs';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.resolve(__dirname, '..', '..');
+import { ROOT } from '../lib/paths.mjs';
 
 // Melee weapons authored blade-up along +Y (verified against MDL data). Other elongated
 // models must lie horizontal, barrels along +Z.
@@ -156,7 +153,7 @@ async function check(glbPath) {
 async function main() {
   let files = process.argv.slice(2);
   if (files.length === 0) {
-    const dir = path.join(REPO, 'public/data/models');
+    const dir = path.join(ROOT, 'public/data/models');
     files = fs.readdirSync(dir)
       .filter((f) => f.endsWith('.glb'))
       .sort()
@@ -164,7 +161,7 @@ async function main() {
   }
   let allPass = true;
   for (const f of files) {
-    const ok = await check(path.resolve(REPO, f));
+    const ok = await check(path.resolve(ROOT, f));
     allPass = allPass && ok;
   }
   console.log(`\n${allPass ? 'ALL PASS' : 'SOME FAILED'}`);

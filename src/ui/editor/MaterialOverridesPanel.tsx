@@ -132,10 +132,6 @@ export function MaterialOverridesPanel({
           placeholder="Filter weapons..."
           label="Filter material override weapons"
           disabled={disabled}
-          // SearchField clears on Escape. Marked handled, so that the same key does not also close the drawer.
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && query) event.preventDefault();
-          }}
         />
         <span className="text-11 whitespace-nowrap text-dim">
           {visibleWeapons.length} {visibleWeapons.length === 1 ? 'weapon' : 'weapons'}

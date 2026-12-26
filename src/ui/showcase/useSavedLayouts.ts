@@ -4,6 +4,7 @@ import type { ShowcaseBoard } from '../../showcase/ShowcaseBoard';
 import type { AppliedLayout, BoardEditSideEffect, ShowcaseItem } from '../../showcase/showcaseTypes';
 import { downloadBlob } from '../common/download';
 import { formatSize } from '../common/formatSize';
+import { plural } from '../common/plural';
 import { isLayoutFileName, LAYOUT_FILE_EXTENSION } from '../../showcase/boardFileName';
 import { LayoutFileError, layoutFileName, pictureIndex, readLayoutFile, writeLayoutFile, type SharedLayout } from './layoutFile';
 import {
@@ -89,8 +90,6 @@ function uniqueName(base: string, slots: LayoutSlots, index: number): string {
 
 /** A board with no name of its own goes by the paint it shows. */
 const paintName = (items: readonly ShowcaseItem[]) => items.find((item) => !item.image)?.paint.kitName ?? 'Showcase board';
-
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 const atIndex = (slots: LayoutSlots, index: number, slot: LayoutSlot | null): LayoutSlots => slots.map((entry, at) => (at === index ? slot : entry));
 

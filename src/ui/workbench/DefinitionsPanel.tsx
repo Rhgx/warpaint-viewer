@@ -20,6 +20,7 @@ import type {
 import { PROTO_DEFS_ACCEPT } from '../../protodefs/types';
 import { useArmedConfirm } from '../../hooks/useArmedConfirm';
 import { Control, SelectField } from '../common/controls';
+import { plural } from '../common/plural';
 import { Button, FileButton } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { EmptyState } from '../primitives/EmptyState';
@@ -33,10 +34,6 @@ const CREATE_ACTIONS = 'flex flex-none items-center justify-end gap-1.5 border-t
 const CREATE_SUMMARY = 'm-0 -mt-0.5 text-10 leading-normal text-dim';
 const DIAGNOSTICS_GUTTER = 'flex-none not-empty:mx-3 not-empty:mt-2.5';
 const STATUS = 'flex flex-[1_0_auto] items-center justify-center gap-2 text-11 text-dim';
-
-function plural(count: number, noun: string): string {
-  return `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
-}
 
 // custom_uv is the only stock template without texture layers, so its bare name says little.
 function templateLabel(template: OperationTemplateInfo): string {
@@ -527,10 +524,6 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
           value={filter}
           onChange={setFilter}
           placeholder="Filter definitions..."
-          // SearchField clears on Escape. Marked handled, so that the same key does not also close the drawer.
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && filter) event.preventDefault();
-          }}
         />
         <span className="min-w-0 truncate text-10.5 font-[650] text-text" title={fileName}>
           {fileName}

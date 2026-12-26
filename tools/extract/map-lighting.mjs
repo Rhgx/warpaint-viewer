@@ -9,14 +9,13 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { decodeVTFCubemap } from '../lib/vtf.mjs';
+import { decodeVTFCubemap } from '../lib/vtf-core.mjs';
 import { encodePNG } from '../lib/png.mjs';
 import { TF_DIR as TF2_DIR } from '../lib/vpk.mjs';
 import { sampleBspAmbientCube, sampleBspLocalLights } from '../lib/bsp-lighting.mjs';
 import { readBspPak, readBspPakEntry } from '../lib/bsp-pak.mjs';
+import { ROOT } from '../lib/paths.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BSPSOURCE = process.env.BSPSOURCE_HOME || 'C:/Users/TR/Desktop/BSPSource';
 const TF_DIR = path.join(TF2_DIR, 'tf');
 const VMF_DIR = path.join(ROOT, '.tmp', 'map-lighting', 'vmf');

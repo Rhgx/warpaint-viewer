@@ -6,7 +6,6 @@ import type { RecipeNode } from '../compositor/types';
 import type { DataSource } from '../data/loader';
 import type { PaintkitEntry } from '../data/types';
 import type { ControlsState } from '../viewer/controls';
-import type { WarpaintAssetOverrides } from '../workbench/types';
 import { isCustomKitId } from '../protodefs/types';
 import { stickerSpecularRef } from '../workbench/assetSlots';
 import { requestIdle } from './idle';
@@ -175,7 +174,6 @@ interface UseComposedPaintOptions {
   selectedAssetKey: string;
   loadedAssetKey: string;
   state: ControlsState;
-  assetOverrides: WarpaintAssetOverrides;
   packageGeneration: number;
   definitionGeneration: number;
   retryToken: number;
@@ -210,7 +208,6 @@ export function useComposedPaint({
   selectedAssetKey,
   loadedAssetKey,
   state,
-  assetOverrides,
   packageGeneration,
   definitionGeneration,
   retryToken,
@@ -266,7 +263,7 @@ export function useComposedPaint({
     };
 
     const overrideFingerprint = textureOverridesFingerprint(activeTextureOverrides);
-    const requestKey = `${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|definition:${definitionGeneration}|overrides:${overrideFingerprint}|interactive:${interactive ? interactiveKey : '0'}`;
+    const requestKey = `${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|package:${packageGeneration}|definition:${definitionGeneration}|overrides:${overrideFingerprint}|interactive:${interactive ? interactiveKey : '0'}`;
     if (requestKey === lastRequestKeyRef.current) {
       // A consumer that activates after the texture was accepted (opening Transform
       // from Parts) replays the retained result instead of recomposing.
@@ -359,7 +356,7 @@ export function useComposedPaint({
         return;
       }
       const recipe = applyTextureOverrides(sourceRecipe, activeTextureOverrides);
-      const composeKey = `${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(recipe)}|interactive:${interactive ? interactiveKey : '0'}`;
+      const composeKey = `${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|package:${packageGeneration}|recipe:${recipeFingerprint(recipe)}|interactive:${interactive ? interactiveKey : '0'}`;
 
       const cached = composeCacheRef.current.get(composeKey);
       if (cached) {
@@ -430,7 +427,7 @@ export function useComposedPaint({
           if (stale()) return;
           const variantRecipe = await resolveRecipe(selectedKit, state.weaponKey, variant.team, variant.wear);
           if (!variantRecipe || cancelled) return;
-          const key = `${selectedKit.id}|${state.weaponKey}|${variant.team}|${variant.wear}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(variantRecipe)}|interactive:0`;
+          const key = `${selectedKit.id}|${state.weaponKey}|${variant.team}|${variant.wear}|${state.seed}|package:${packageGeneration}|recipe:${recipeFingerprint(variantRecipe)}|interactive:0`;
           if (composeCacheRef.current.has(key)) return;
           await comp.preload(variantRecipe, dimensions, waitForIdle, stale);
           if (stale()) return;
@@ -467,7 +464,7 @@ export function useComposedPaint({
       window.clearTimeout(badgeTimer);
       cancelPendingIdle?.();
     };
-  }, [canCompose, interactive, interactiveRecipe, interactiveKey, onVisibleResult, contextRestores, data, selectedKit, resolveRecipe, selectedAssetKey, state.weaponKey, state.team, state.wearIndex, state.seed, assetOverrides, packageGeneration, definitionGeneration, retryToken, activeTextureOverrides, advanceBoot, compositorRef, viewerRef, transientTextureErrorCountRef, setError, onLoadProblem, onLoadRecovered, lastResultRef, uncachedResultRef, composeCacheRef, lastComposeKeyRef, lastRequestKeyRef, firstPaintLoggedRef]);
+  }, [canCompose, interactive, interactiveRecipe, interactiveKey, onVisibleResult, contextRestores, data, selectedKit, resolveRecipe, selectedAssetKey, state.weaponKey, state.team, state.wearIndex, state.seed, packageGeneration, definitionGeneration, retryToken, activeTextureOverrides, advanceBoot, compositorRef, viewerRef, transientTextureErrorCountRef, setError, onLoadProblem, onLoadRecovered, lastResultRef, uncachedResultRef, composeCacheRef, lastComposeKeyRef, lastRequestKeyRef, firstPaintLoggedRef]);
 
   return { composing, visibleDefinitionGeneration };
 }

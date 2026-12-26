@@ -100,7 +100,7 @@ test('a Killer Bee wear 0 edit changes and previews only that wear', () => {
     assert.equal(edited.operations[wear], bundle.operations[wear], `wear ${wear} should be the same object`);
   }
 
-  const rebuilt = decodeProtoDefsFromJson(baseBytes, serializeProtoDefKitBundle(edited).fragments, options);
+  const rebuilt = decodeProtoDefsFromJson(baseBytes, serializeProtoDefKitBundle(edited), options);
   const recipe = (decoded: typeof full, wear: number) => resolveKitRecipe(decoded, KILLER_BEE, SCATTERGUN, 'red', wear);
   assert.notDeepEqual(recipe(rebuilt, 0), recipe(full, 0), 'wear 0 should show the edit');
   for (let wear = 1; wear < 5; wear += 1) {

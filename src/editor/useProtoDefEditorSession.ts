@@ -37,11 +37,7 @@ import {
 import { resetTextureTransform, type TextureTransformReset } from './transform/weaponOverrides';
 import { setWeaponMaterialOverrides, type WeaponMaterialUpdate } from './materials/materialMutations';
 import { SnapshotHistory } from './history';
-import {
-  serializeProtoDefKitBundle,
-  type ProtoDefKitBundleJsonExport,
-  type SerializeProtoDefKitOptions,
-} from './export/jsonExport';
+import { serializeProtoDefKitBundle } from './export/jsonExport';
 import {
   activeOperationIndex,
   applyBundleEdit,
@@ -52,12 +48,9 @@ import {
   type KitViewerScope,
 } from './kitBundle';
 import type { ProtoDefKitBundle, ProtoDefKitMessages } from '../protodefs/types';
-import {
-  graphToOperation,
-  validateOperationGraph,
-  type OperationGraph,
-} from './graph';
-import { isRecordValue, varDefList } from './graph/graphBoundary';
+import { graphToOperation, type OperationGraph } from './graph';
+import { varDefList } from './graph/graphBoundary';
+import { isRecord } from '../isRecord';
 import type { OperationMsg } from '../protodefs/messages';
 
 /** Fetches one imported kit's bundle by its catalog id. */
@@ -86,7 +79,7 @@ function errorMessage(cause: unknown): string {
 }
 
 function isOperationMessage(value: Record<string, unknown>): value is Record<string, unknown> & OperationMsg {
-  return isRecordValue(value.header) && typeof value.header.defindex === 'number';
+  return isRecord(value.header) && typeof value.header.defindex === 'number';
 }
 
 /**
@@ -310,15 +303,11 @@ export function useProtoDefEditorSession({
     applyEdit((prior) => setWeaponMaterialOverrides(prior, updates))
   ), [applyEdit]);
 
+  /** Expects a graph that passed validateOperationGraph. */
   const replaceOperationGraph = useCallback((graph: OperationGraph): boolean => {
     const prior = bundleRef.current;
     if (!prior) {
       setError('Load an imported definition before editing it.');
-      return false;
-    }
-    const validation = validateOperationGraph(graph);
-    if (!validation.valid) {
-      setError(validation.diagnostics.map((diagnostic) => diagnostic.message).join(' '));
       return false;
     }
     const index = activeOperationIndex(prior, scopeRef.current);
@@ -350,7 +339,7 @@ export function useProtoDefEditorSession({
   const setDefinitionVariable = useCallback((name: string, value: string): boolean => applyEdit((prior) => {
     // Edited in place in a clone, so the authored Many<T> shape and every other entry stay as they were.
     const definition = structuredClone(prior.definition);
-    const declared = isRecordValue(definition.header) ? varDefList(definition.header.variables) : [];
+    const declared = isRecord(definition.header) ? varDefList(definition.header.variables) : [];
     const variable = declared.find((entry) => entry.name === name);
     if (!variable) throw new Error(`Variable “${name}” is not declared by this paint kit.`);
     variable.value = value;
@@ -456,14 +445,14 @@ export function useProtoDefEditorSession({
   /** Reloads the source kit, unless there are unsaved edits. */
   const reload = useCallback(() => load(false), [load]);
 
-  const serialize = useCallback((options: SerializeProtoDefKitOptions = {}): ProtoDefKitBundleJsonExport | null => {
+  const serialize = useCallback((name?: string) => {
     const working = bundleRef.current;
     if (!working) {
       setError('Load an imported definition before exporting it.');
       return null;
     }
     try {
-      const result = serializeProtoDefKitBundle(working, options);
+      const result = serializeProtoDefKitBundle(working, name);
       setError(null);
       return result;
     } catch (cause) {

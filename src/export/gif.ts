@@ -4,6 +4,7 @@
 // entries it never uses, so stable colours stay exact. Each frame after the first covers only
 // its changed rectangle. Index 255 is transparent both for "unchanged" and for empty pixels.
 import { concat } from '../source/png';
+import { srgbByteToLinear } from '../srgb';
 
 const TRANSPARENT = 255;
 const MAX_COLORS = 255; // index 255 is reserved for "unchanged since last frame"
@@ -23,20 +24,15 @@ const POOR_FIT_MIN_PIXELS = 32;
 /** Refitting fewer spare entries than this is not worth a local palette. */
 const MIN_SPARE_ENTRIES = 16;
 
-function srgbToLinear(c: number): number {
-  const v = c / 255;
-  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-}
-
 function linearToSrgb(v: number): number {
   const c = v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
   return Math.min(255, Math.max(0, Math.round(c * 255)));
 }
 
 function toOklab(r: number, g: number, b: number, out: Float64Array, i: number) {
-  const lr = srgbToLinear(r);
-  const lg = srgbToLinear(g);
-  const lb = srgbToLinear(b);
+  const lr = srgbByteToLinear(r);
+  const lg = srgbByteToLinear(g);
+  const lb = srgbByteToLinear(b);
   const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
   const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
   const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);

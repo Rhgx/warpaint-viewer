@@ -169,7 +169,7 @@ export class BoardPaints {
 
   /** The scroll stays at time zero: the board draws on demand and exports one frame. */
   #addEmissive(runtime: ItemRuntime, source: WeaponMaterial, strength: number, base: THREE.Texture, flow: THREE.Texture | null, mask: THREE.Texture | null): void {
-    const material = createEmissiveMaterial(runtime.material.side);
+    const material = createEmissiveMaterial();
     material.clippingPlanes = runtime.material.clippingPlanes;
     const { uniforms } = material;
     uniforms.uEmissiveCoverage.value = 1;

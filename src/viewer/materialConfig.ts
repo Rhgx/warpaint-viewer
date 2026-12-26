@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { WeaponMaterial } from '../data/types';
 
+/** Scope lenses have a material of their own and take no paint. */
+export const LENS_MATERIAL_NAME = /(?:^|_)lens(?:$|_)/i;
+
 export function createTf2Uniforms() {
   return {
     uTf2PhongEnabled: { value: 0 }, uTf2BaseAlphaPhongMask: { value: 0 },

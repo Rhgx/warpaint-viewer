@@ -16,7 +16,7 @@ import {
 } from './localization';
 import { spliceProtoDefBundle } from './protoWrite';
 import type { SpliceMode } from './protoWrite';
-import type { ExportExtraFile } from './bundle';
+import type { VpkFileEntry } from './vpkWrite';
 
 export interface DefinitionsBuildOptions {
   /** A complete proto_defs container to splice into. */
@@ -36,7 +36,7 @@ export interface DefinitionsBuildOptions {
 }
 
 export interface DefinitionsBuildResult {
-  files: ExportExtraFile[];
+  files: VpkFileEntry[];
   warnings: string[];
 }
 
@@ -48,7 +48,7 @@ export function buildDefinitionFiles(options: DefinitionsBuildOptions): Definiti
     targetDefindex: options.targetDefindex,
   });
 
-  const files: ExportExtraFile[] = [{ path: PACKAGE_PROTO_DEFS_PATH, data: spliced.bytes }];
+  const files: VpkFileEntry[] = [{ path: PACKAGE_PROTO_DEFS_PATH, data: spliced.bytes }];
   const warnings: string[] = [];
 
   const name = options.name?.trim();

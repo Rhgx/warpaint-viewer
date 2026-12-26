@@ -17,7 +17,7 @@ import { CUSTOM_LIGHTING_ID } from '../../viewer/lighting/customLightingModel';
 import { LightingRigSummary } from '../lighting/LightingRigSummary';
 import { DEFAULT_KILLS, supportsStatClock, type StatClockSetting } from '../../data/statClock';
 import { StatClockFields } from '../common/StatClockFields';
-import { TURNTABLE_FORMATS, turntablePlaybackFps } from '../../export/turntableFormats';
+import { TURNTABLE_FORMATS, turntableFrameCount, turntablePlaybackFps } from '../../export/turntableFormats';
 import { matchesMobileLayout, TOUCH_ONLY_DEVICE } from '../../device';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
@@ -229,7 +229,7 @@ export const Inspector = memo(function Inspector({
     secondaryColor: p.id === 'team_shine' ? rgbCss(p.blu) : null,
   }));
 
-  // First Person can only capture images, regardless of the stored format.
+  // First Person renders a live view, not the inspect pose an animated turntable needs, so it can only capture images.
   const captureFormat = firstPersonActive ? 'image' : state.captureFormat;
 
   const profile = state.turntableProfiles[state.turntableFormat];
@@ -237,7 +237,7 @@ export const Inspector = memo(function Inspector({
   const patchProfile = <K extends keyof TurntableProfile,>(key: K, value: TurntableProfile[K]) =>
     onChange({ turntableProfiles: { ...state.turntableProfiles, [state.turntableFormat]: { ...profile, [key]: value } } });
 
-  const turntableFrames = Math.max(2, Math.round(TURNTABLE_SECONDS * turntablePlaybackFps(state.turntableFormat, profile.fps)));
+  const turntableFrames = turntableFrameCount(TURNTABLE_SECONDS, turntablePlaybackFps(state.turntableFormat, profile.fps));
   const turntableEstimatedBytes = formatInfo.estimateBytes(profile, turntableFrames, TURNTABLE_SECONDS);
   const turntableOverDiscordLimit = turntableEstimatedBytes > 10 * 1024 * 1024;
   const turntableEstimatedMb = (turntableEstimatedBytes / (1024 * 1024)).toFixed(1);
@@ -375,7 +375,6 @@ export const Inspector = memo(function Inspector({
       )}
 
       <InspectorSection title="Capture" icon={Aperture} defaultOpen={!compact}>
-        {/* First Person renders a live view, not the inspect pose an animated turntable needs, so it can only capture images. */}
         {!firstPersonActive && (
           <Control group label="Output">
             <ToggleGroup

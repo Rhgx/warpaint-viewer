@@ -21,7 +21,9 @@ export interface NormalizedProtoDefFragment {
 
 // Generous next to real packs (the largest sample is about 250 KB). This bounds
 // hostile input without rejecting anything a modder would paste.
-const MAX_FRAGMENT_BYTES = 8 * 1024 * 1024;
+export const MAX_FRAGMENT_BYTES = 8 * 1024 * 1024;
+/** How many fragments a scan of one package keeps. */
+export const MAX_FRAGMENT_ENTRIES = 128;
 
 // Placeholder tokens get ids up here, far above any real defindex, so a synthetic id
 // can never collide with a real one and stays recognisable in logs.

@@ -2,7 +2,6 @@ import type { RecipeNode } from '../compositor/types';
 import type { TextureLink } from './textureLink';
 
 export interface WarpaintAssetOverrides {
-  revision: number;
   assets: Record<string, WarpaintAssetState>;
 }
 

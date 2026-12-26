@@ -9,14 +9,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { kvGet } from '../lib/kv.mjs';
 import { readItemsGameKV, indexItemsByName, paintkitIndexOf } from '../lib/items-game.mjs';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(__dirname, '..', '..');
-const PUBLIC_DATA = path.join(ROOT, 'public', 'data');
+import { PUBLIC_DATA } from '../lib/paths.mjs';
 
 // items_game rarity tier name -> war paint grade (see Rarity_*_Weapon loc tokens).
 const TIER_TO_GRADE = {

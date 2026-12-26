@@ -3,14 +3,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Compositor } from '../../compositor/compositor';
 import type { DataSource } from '../../data/loader';
 import type { PaintkitEntry } from '../../data/types';
+import { isRecord } from '../../isRecord';
 import type { VarDefMsg } from '../../protodefs/messages';
 import { isSupportedTexturePath } from '../../source/paths';
 import type { SourceTextureProvider } from '../../source/provider';
 import { downloadBlob } from '../../ui/common/download';
 import type {
   OperationGraphEditorChange,
+  OperationGraphEditorProps,
   OperationGraphExportFormat,
-} from '../../ui/editor/OperationGraphEditor';
+} from '../../ui/editor/operationGraphTypes';
 import type { GraphComboboxOption, GraphVariableOption } from '../../ui/editor/operationGraphFieldValues';
 import type { ControlsState } from '../../viewer/controls';
 import {
@@ -40,18 +42,13 @@ import {
   boundOperationGraphVariable,
   graphNodeOperationPath,
   graphTextureRef,
-  isRecordValue,
   operationGraphTextureRefs,
   operationMessageForGraph,
   varDefList,
 } from './graphBoundary';
 import type { EditorCore } from '../useEditorCore';
 import type { EditorLayers } from '../layers/useEditorLayers';
-import type { WorkbenchEditorProps } from '../layers/usePartsEditor';
 import type { StickerEditor } from '../sticker/useStickerEditor';
-
-/** The graph slice of the workbench editor props. */
-type GraphEditorProps = NonNullable<WorkbenchEditorProps['graph']>;
 
 /** Compares stage paths. A lone operation_node may be a bare object, which graph paths index as 0 and discovery paths do not. */
 function samePath(left: readonly string[], right: readonly string[]): boolean {
@@ -166,7 +163,7 @@ export function useOperationGraphEditor({
     for (const variable of varDefList(operationGraph?.operationSnapshot?.header.variables)) {
       push(variable, 'This operation');
     }
-    const definitionHeader = editorCurrent && isRecordValue(editorCurrent.definition.header)
+    const definitionHeader = editorCurrent && isRecord(editorCurrent.definition.header)
       ? editorCurrent.definition.header
       : undefined;
     for (const variable of varDefList(definitionHeader?.variables)) push(variable, 'This paint kit');
@@ -464,9 +461,7 @@ export function useOperationGraphEditor({
       setEditorTool('paint');
       return;
     }
-    const targetIndex = transformDiscovery?.targets.findIndex((target) => (
-      target !== null && samePath(target.target.stagePath, stagePath)
-    )) ?? -1;
+    const targetIndex = transformDiscovery?.targets.findIndex((target) => samePath(target.target.stagePath, stagePath)) ?? -1;
     openSelector(targetIndex, 'transform');
   };
 
@@ -486,7 +481,7 @@ export function useOperationGraphEditor({
     setEditorTool('sticker');
   };
 
-  const graphEditorProps: GraphEditorProps | undefined = operationGraph ? {
+  const graphEditorProps: OperationGraphEditorProps | undefined = operationGraph ? {
     graph: operationGraph,
     // Deleting a stage or undoing its edit can leave a selection that names no node.
     selectedNodeId: operationGraph.nodes.find((node) => node.id === selectedOperationGraphNodeId)?.id,
