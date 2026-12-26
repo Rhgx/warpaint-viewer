@@ -8,6 +8,7 @@ import {
   sourceTextureCandidates,
   sourceTextureIdentity,
 } from './paths';
+import { endVtfAtEdges, vtfRepeats } from './repeatingStickers';
 import { readPackageWeaponMaterial, type PackageMaterial } from './vmt';
 import { encodeRgbaPng } from './png';
 import { opaqueRgbaThumbnail, SOURCE_THUMBNAIL_SIDE } from './thumbnail';
@@ -36,7 +37,12 @@ interface PackageBinding {
 /** A single lazy Source-package layer over the normal built-in URL resolver. */
 export class SourceTextureProvider {
   #package: SourcePackage | null = null;
+  /** The mounted package as the archive holds it; #package can change its stickers. */
+  #original: SourcePackage | null = null;
+  #endedPaths = new Set<string>();
+  #repeats = new Map<string, Promise<boolean>>();
   #generation = 0;
+  #mounts = 0;
   #urls = new Map<string, string>();
   #metadata = new Map<string, Partial<TextureMetadata>>();
   #thumbnailUrls = new Map<string, string>();
@@ -69,6 +75,8 @@ export class SourceTextureProvider {
   }
 
   get generation(): number { return this.#generation; }
+  /** Counts packages only, where `generation` also counts changes to the mounted one. */
+  get mounts(): number { return this.#mounts; }
   get package(): SourcePackage | null { return this.#package; }
 
   snapshot(): SourceTextureProviderSnapshot {
@@ -90,9 +98,10 @@ export class SourceTextureProvider {
   }
 
   mount(next: SourcePackage, diagnostics: readonly SourceDiagnostic[] = []): void {
-    const previous = this.#package;
+    const previous = this.#original;
     this.#generation += 1;
-    this.#package = next;
+    this.#mounts += 1;
+    this.#setOriginal(next);
     this.#diagnostics = [...diagnostics];
     this.#clearTransientState();
     previous?.dispose();
@@ -100,13 +109,57 @@ export class SourceTextureProvider {
   }
 
   unmount(): void {
-    const previous = this.#package;
+    const previous = this.#original;
     if (!previous) return;
     this.#generation += 1;
-    this.#package = null;
+    this.#mounts += 1;
+    this.#setOriginal(null);
     this.#diagnostics = [];
     this.#clearTransientState();
     previous.dispose();
+    this.#notifyImmediately();
+  }
+
+  #setOriginal(next: SourcePackage | null): void {
+    this.#original = next;
+    this.#package = next;
+    this.#endedPaths.clear();
+    this.#repeats.clear();
+  }
+
+  /** The package files behind these refs that TF2 repeats past their edges, whatever endAtEdges() changed. */
+  async repeatingPaths(refs: readonly string[]): Promise<string[]> {
+    const original = this.#original;
+    if (!original) return [];
+    const paths = [...new Set(refs.flatMap((ref) => this.packagePathFor(ref) ?? []))].filter((path) => path.endsWith('.vtf'));
+    const repeats = await Promise.all(paths.map((path) => {
+      let check = this.#repeats.get(path);
+      if (!check) this.#repeats.set(path, check = original.read(path).then(vtfRepeats, () => false));
+      return check;
+    }));
+    return paths.filter((_, index) => repeats[index]);
+  }
+
+  /** Makes these textures end at their edges for every reader of the package, exports included. Null undoes it. */
+  endAtEdges(paths: readonly string[] | null): void {
+    const original = this.#original;
+    if (!original || (paths ? paths.every((path) => this.#endedPaths.has(path)) : this.#endedPaths.size === 0)) return;
+    const ended = new Set(paths ? [...this.#endedPaths, ...paths] : []);
+    this.#endedPaths = ended;
+    this.#generation += 1;
+    this.#package = ended.size === 0 ? original : {
+      name: original.name,
+      format: original.format,
+      entries: original.entries,
+      rootIsMaterials: original.rootIsMaterials,
+      has: (path) => original.has(path),
+      read: async (path) => {
+        const bytes = await original.read(path);
+        return ended.has(path) ? endVtfAtEdges(bytes) : bytes;
+      },
+      dispose: () => original.dispose(),
+    };
+    this.#clearTransientState();
     this.#notifyImmediately();
   }
 

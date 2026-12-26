@@ -24,6 +24,7 @@ import { useContextRestores } from './useContextRestores';
 import { useMobileViewInset } from './useMobileViewInset';
 import { useAssetPreload } from './useAssetPreload';
 import { useKitSuggestion } from './useKitSuggestion';
+import { useStickerEdges } from './useStickerEdges';
 import { manualOverridesOf, useTextureOverrides } from './useTextureOverrides';
 import { collectPackageStickerSpecularOverrides } from '../workbench/assetSlots';
 import { useGuardedDefinitionsState } from './useGuardedDefinitionsState';
@@ -191,7 +192,7 @@ function MainApp() {
     });
   }, []);
 
-  const { provider: sourceProvider, sourcePackage, packageGeneration, suggestedPaintkitId } = useSourcePackage(
+  const { provider: sourceProvider, sourcePackage, packageGeneration, packageMount, suggestedPaintkitId } = useSourcePackage(
     data?.resolveTexture ?? ((ref) => ref),
     clearAssetOverrideCache,
     (ref) => !!data?.manifest.textures?.[ref] || isStockMaterialCubemap(ref),
@@ -358,12 +359,20 @@ function MainApp() {
     definitionsSuggestedKitId: definitions.suggestedKitId,
     definitionsGeneration: definitions.generation,
     suggestedPaintkitId,
-    packageGeneration,
+    packageMount,
     editorDirty,
     firstPersonActive,
     paintkits,
     setSelectedKitId,
     setState,
+  });
+  const stickerEdges = useStickerEdges({
+    data,
+    selectedKit,
+    resolveRecipe,
+    kitHasTeamTextures,
+    sourceProvider,
+    packageMount,
   });
   const { editorLoading, editorRecipes } = useWorkbenchRecipes({
     workbenchOpen,
@@ -579,7 +588,7 @@ function MainApp() {
   } = useWorkspace({
     definitions,
     sourcePackage,
-    packageGeneration,
+    packageMount,
     editorDraft,
     editorDirty,
     selectedKit,
@@ -789,6 +798,7 @@ function MainApp() {
             candidateKey={candidateKey}
             setAnsweredCandidateKey={setAnsweredCandidateKey}
             setWorkbenchTab={setWorkbenchTab}
+            stickerEdges={stickerEdges}
             hintDismissed={hintDismissed}
             setHintDismissed={setHintDismissed}
             firstPersonActive={firstPersonActive}
@@ -907,6 +917,7 @@ function MainApp() {
                   layerTransformLocked,
                 }}
                 sourcePackage={sourcePackage}
+                stickerEdges={stickerEdges}
                 resolvePackageTexture={resolvePackageTexture}
                 hasPackageTexture={(ref) => Boolean(sourceProvider.packagePathFor(ref))}
                 packageGeneration={packageGeneration}

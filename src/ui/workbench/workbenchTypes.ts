@@ -2,7 +2,7 @@ import type { TextureMetadata } from '../../data/types';
 import type { EditorDownloadFormat } from '../../editor/export/definitionExport';
 import type { EditorDraftState } from '../../editor/useEditorDraft';
 import type { CustomDefinitionsState } from '../../protodefs/types';
-import type { SourcePackageState } from '../../source/contracts';
+import type { SourcePackageState, StickerEdgesState } from '../../source/contracts';
 import type { WarpaintAssetOverrides, WearRecipe, WorkbenchTab } from '../../workbench/types';
 import type { ExportDefinitionsContext } from '../../workbench/exportTypes';
 import type { OperationGraphEditorProps } from '../editor/operationGraphTypes';
@@ -29,6 +29,7 @@ export type CustomWarpaintWorkbenchProps = {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   sourcePackage: SourcePackageState;
+  stickerEdges: StickerEdgesState | null;
   /** Async Source package resolver used only for the non-destructive preview. */
   resolvePackageTexture: (ref: string) => Promise<string>;
   /** Synchronous package membership check used for optional companion files. */

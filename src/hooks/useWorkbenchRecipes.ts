@@ -106,6 +106,24 @@ export function useWorkbenchRecipes({
   return { editorLoading, editorRecipes: loaded.recipes };
 }
 
+/** A paint's recipes for every weapon, team and wear it has. */
+export async function resolveKitRecipes(
+  kit: PaintkitEntry,
+  data: DataSource,
+  resolveRecipe: ResolveRecipe,
+  hasTeamTextures: boolean,
+): Promise<WearRecipe[]> {
+  const wearIndexes = kit.perWear ? data.manifest.wearLevels.map((_, index) => index) : [0];
+  const teams = hasTeamTextures ? (['red', 'blu'] as const) : (['red'] as const);
+  const recipes = await Promise.all(kit.weapons.flatMap((weapon) => teams.flatMap((team) => (
+    wearIndexes.map(async (wearIndex) => {
+      const recipe = await resolveRecipe(kit, weapon, team, wearIndex);
+      return recipe ? [{ wearIndex, recipe }] : [];
+    })
+  ))));
+  return recipes.flat();
+}
+
 interface UseExportDefinitionsOptions {
   data: DataSource | null;
   selectedKit: PaintkitEntry | null;
@@ -163,15 +181,8 @@ export function useExportDefinitions({
       packageFiles: async () => {
         if (!pkg) return { files: [], failed: [] };
         // The pack paints every weapon, so it needs the textures of all of them, not only the one shown.
-        const wearIndexes = selectedKit?.perWear ? (data?.manifest.wearLevels ?? []).map((_, index) => index) : [0];
-        const teams = kitHasTeamTextures ? (['red', 'blu'] as const) : (['red'] as const);
-        const resolved = selectedKit ? await Promise.all(selectedKit.weapons.flatMap((weapon) => teams.flatMap((team) => (
-          wearIndexes.map(async (wearIndex) => {
-            const recipe = await resolveRecipe(selectedKit, weapon, team, wearIndex);
-            return recipe ? [{ wearIndex, recipe }] : [];
-          })
-        )))) : [];
-        const { stickerRefs, supplied } = suppliedFor([...editorRecipes, ...resolved.flat()]);
+        const everyRecipe = data && selectedKit ? await resolveKitRecipes(selectedKit, data, resolveRecipe, kitHasTeamTextures) : [];
+        const { stickerRefs, supplied } = suppliedFor([...editorRecipes, ...everyRecipe]);
         const { collectPackageFiles } = await import('../export/bundle');
         // Hand-replaced files win over the package copy, as in the viewer.
         const replaced = new Set(Object.keys(manualTextureOverrides).filter(hasExportPath).map(exportPathFor));

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SourceDiagnostic, SourcePackage, SourcePackageOpenResult, SourcePackageState, SourcePackageSummary } from '../source/contracts';
 import { isSupportedTexturePath, sourcePathExtension } from '../source/paths';
 import { SourceTextureProvider } from '../source/provider';
+import { NO_STICKER_EDGE_CHOICE, useStickerEdgeChoice } from '../source/repeatingStickers';
 import { useStableCallback } from './useStableCallback';
 import { AppError, appErrorDiagnostic, ERROR_CODES } from '../errors';
 import { WORKSHOP_ENABLED } from '../device';
@@ -186,6 +187,7 @@ export function useSourcePackage(
     importingRef.current = false;
     hookDiagnosticRef.current = null;
     setSuggestedPaintkitId(undefined);
+    useStickerEdgeChoice.setState(NO_STICKER_EDGE_CHOICE);
     provider.unmount();
     sync();
     void deleteCustomSourceFiles('package').catch(() => {
@@ -202,6 +204,7 @@ export function useSourcePackage(
   return {
     provider,
     packageGeneration: provider.generation,
+    packageMount: provider.mounts,
     suggestedPaintkitId,
     sourcePackage: useMemo<SourcePackageState>(() => ({ ...state, onImport, onRemove }), [state, onImport, onRemove]),
   };

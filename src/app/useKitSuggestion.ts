@@ -7,7 +7,7 @@ interface UseKitSuggestionOptions {
   definitionsSuggestedKitId: number | undefined;
   definitionsGeneration: number;
   suggestedPaintkitId: number | undefined;
-  packageGeneration: number;
+  packageMount: number;
   editorDirty: boolean;
   firstPersonActive: boolean;
   paintkits: PaintkitEntry[];
@@ -19,7 +19,7 @@ export function useKitSuggestion({
   definitionsSuggestedKitId,
   definitionsGeneration,
   suggestedPaintkitId,
-  packageGeneration,
+  packageMount,
   editorDirty,
   firstPersonActive,
   paintkits,
@@ -31,7 +31,7 @@ export function useKitSuggestion({
   // A later import re-applies its suggestion; a re-rendered catalog does not.
   const suggestionToken = definitionsSuggestedKitId !== undefined
     ? `defs:${definitionsGeneration}:${definitionsSuggestedKitId}`
-    : `pkg:${packageGeneration}:${suggestedPaintkitId}`;
+    : `pkg:${packageMount}:${suggestedPaintkitId}`;
   // Keep every handled token. When a later suggestion clears, an earlier one
   // must not select its paint a second time.
   const handledSuggestionsRef = useRef(new Set<string>());

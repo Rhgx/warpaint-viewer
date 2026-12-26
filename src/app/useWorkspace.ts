@@ -13,7 +13,7 @@ import type { useSourcePackage } from '../hooks/useSourcePackage';
 interface UseWorkspaceOptions {
   definitions: ReturnType<typeof useCustomDefinitions>;
   sourcePackage: ReturnType<typeof useSourcePackage>['sourcePackage'];
-  packageGeneration: number;
+  packageMount: number;
   editorDraft: Pick<ReturnType<typeof useEditorDraft>, 'status'>;
   editorDirty: boolean;
   selectedKit: PaintkitEntry | null;
@@ -27,7 +27,7 @@ interface UseWorkspaceOptions {
 export function useWorkspace({
   definitions,
   sourcePackage,
-  packageGeneration,
+  packageMount,
   editorDraft,
   editorDirty,
   selectedKit,
@@ -94,7 +94,7 @@ export function useWorkspace({
   // A mounted package often carries the definitions its textures need, but that tab sits behind a drawer.
   // Ask over the stage once per package; importing or dismissing answers it.
   const { packageCandidate } = definitions.state;
-  const candidateKey = packageCandidate ? `${packageGeneration}:${packageCandidate.path}` : '';
+  const candidateKey = packageCandidate ? `${packageMount}:${packageCandidate.path}` : '';
   const [answeredCandidateKey, setAnsweredCandidateKey] = useState('');
   const [seenGeneration, setSeenGeneration] = useState(0);
   if (seenGeneration !== definitions.generation) {

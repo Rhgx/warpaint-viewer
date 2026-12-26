@@ -10,7 +10,9 @@ import type { ControlsState } from '../viewer/controls';
 import { CUSTOM_LIGHTING_ID } from '../viewer/lighting/customLightingModel';
 import type { Viewer } from '../viewer/Viewer';
 import type { WorkbenchTab } from '../workbench/types';
+import type { StickerEdgesState } from '../source/contracts';
 import { DefinitionsPrompt } from '../ui/workbench/DefinitionsPrompt';
+import { StickerEdgesPrompt } from '../ui/workbench/StickerEdgesPrompt';
 import { LightingPanel } from '../ui/lighting/LightingPanel';
 import { CanvasHint } from '../ui/stage/CanvasHint';
 import { StageOverlay } from '../ui/stage/StageOverlay';
@@ -26,6 +28,7 @@ interface StageCanvasProps {
   candidateKey: ReturnType<typeof useWorkspace>['candidateKey'];
   setAnsweredCandidateKey: ReturnType<typeof useWorkspace>['setAnsweredCandidateKey'];
   setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>;
+  stickerEdges: StickerEdgesState | null;
   hintDismissed: boolean;
   setHintDismissed: Dispatch<SetStateAction<boolean>>;
   firstPersonActive: boolean;
@@ -68,6 +71,7 @@ export function StageCanvas({
   candidateKey,
   setAnsweredCandidateKey,
   setWorkbenchTab,
+  stickerEdges,
   hintDismissed,
   setHintDismissed,
   firstPersonActive,
@@ -101,10 +105,11 @@ export function StageCanvas({
   stickerTransformTool,
   groupAssignActive,
 }: StageCanvasProps) {
+  const askStickerEdges = !promptedCandidate && stickerEdges !== null && !stickerEdges.asked;
   return (
     <div
       className="relative min-h-0 flex-1 overflow-hidden bg-stage"
-      data-prompt={promptedCandidate ? '' : undefined}
+      data-prompt={promptedCandidate || askStickerEdges ? '' : undefined}
       data-editor-selecting={editorInteractionActive && editorSelectionHeld ? '' : undefined}
       data-model-part-picking={stickerPartPickingActive ? '' : undefined}
       {...canvasHandlers}
@@ -154,12 +159,12 @@ export function StageCanvas({
       )}
       {!editingMode && <SupportLink />}
       {firstPersonActive && (
-        // Takes the hint's slot and steps above the definitions prompt the same way. The side padding clears the
+        // Takes the hint's slot and steps above a prompt the same way. The side padding clears the
         // Support link, and the bar's contents answer to the width that is left. An open mobile panel covers it.
         <div
           ref={firstPersonBarSlot}
           data-slot="first-person-bar-slot"
-          className="@container pointer-events-none absolute inset-x-0 bottom-2.5 z-2 flex justify-center px-36 in-data-prompt:bottom-15.5 mobile:bottom-1 mobile:in-data-prompt:bottom-15.5 mobile:pr-[calc(10px+env(safe-area-inset-right))] mobile:pl-[calc(10px+env(safe-area-inset-left))] mobile:not-in-data-[mobile-panel=none]:invisible"
+          className="@container pointer-events-none absolute inset-x-0 bottom-2.5 z-2 flex justify-center px-36 in-data-prompt:bottom-15.5 mobile:bottom-1 mobile:in-data-prompt:bottom-23 mobile:pr-[calc(10px+env(safe-area-inset-right))] mobile:pl-[calc(10px+env(safe-area-inset-left))] mobile:not-in-data-[mobile-panel=none]:invisible"
         />
       )}
       {promptedCandidate && (
@@ -174,6 +179,7 @@ export function StageCanvas({
           onDismiss={() => setAnsweredCandidateKey(candidateKey)}
         />
       )}
+      {askStickerEdges && <StickerEdgesPrompt onEndedChange={stickerEdges.onEndedChange} />}
     </div>
   );
 }

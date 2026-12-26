@@ -87,6 +87,7 @@ export function CustomWarpaintWorkbench({
   resolveTexture,
   textureMetadata,
   sourcePackage,
+  stickerEdges,
   resolvePackageTexture,
   hasPackageTexture,
   packageGeneration,
@@ -652,7 +653,7 @@ export function CustomWarpaintWorkbench({
         {tab === 'package' && (
           <div className={PANEL} role="region" aria-label="Mounted archive">
             <Suspense fallback={<WorkbenchPanelFallback />}>
-              <SourcePackagePanel state={sourcePackage} />
+              <SourcePackagePanel state={sourcePackage} stickerEdges={stickerEdges} />
             </Suspense>
           </div>
         )}

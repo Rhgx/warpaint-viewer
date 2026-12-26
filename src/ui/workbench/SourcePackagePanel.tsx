@@ -4,17 +4,20 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+
 import { useArmedConfirm } from '../../hooks/useArmedConfirm';
 import { plural } from '../common/plural';
 import { Button, FileButton } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { InlineNotice } from '../primitives/Notice';
+import { Switch } from '../primitives/Switch';
 import { PATH_TEXT } from '../primitives/textStyles';
 import { DiagnosticsList } from './DiagnosticItem';
 import type {
   SourcePackageFormat,
   SourcePackageState,
   SourcePackageSummary,
+  StickerEdgesState,
 } from '../../source/contracts';
 
 const SOURCE_PACKAGE_ACCEPT = '.zip,.vpk';
@@ -57,7 +60,7 @@ function ImportPicker({
 }
 
 /** Package tab content for every state; import diagnostics show in all of them, since a failed import may mount nothing. */
-export function SourcePackagePanel({ state }: { state: SourcePackageState }) {
+export function SourcePackagePanel({ state, stickerEdges }: { state: SourcePackageState; stickerEdges: StickerEdgesState | null }) {
   const { status, summary, importingName, diagnostics, onRemove } = state;
   const [confirmRemove, armRemove] = useArmedConfirm();
   const hasProblems = diagnostics.some((diagnostic) => diagnostic.level !== 'info');
@@ -163,6 +166,14 @@ export function SourcePackagePanel({ state }: { state: SourcePackageState }) {
             ))
           )}
         </div>
+      )}
+
+      {status === 'mounted' && stickerEdges && (
+        <label className="mt-1.5 flex min-h-6.25 items-center gap-2 border-t border-border/70 pt-1.5">
+          <Switch checked={stickerEdges.ended} onChange={stickerEdges.onEndedChange} />
+          <span className="text-text">Stop stickers at their edges</span>
+          <span>TF2 repeats them otherwise. Applies to exports too.</span>
+        </label>
       )}
 
       <DiagnosticsList className="flex-none" diagnostics={diagnostics} />

@@ -100,3 +100,10 @@ export interface SourcePackageState {
   onImport: (files: File[]) => void;
   onRemove: () => void;
 }
+
+/** Present while the mounted package has stickers that TF2 repeats over a weapon. */
+export interface StickerEdgesState {
+  asked: boolean;
+  ended: boolean;
+  onEndedChange: (ended: boolean) => void;
+}
