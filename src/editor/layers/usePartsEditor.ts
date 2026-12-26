@@ -161,7 +161,6 @@ export function usePartsEditor({
   const [groupImageError, setGroupImageError] = useState<string | null>(null);
   const [requestedGroupTextureRef, setRequestedGroupTextureRef] = useState<string | null>(null);
   const groupImageCacheRef = useRef(new Map<string, Promise<RgbaImageDataLike>>());
-  const autoAlbedoAssignmentKeysRef = useRef(new Set<string>());
   const [editorAssignmentNotice, setEditorAssignmentNotice] = useState<string | null>(null);
   const [showLayerMap, setShowLayerMap] = useState(false);
   const [layerMapImages, setLayerMapImages] = useState(NO_LAYER_MAP_IMAGES);
@@ -216,7 +215,6 @@ export function usePartsEditor({
 
   useEffect(() => {
     groupImageCacheRef.current.clear();
-    autoAlbedoAssignmentKeysRef.current.clear();
   }, [editableKitId, state.weaponKey]);
   const activeGroupBuckets = useMemo(
     () => groupImage ? groupBucketsInImage(groupImage) : [],
@@ -255,20 +253,6 @@ export function usePartsEditor({
     }
     return labels;
   }, [activeGroupBuckets, displayedGroupRef, groupNamesReady]);
-  useEffect(() => {
-    if (!displayedGroupRef || !groupImage || editableKitId === null) return;
-    const assignmentKey = `${editableKitId}:${state.weaponKey}:${normalizeGroupTextureReference(displayedGroupRef)}`;
-    if (autoAlbedoAssignmentKeysRef.current.has(assignmentKey)) return;
-    const presentRawIds = new Set(activeGroupBuckets
-      .map(rawGroupIdForBucket)
-      .filter((groupId): groupId is number => groupId !== null));
-    const { groupIds, albedoTarget } = unassignedAlbedoParts(displayedGroupRef, groupAssignmentTargets);
-    const unassignedDefaults = groupIds.filter((groupId) => presentRawIds.has(groupId));
-    if (unassignedDefaults.length === 0 || !albedoTarget) return;
-    if (assignSessionGroups(albedoTarget, groupAssignmentTargets, unassignedDefaults)) {
-      autoAlbedoAssignmentKeysRef.current.add(assignmentKey);
-    }
-  }, [activeGroupBuckets, assignSessionGroups, displayedGroupRef, editableKitId, groupAssignmentTargets, groupImage, state.weaponKey]);
   // The parts board needs every part's owning layer, not only the active one, to show each chip's true state.
   const groupBucketLayerIndex = useMemo(() => {
     const map: Record<number, number> = {};
