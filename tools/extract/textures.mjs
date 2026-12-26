@@ -91,6 +91,8 @@ export async function extractAndDecodeTextures({
       metadata[item.pub] = sourceUnchanged ? previousMetadata[item.pub] : {
         width: header.width, height: header.height, mipCount: header.mipCount,
         ...header.sampling,
+        // Few textures have it, so the others leave it out of the manifest.
+        border: header.sampling.border || undefined,
       };
       hashes[item.pub] = hash;
       const image = sharp(decoded.rgba, { raw: { width: decoded.width, height: decoded.height, channels: 4 } });

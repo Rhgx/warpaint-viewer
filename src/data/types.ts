@@ -189,6 +189,8 @@ export interface TextureMetadata {
   anisotropic: boolean;
   noMip: boolean;
   noLod: boolean;
+  /** Transparent past its edges. Wins over the clamp flags. */
+  border?: boolean;
 }
 
 export type Team = 'red' | 'blu';

@@ -71,7 +71,8 @@ describe('VTF encoder', () => {
     expect(alphaHeader.flags & 0x2000).not.toBe(0);
 
     const sampling = parseVTFHeader(encodeVtf({ ...image, flags: { clampS: true, clampT: true, pointSample: true } })).sampling;
-    expect(sampling).toMatchObject({ clampS: true, clampT: true, pointSample: true, noMip: false });
+    expect(sampling).toMatchObject({ clampS: true, clampT: true, pointSample: true, noMip: false, border: false });
+    expect(parseVTFHeader(encodeVtf({ ...image, flags: { border: true } })).sampling.border).toBe(true);
     expect(parseVTFHeader(encodeVtf({ ...image, flags: { noMip: true } })).mipCount).toBe(1);
   });
 

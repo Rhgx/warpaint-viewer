@@ -15,6 +15,7 @@ export function createStickerPreviewMaterial(tf2Uniforms: Tf2Uniforms): THREE.Sh
       uStickerTl: tf2Uniforms.uTf2StickerTl,
       uStickerTr: tf2Uniforms.uTf2StickerTr,
       uStickerBl: tf2Uniforms.uTf2StickerBl,
+      uStickerBorder: tf2Uniforms.uTf2StickerBorder,
     },
     vertexShader: `
       varying vec2 vStickerUv;
@@ -34,6 +35,7 @@ export function createStickerPreviewMaterial(tf2Uniforms: Tf2Uniforms): THREE.Sh
       uniform vec2 uStickerTl;
       uniform vec2 uStickerTr;
       uniform vec2 uStickerBl;
+      uniform float uStickerBorder;
       varying vec2 vStickerUv;
 
       ${SAMPLE_STICKER}
@@ -56,7 +58,7 @@ export function createStickerPreviewMaterial(tf2Uniforms: Tf2Uniforms): THREE.Sh
         mat2 toSticker = inverse(axes);
         // Placed and wrapped as in vertexlit.ts.
         vec2 stickerUv = toSticker * (fract(vStickerUv) - uStickerTl);
-        vec4 mask = adjustGroupMask(sampleSticker(uStickerMap, stickerUv, toSticker * dFdx(vStickerUv), toSticker * dFdy(vStickerUv)));
+        vec4 mask = adjustGroupMask(sampleSticker(uStickerMap, stickerUv, toSticker * dFdx(vStickerUv), toSticker * dFdy(vStickerUv), uStickerBorder));
         if (mask.a <= 0.001) discard;
         float selectorBase = sRGBTransferEOTF(texture2D(uSelectorBase, vStickerUv)).r;
         float selector = mix(selectorBase, mask.r, mask.a);

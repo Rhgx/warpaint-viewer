@@ -22,6 +22,7 @@ const FLAG_ANISOTROPIC = 0x0010;
 const FLAG_NOMIP = 0x0100;
 const FLAG_NOLOD = 0x0200;
 const FLAG_EIGHTBITALPHA = 0x2000;
+const FLAG_BORDER = 0x20000000;
 
 /** VTF_LEGACY_RSRC_IMAGE, the high-resolution image data. */
 const RESOURCE_HIGH_RES = 0x30;
@@ -36,6 +37,7 @@ export interface VtfEncodeFlags {
   anisotropic?: boolean;
   noMip?: boolean;
   noLod?: boolean;
+  border?: boolean;
 }
 
 export interface VtfEncodeOptions {
@@ -138,6 +140,7 @@ function flagBits(flags: VtfEncodeFlags | undefined, eightBitAlpha: boolean): nu
   if (flags?.anisotropic) bits |= FLAG_ANISOTROPIC;
   if (flags?.noMip) bits |= FLAG_NOMIP;
   if (flags?.noLod) bits |= FLAG_NOLOD;
+  if (flags?.border) bits |= FLAG_BORDER;
   // EIGHTBITALPHA describes the pixels, so it is set from the data as vtex does.
   // ONEBITALPHA is never set: DXT1_ONEBITALPHA is not emitted.
   if (eightBitAlpha) bits |= FLAG_EIGHTBITALPHA;

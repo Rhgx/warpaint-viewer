@@ -167,6 +167,7 @@ export class Compositor {
         uDestTr: { value: new THREE.Vector2(1, 1) },
         uDestBl: { value: new THREE.Vector2(0, 0) },
         uStickerDetail: { value: 1 },
+        uStickerBorder: { value: 0 },
         uStickerBoxed: { value: 0 },
       },
     });
@@ -422,6 +423,7 @@ export class Compositor {
         (u.uDestTr.value as THREE.Vector2).fromArray(dest.tr);
         (u.uDestBl.value as THREE.Vector2).fromArray(dest.bl);
         u.uStickerDetail.value = Math.min(1, out.width / GAME_COMPOSITE_SIZE);
+        u.uStickerBorder.value = this.textures.samplingFor(node.base, true).border ? 1 : 0;
         u.uStickerBoxed.value = this.textures.isStandIn(sticker) ? 1 : 0;
         this.renderInto(out);
         if (base.target) this.renderTargets.release(base.target);

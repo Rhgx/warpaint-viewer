@@ -25,7 +25,7 @@ export function createTf2Uniforms() {
     uTf2DetailMode: { value: 0 }, uTf2DetailScale: { value: 4 },
     uTf2DetailFactor: { value: 1 }, uTf2DetailTint: { value: new THREE.Color(1, 1, 1) },
     uTf2DetailScroll: { value: new THREE.Vector2() },
-    uTf2StickerPreview: { value: 0 }, uTf2StickerHasSpec: { value: 0 },
+    uTf2StickerPreview: { value: 0 }, uTf2StickerHasSpec: { value: 0 }, uTf2StickerBorder: { value: 0 },
     uTf2StickerMap: { value: null as THREE.Texture | null },
     uTf2StickerSpecMap: { value: null as THREE.Texture | null },
     uTf2StickerTl: { value: new THREE.Vector2() },

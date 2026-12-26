@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
-import type { WebGLRenderer } from 'three';
+import { ClampToEdgeWrapping, RepeatWrapping, type WebGLRenderer } from 'three';
 import { TextureCache } from '../../../src/compositor/textureCache';
 
 afterEach(() => {
@@ -136,4 +136,12 @@ test('a sticker clamps when nothing says how to sample it, as the export writes 
   assert.deepEqual(cache.samplingFor('new', true), { clampS: true, clampT: true });
   assert.deepEqual(cache.samplingFor('new'), {});
   assert.deepEqual(cache.samplingFor('known', true), noClamp);
+});
+
+test('a texture with a transparent border does not repeat', async () => {
+  stubBitmapDecoding();
+  const cache = new TextureCache((ref) => ref, 100_000, {}, (ref) => ({ border: ref === 'bordered' }));
+  assert.equal((await cache.load('bordered')).wrapS, ClampToEdgeWrapping);
+  assert.equal((await cache.load('plain')).wrapS, RepeatWrapping);
+  cache.dispose();
 });

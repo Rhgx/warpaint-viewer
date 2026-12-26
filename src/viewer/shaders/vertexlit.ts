@@ -23,7 +23,7 @@ uniform float uTf2AlphaTestRef;
 uniform float uTf2Unlit, uTf2UnlitTwoTexture, uTf2Time;
 uniform float uTf2Detail, uTf2DetailMode, uTf2DetailScale, uTf2DetailFactor;
 uniform float uTf2SpotFalloff;
-uniform float uTf2StickerPreview, uTf2StickerHasSpec;
+uniform float uTf2StickerPreview, uTf2StickerHasSpec, uTf2StickerBorder;
 uniform sampler2D uTf2ExponentMap, uTf2LightwarpMap, uTf2SelfIllumMaskMap, uTf2DetailMap;
 uniform sampler2D uTf2StickerMap, uTf2StickerSpecMap;
 uniform vec3 uTf2PhongTint, uTf2Fresnel, uTf2SelfIllumTint, uTf2EnvTint, uTf2DetailTint;
@@ -102,10 +102,10 @@ const BASE_AND_DETAIL = /* glsl */ `#ifdef USE_MAP
       vec2 stickerUv = toSticker * ( fract( vMapUv ) - uTf2StickerTl );
       vec2 stickerDx = toSticker * dFdx( vMapUv );
       vec2 stickerDy = toSticker * dFdy( vMapUv );
-      vec4 sticker = sampleSticker( uTf2StickerMap, stickerUv, stickerDx, stickerDy );
+      vec4 sticker = sampleSticker( uTf2StickerMap, stickerUv, stickerDx, stickerDy, uTf2StickerBorder );
       float alpha = sticker.a;
       vec3 stickerColor = sRGBTransferEOTF( vec4( sticker.rgb, 1.0 ) ).rgb;
-      float stickerSpec = mix( 0.0, sampleSticker( uTf2StickerSpecMap, stickerUv, stickerDx, stickerDy ).r, uTf2StickerHasSpec );
+      float stickerSpec = mix( 0.0, sampleSticker( uTf2StickerSpecMap, stickerUv, stickerDx, stickerDy, 0.0 ).r, uTf2StickerHasSpec );
       sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, stickerColor, alpha );
       sampledDiffuseColor.a = mix( sampledDiffuseColor.a, stickerSpec, alpha );
     }

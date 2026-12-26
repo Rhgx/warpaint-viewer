@@ -26,7 +26,7 @@ import { aimRaycaster } from '../pointerRay';
 import { StickerGizmoChartResolver } from './stickerGizmoChart';
 
 /** Whether the sticker's edge pixels stretch past its placement, or it repeats there. */
-export type StickerSampling = Partial<Pick<TextureMetadata, 'clampS' | 'clampT'>>;
+export type StickerSampling = Partial<Pick<TextureMetadata, 'clampS' | 'clampT' | 'border'>>;
 
 /** Controls the temporary UV-space sticker shown during an editor gesture. */
 export interface StickerPreviewOptions {
@@ -76,8 +76,8 @@ export interface StickerGizmoDrag {
 function configureStickerTexture(texture: THREE.Texture, colorSpace: THREE.ColorSpace, sampling: StickerSampling = {}): void {
   texture.colorSpace = colorSpace;
   texture.flipY = false; // Same convention as the composited weapon texture.
-  texture.wrapS = sampling.clampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-  texture.wrapT = sampling.clampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  texture.wrapS = sampling.clampS || sampling.border ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  texture.wrapT = sampling.clampT || sampling.border ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
 }
 
 /** Edits the rectangle Source paints, then applies the same change to the authored corners so a skewed quad keeps its skew. */
@@ -337,6 +337,7 @@ export class StickerOverlay {
       return;
     }
     this.setStickerGizmo(quad, options.tool);
+    this.host.tf2Uniforms.uTf2StickerBorder.value = options.sampling.border ? 1 : 0;
     this.loadLitStickerPreviewTextures(textureUrl, options);
   }
 
@@ -360,6 +361,7 @@ export class StickerOverlay {
     uniforms.uEndpointZero.value = resources.endpointZero;
     uniforms.uEndpointOne.value = resources.endpointOne;
     (uniforms.uGroupLevels.value as THREE.Vector3).fromArray(resources.levels);
+    this.host.tf2Uniforms.uTf2StickerBorder.value = options.sampling.border ? 1 : 0;
     this.loadGroupStickerPreviewTexture(maskUrl, uniforms.uStickerMap, options.sampling);
   }
 

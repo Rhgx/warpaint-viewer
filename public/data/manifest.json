@@ -27975,7 +27975,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3473432802/3473432802_primary_red.webp": {
    "width": 2048,
@@ -28119,7 +28120,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3405898400/3405898400_down_spade.webp": {
    "width": 512,
@@ -28155,7 +28157,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3405898400/3405898400_brass_2.webp": {
    "width": 1024,
@@ -28227,7 +28230,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3467689408/3467689408_noentry_sticker.webp": {
    "width": 512,
@@ -28563,7 +28567,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/powerhouse/water.webp": {
    "width": 2048,
@@ -28575,7 +28580,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/powerhouse/supersniper_red.webp": {
    "width": 1024,
@@ -28671,7 +28677,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/models/weapons/c_models/c_stickybomb_launcher/c_stickybomb_launcher.webp": {
    "width": 2048,
@@ -28683,7 +28690,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/models/weapons/c_models/c_wrench/c_wrench.webp": {
    "width": 2048,

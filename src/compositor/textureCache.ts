@@ -368,8 +368,8 @@ export class TextureCache {
     // composite on the weapon, so every source uploads unflipped.
     tex.flipY = false;
     const meta = this.samplingFor(ref, sticker);
-    tex.wrapS = meta.clampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-    tex.wrapT = meta.clampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    tex.wrapS = meta.clampS || meta.border ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    tex.wrapT = meta.clampT || meta.border ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     tex.magFilter = meta.pointSample ? THREE.NearestFilter : THREE.LinearFilter;
     tex.generateMipmaps = !(meta.noMip || meta.noLod);
     tex.minFilter = !tex.generateMipmaps

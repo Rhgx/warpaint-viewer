@@ -16,6 +16,7 @@ const FLAG_CLAMPT = 0x0008;
 const FLAG_ANISOTROPIC = 0x0010;
 const FLAG_NOMIP = 0x0100;
 const FLAG_NOLOD = 0x0200;
+const FLAG_BORDER = 0x20000000;
 const RESOURCE_HIGH_RES = 0x30;
 
 function viewOf(bytes) {
@@ -97,6 +98,7 @@ function getVTFSamplingMetadata(flags) {
     anisotropic: Boolean(flags & FLAG_ANISOTROPIC),
     noMip: Boolean(flags & FLAG_NOMIP),
     noLod: Boolean(flags & FLAG_NOLOD),
+    border: (flags & FLAG_BORDER) !== 0,
   };
 }
 

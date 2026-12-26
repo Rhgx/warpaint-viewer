@@ -25,13 +25,19 @@ void main() {
 /**
  * Samples a sticker as the game does. It drops mips under 32 px, and Valve relies on that: an unused
  * sticker is shrunk to 0.001 of the composite, where a smaller mip's edge would tint the whole weapon.
+ * WebGL has no border addressing, so `border` fades a clamped texture out over the half texel past its
+ * edge, which is what filtering against a transparent border gives.
  */
 export const SAMPLE_STICKER = /* glsl */ `
-vec4 sampleSticker(sampler2D map, vec2 uvc, vec2 dx, vec2 dy) {
+vec4 sampleSticker(sampler2D map, vec2 uvc, vec2 dx, vec2 dy, float border) {
   vec2 size = vec2(textureSize(map, 0));
   float footprint = max(length(dx * size), length(dy * size));
   float limit = min(1.0, min(size.x, size.y) / 32.0 / max(footprint, 1e-6));
-  return textureGrad(map, uvc, dx * limit, dy * limit);
+  vec4 color = textureGrad(map, uvc, dx * limit, dy * limit);
+  if (border < 0.5) return color;
+  vec2 texels = size / max(1.0, footprint * limit);
+  vec2 cover = clamp(uvc * texels + 0.5, 0.0, 1.0) * clamp((1.0 - uvc) * texels + 0.5, 0.0, 1.0);
+  return color * cover.x * cover.y;
 }
 `;
 
@@ -66,6 +72,7 @@ uniform vec2 uDestTl;       // sticker parallelogram corners in dest UV space
 uniform vec2 uDestTr;
 uniform vec2 uDestBl;
 uniform float uStickerDetail; // this composite's size over the game's
+uniform float uStickerBorder; // 1 for a texture that is transparent past its edges
 uniform float uStickerBoxed; // 1 keeps a stand-in for a missing sticker inside its placement
 
 vec3 srgb2lin(vec3 c) {
@@ -173,8 +180,8 @@ void main() {
     vec2 rel = vUv - uDestTl;
     float a = det != 0.0 ? ( rel.x * V.y - rel.y * V.x) / det : -1.0;
     float b = det != 0.0 ? (-rel.x * U.y + rel.y * U.x) / det : -1.0;
-    // The fxc has no inside test: past its placement a sticker clamps or repeats as its texture
-    // says, so only transparent edges keep it in place.
+    // The fxc has no inside test: past its placement a sticker clamps, repeats or ends as its
+    // texture says, so only a border or transparent edges keep it in place.
     float inside = step(0.0, a) * step(a, 1.0) * step(0.0, b) * step(b, 1.0);
     float covers = det == 0.0 ? 0.0 : mix(1.0, inside, uStickerBoxed);
     // a runs TL->TR and b runs TL->BL. Sources upload unflipped, so (a, b) samples the
@@ -184,10 +191,10 @@ void main() {
     float detail = mix(uStickerDetail, 1.0, inside);
     vec2 dx = dFdx(stickerUv) * detail;
     vec2 dy = dFdy(stickerUv) * detail;
-    vec4 c1 = sampleSticker(uTex1, stickerUv, dx, dy);
+    vec4 c1 = sampleSticker(uTex1, stickerUv, dx, dy, uStickerBorder);
     if (uSrgb1 > 0.5) c1.rgb = srgb2lin(c1.rgb);
     c1 = adjustLevels(c1, uAdjust1);
-    float stickerSpec = sampleSticker(uTex2, stickerUv, dx, dy).r;
+    float stickerSpec = sampleSticker(uTex2, stickerUv, dx, dy, 0.0).r;
     float alpha = c1.a * covers;
     vec3 col = (1.0 - alpha) * c0.rgb + alpha * c1.rgb;
     float spec = (1.0 - alpha) * c0.a + alpha * stickerSpec;
