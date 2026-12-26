@@ -39,11 +39,6 @@ export interface MaterialTexturesHost {
 /** Loads a weapon material's texture slots and custom cubemap, one set per material load. */
 export class MaterialTextures {
   private readonly host: MaterialTexturesHost;
-  private normalTexture: THREE.Texture | null = null;
-  private exponentTexture: THREE.Texture | null = null;
-  private lightwarpTexture: THREE.Texture | null = null;
-  private selfIllumTexture: THREE.Texture | null = null;
-  private detailTexture: THREE.Texture | null = null;
   private customEnvMapTexture: THREE.CubeTexture | null = null;
   /** Decoded maps by slot and URL, least recently used first, so that going back to a weapon reloads nothing. */
   private readonly loaded = new Map<string, { texture: Promise<THREE.Texture>; bytes: number }>();
@@ -87,7 +82,8 @@ export class MaterialTextures {
   /** Oldest first, sparing the newest and the maps the current material still shows. */
   private evictLoaded(newest: string): void {
     let total = [...this.loaded.values()].reduce((sum, { bytes }) => sum + bytes, 0);
-    const shown = [this.normalTexture, this.exponentTexture, this.lightwarpTexture, this.selfIllumTexture, this.detailTexture];
+    const { material, tf2Uniforms: u } = this.host;
+    const shown = [material.normalMap, u.uTf2ExponentMap.value, u.uTf2LightwarpMap.value, u.uTf2SelfIllumMaskMap.value, u.uTf2DetailMap.value];
     for (const [key, entry] of this.loaded) {
       if (total <= this.loadedBudget) break;
       if (key === newest || !entry.bytes) continue;
@@ -115,8 +111,6 @@ export class MaterialTextures {
     this.host.syncMaterialRimLight();
     this.host.invalidate();
 
-    this.normalTexture = this.exponentTexture = this.lightwarpTexture = this.selfIllumTexture = null;
-    this.detailTexture = null;
     this.host.material.normalMap = null;
     u.uTf2ExponentMap.value = null;
     u.uTf2LightwarpMap.value = null;
@@ -136,8 +130,6 @@ export class MaterialTextures {
         }
         return new THREE.CubeTextureLoader().loadAsync(urls).then((texture) => {
           if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) { texture.dispose(); return; }
-          texture.colorSpace = THREE.SRGBColorSpace;
-          texture.needsUpdate = true;
           this.customEnvMapTexture?.dispose();
           this.customEnvMapTexture = texture;
           this.host.setMaterialEnvMap(texture);
@@ -148,65 +140,42 @@ export class MaterialTextures {
     } else {
       this.resetMaterialEnvMap();
     }
-    if (mat.normalMap) loads.push(Promise.resolve(resolveTexture(mat.normalMap)).then((url) => this.loadTexture('normal', url)).then((t) => {
-      if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
-      t.colorSpace = THREE.NoColorSpace;
-      t.flipY = false; // glTF UV convention, same as the composited map
-      t.wrapS = THREE.RepeatWrapping;
-      t.wrapT = THREE.RepeatWrapping;
+    const load = (slot: string, ref: string | null | undefined, wrap: THREE.Wrapping, apply: (texture: THREE.Texture) => void) => {
+      if (!ref) return;
+      loads.push(Promise.resolve(resolveTexture(ref)).then((url) => this.loadTexture(slot, url)).then((t) => {
+        if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
+        t.colorSpace = THREE.NoColorSpace;
+        t.flipY = false; // glTF UV convention, same as the composited map
+        t.wrapS = t.wrapT = wrap;
+        apply(t);
+        this.host.renderer.initTexture(t);
+        this.host.invalidate();
+      }).catch(() => undefined));
+    };
+    load('normal', mat.normalMap, THREE.RepeatWrapping, (t) => {
       // Source normal maps use the DirectX (green-down) convention.
       this.host.material.normalScale.set(1, -1);
-      this.normalTexture = t;
       this.host.material.normalMap = t;
       this.host.material.needsUpdate = true;
-      this.host.renderer.initTexture(t);
-      this.host.invalidate();
-    }).catch(() => undefined));
-    if (mat.phongExponentTexture) {
-      loads.push(Promise.resolve(resolveTexture(mat.phongExponentTexture)).then((url) => this.loadTexture('exponent', url)).then((t) => {
-        if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
-        t.colorSpace = THREE.NoColorSpace; t.flipY = false;
-        this.exponentTexture = t; u.uTf2ExponentMap.value = t; u.uTf2UseExponentMap.value = 1;
-        this.host.renderer.initTexture(t);
-        this.host.invalidate();
-      }).catch(() => undefined));
-    }
-    if (mat.lightwarpTexture) {
-      loads.push(Promise.resolve(resolveTexture(mat.lightwarpTexture)).then((url) => this.loadTexture('lightwarp', url)).then((t) => {
-        if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
-        // skin_dx9_helper.cpp does not enable sRGB reads for the diffuse-warp
-        // sampler. Source therefore uses the stored ramp values directly.
-        t.colorSpace = THREE.NoColorSpace; t.flipY = false;
-        t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-        this.lightwarpTexture = t; u.uTf2LightwarpMap.value = t; u.uTf2UseLightwarp.value = 1;
-        this.host.renderer.initTexture(t);
-        this.host.invalidate();
-      }).catch(() => undefined));
-    }
-    if (mat.selfIllumMask) {
-      loads.push(Promise.resolve(resolveTexture(mat.selfIllumMask)).then((url) => this.loadTexture('selfIllum', url)).then((t) => {
-        if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
-        t.colorSpace = THREE.NoColorSpace; t.flipY = false;
-        t.wrapS = t.wrapT = THREE.RepeatWrapping;
-        this.selfIllumTexture = t; u.uTf2SelfIllumMaskMap.value = t; u.uTf2UseSelfIllumMask.value = 1;
-        this.host.renderer.initTexture(t);
-        this.host.invalidate();
-      }).catch(() => undefined));
-    }
-    if (mat.detailTexture) {
-      loads.push(Promise.resolve(resolveTexture(mat.detailTexture)).then((url) => this.loadTexture('detail', url)).then((t) => {
-        if (token !== this.host.getMaterialLoadToken() || this.host.isDisposed()) return;
-        // Decoded in the shader instead of here, because Mod2X reads the
-        // detail texture raw while every other blend mode reads it as sRGB.
-        t.colorSpace = THREE.NoColorSpace; t.flipY = false;
-        t.wrapS = t.wrapT = THREE.RepeatWrapping;
-        this.detailTexture = t; u.uTf2DetailMap.value = t;
-        this.host.renderer.initTexture(t);
-        this.host.invalidate();
-      }).catch(() => undefined));
-    }
+    });
+    load('exponent', mat.phongExponentTexture, THREE.ClampToEdgeWrapping, (t) => {
+      u.uTf2ExponentMap.value = t;
+      u.uTf2UseExponentMap.value = 1;
+    });
+    // skin_dx9_helper.cpp does not enable sRGB reads for the diffuse-warp
+    // sampler. Source therefore uses the stored ramp values directly.
+    load('lightwarp', mat.lightwarpTexture, THREE.ClampToEdgeWrapping, (t) => {
+      u.uTf2LightwarpMap.value = t;
+      u.uTf2UseLightwarp.value = 1;
+    });
+    load('selfIllum', mat.selfIllumMask, THREE.RepeatWrapping, (t) => {
+      u.uTf2SelfIllumMaskMap.value = t;
+      u.uTf2UseSelfIllumMask.value = 1;
+    });
+    // Decoded in the shader instead of here, because Mod2X reads the
+    // detail texture raw while every other blend mode reads it as sRGB.
+    load('detail', mat.detailTexture, THREE.RepeatWrapping, (t) => { u.uTf2DetailMap.value = t; });
     loads.push(this.host.emissive.applyEmissivePass(mat, resolveTexture, token));
-    this.host.material.needsUpdate = true;
     await Promise.all(loads);
     this.host.invalidate();
   }

@@ -45,13 +45,8 @@ export function loadEditorEnvCube(
   const root = `${import.meta.env.BASE_URL}data/env/editor-cubemap/`;
   new THREE.CubeTextureLoader().setPath(root).load(
     CUBEMAP_FACES.map((face) => `${face}.png`),
-    (texture) => {
-      // Shipped archives only have the LDR editor/cubemap.vtf. VertexLitGeneric loads it
-      // with TEXTUREFLAGS_SRGB, so it must decode to linear before the envmap tint is applied.
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.needsUpdate = true;
-      onLoad(texture);
-    },
+    // The loader marks the cube sRGB, which is right here: VertexLitGeneric loads editor/cubemap.vtf with TEXTUREFLAGS_SRGB.
+    onLoad,
     undefined,
     onError,
   );

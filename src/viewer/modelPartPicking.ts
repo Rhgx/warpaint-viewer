@@ -103,20 +103,17 @@ export class ModelPartPicking {
     // the x-ray remains easy to hit without swallowing nearby surfaces.
     this.raycaster.params.Line.threshold = Math.max(this.host.getFramedRadius() * 0.014, 1e-4);
     const outlines = [...this.modelPartOutlines.values()];
-    const outlineHit = this.raycaster.intersectObjects(outlines, false)[0];
+    const outlineHit = this.raycaster.intersectObjects<ModelPartOutline>(outlines, false)[0];
     const visibleHit = this.raycaster.intersectObjects<THREE.Mesh>(this.host.getMeshes(), false)[0];
-    const outline = outlineHit?.object instanceof ModelPartOutline ? outlineHit.object : null;
     // Keep the front-most hit authoritative; bias coplanar and near-equal hits
     // toward visible geometry so stacked surfaces do not restore by accident.
     const coplanarEpsilon = Math.max(this.host.getFramedRadius() * 0.001, 1e-4);
-    if (outline && (!visibleHit || outlineHit.distance + coplanarEpsilon < visibleHit.distance)) {
-      return outline.pick;
+    if (outlineHit && (!visibleHit || outlineHit.distance + coplanarEpsilon < visibleHit.distance)) {
+      return outlineHit.object.pick;
     }
-    if (typeof visibleHit?.faceIndex !== 'number' || !Number.isInteger(visibleHit.faceIndex)) return null;
+    if (visibleHit?.faceIndex == null) return null;
     const meshIndex = this.host.getMeshes().indexOf(visibleHit.object);
-    const cullable = meshIndex >= 0 ? this.host.getCullableGeometries()[meshIndex] : undefined;
-    if (!cullable) return null;
-    const componentIndex = cullable.componentForVisibleFace(visibleHit.faceIndex);
+    const componentIndex = this.host.getCullableGeometries()[meshIndex].componentForVisibleFace(visibleHit.faceIndex);
     if (componentIndex === null) return null;
     return { meshIndex, componentIndex };
   }
@@ -127,7 +124,7 @@ export class ModelPartPicking {
     if (!pick) return;
 
     const cullable = this.host.getCullableGeometries()[pick.meshIndex];
-    if (!cullable || pick.componentIndex < 0 || pick.componentIndex >= cullable.componentCount) return;
+    if (!cullable) return;
     const hidden = cullable.isComponentHidden(pick.componentIndex);
     this.modelPartHover = pick;
     if (hidden) {
@@ -138,10 +135,7 @@ export class ModelPartPicking {
     }
 
     const componentGeometry = cullable.getComponentGeometry(pick.componentIndex);
-    if (!componentGeometry) {
-      this.host.invalidate();
-      return;
-    }
+    if (!componentGeometry) return;
     this.modelPartHoverMesh = new THREE.Mesh(componentGeometry, this.modelPartHoverMaterial);
     this.modelPartHoverMesh.renderOrder = 3;
     this.host.centerGroup.add(this.modelPartHoverMesh);
@@ -196,7 +190,6 @@ export class ModelPartPicking {
 
   private addModelPartOutline(meshIndex: number, componentIndex: number): void {
     const key = modelPartKey(meshIndex, componentIndex);
-    if (this.modelPartOutlines.has(key)) return;
     const cullable = this.host.getCullableGeometries()[meshIndex];
     const componentGeometry = cullable?.getComponentGeometry(componentIndex);
     if (!componentGeometry) return;

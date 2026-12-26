@@ -19,13 +19,10 @@ test('transform-only previews reuse the mask and rebuild when the selection chan
     getMaterialLoadToken: () => materialLoadToken,
     invalidate: vi.fn(),
   });
-  const viewer = { transformIsolation: isolation };
   const pixels = new Uint8Array([16, 0, 0, 255]);
   const first = new THREE.Texture();
   const second = new THREE.Texture();
-  const set = (texture: THREE.Texture, buckets: number[]) => Reflect.apply(
-    Viewer.prototype.setTransformIsolation, viewer, [texture, pixels, 1, 1, buckets],
-  );
+  const set = (texture: THREE.Texture, buckets: number[]) => isolation.setTransformIsolation(texture, pixels, 1, 1, buckets);
   // A rebuild replaces the isolated mesh, so its identity shows whether one ran.
   const isolatedMesh = (): THREE.Mesh => {
     const mesh = centerGroup.children[0];
