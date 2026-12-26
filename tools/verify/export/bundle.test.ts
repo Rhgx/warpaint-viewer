@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { collectPackageFiles } from '../../../src/export/bundle';
+import { collectMaterialFiles, collectPackageFiles } from '../../../src/export/bundle';
 import { decodeVTF } from '../../lib/vtf-core.mjs';
 
 test('a package TGA is exported as a VTF with the same pixels', async () => {
@@ -16,4 +16,23 @@ test('a package TGA is exported as a VTF with the same pixels', async () => {
   const decoded = decodeVTF(file.data);
   expect([decoded.width, decoded.height]).toEqual([2, 1]);
   expect(Array.from(decoded.rgba)).toEqual([255, 0, 0, 255, 0, 255, 0, 0]);
+});
+
+test('a patch material is exported with the package materials it builds on and their textures', async () => {
+  const pkg: Record<string, string> = {
+    'materials/models/a.vmt': 'patch { include "materials/custom/base.vmt" insert { "$detail" "custom/detail" } }',
+    'materials/custom/base.vmt': 'patch { include "materials/custom/root.vmt" }',
+    'materials/custom/root.vmt': 'VertexLitGeneric { "$bumpmap" "custom/normal" }',
+    'materials/custom/detail.vtf': 'detail',
+    'materials/custom/normal.vtf': 'normal',
+    'materials/models/b.vmt': 'patch { include "materials/stock/b.vmt" }',
+  };
+  const { files, missing, failed } = await collectMaterialFiles(
+    ['models/a', 'models/b'],
+    // Falls back to the filename, as for a loose pack.
+    (path) => (path in pkg ? path : Object.keys(pkg).find((held) => held.endsWith(path.slice(path.lastIndexOf('/'))))),
+    async (path) => new TextEncoder().encode(pkg[path]),
+  );
+  expect(files.map((file) => file.path).sort()).toEqual(Object.keys(pkg).sort());
+  expect([missing, failed]).toEqual([[], []]);
 });

@@ -66,6 +66,15 @@ async function loadMap(ref: string, wrap: THREE.Wrapping): Promise<THREE.Texture
 // Loaded once and kept for every renderer: the whole set is smaller than one weapon's maps.
 let sharedAssets: Promise<SharedAssets> | null = null;
 const teamMaps = new Map<Team, Promise<TeamMaps>>();
+const sharedResources = new Set<THREE.BufferGeometry | THREE.Texture>();
+
+/**
+ * Call when a renderer that drew clocks closes: each shared asset keeps it in memory until disposed.
+ * A renderer still using them uploads them again.
+ */
+export function releaseStatClockAssets(): void {
+  for (const resource of sharedResources) resource.dispose();
+}
 
 function loadShared(): Promise<SharedAssets> {
   sharedAssets ??= (async () => {
@@ -78,6 +87,8 @@ function loadShared(): Promise<SharedAssets> {
       loadMap(data.lines, THREE.RepeatWrapping),
       loadMap(data.lightwarp, THREE.ClampToEdgeWrapping),
     ]);
+    for (const { geometry } of parts) sharedResources.add(geometry);
+    sharedResources.add(lines).add(lightwarp);
     return { data, parts, dial, lines, lightwarp };
   })().catch((error: unknown) => {
     // A later clock can try again.
@@ -91,7 +102,10 @@ function loadTeamMaps(data: StatClockData, team: Team): Promise<TeamMaps> {
   let pending = teamMaps.get(team);
   if (!pending) {
     pending = Promise.all([loadMap(data.teams[team].body, THREE.RepeatWrapping), loadMap(data.teams[team].face, THREE.RepeatWrapping)])
-      .then(([body, face]) => ({ body, face }))
+      .then(([body, face]) => {
+        sharedResources.add(body).add(face);
+        return { body, face };
+      })
       .catch((error: unknown) => {
         teamMaps.delete(team);
         throw error;
@@ -133,8 +147,6 @@ export class StatClock {
   #onBone = false;
   #onViewmodel = false;
   #built: BuiltClock | null = null;
-  /** The shared geometry and maps this clock has drawn with. */
-  readonly #drawnAssets = new Set<THREE.BufferGeometry | THREE.Texture>();
   #request = 0;
   #disposed = false;
   ready: Promise<void> = Promise.resolve();
@@ -189,8 +201,6 @@ export class StatClock {
     built.group.removeFromParent();
     for (const material of built.materials) material.dispose();
     for (const digit of built.digits) digit.dispose();
-    // Each renderer that drew them listens for this, and stays in memory until it comes. Any still in use uploads them again.
-    for (const asset of this.#drawnAssets) asset.dispose();
     this.#built = null;
   }
 
@@ -230,7 +240,6 @@ export class StatClock {
     const { group } = built;
     built.body.map = maps.body;
     built.face.map = maps.face;
-    this.#drawnAssets.add(maps.body).add(maps.face);
     built.digits.forEach((digit, index) => {
       digit.offset.y = dialFrame(wanted.kills, index) / assets.data.dial.frames;
     });
@@ -273,7 +282,6 @@ export class StatClock {
       view.needsUpdate = true;
       return view;
     });
-    this.#drawnAssets.add(lightwarp).add(lines);
     const group = new THREE.Group();
     group.name = 'stat-clock';
     group.visible = false;
@@ -287,7 +295,6 @@ export class StatClock {
       } else if (materialName.endsWith('_happy')) {
         material = face.material;
       }
-      this.#drawnAssets.add(geometry);
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = !!this.#host.castShadow;
       mesh.receiveShadow = !!this.#host.castShadow;

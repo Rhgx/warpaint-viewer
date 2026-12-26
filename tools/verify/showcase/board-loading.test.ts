@@ -144,16 +144,22 @@ test('a picture that finishes loading during an undo stays off the board', async
   expect(placed()).toEqual(['c_pistol']);
 });
 
-test('a material map that failed to load is asked for again by the next weapon', async () => {
+test('a material map that failed to load is asked for again by the next paint or weapon', async () => {
   const requests: string[] = [];
   loads.texture = async (url) => {
     requests.push(url);
-    if (requests.length === 1) throw new Error('offline');
+    if (requests.length <= 2) throw new Error('offline');
     return new THREE.Texture();
   };
   await board.addAt('c_pistol', PAINT, 0, 0);
   await board.whenPainted();
-  await board.addAt('c_pistol', PAINT, 40, 0);
+  const id = await board.addAt('c_pistol', PAINT, 40, 0);
   await board.whenPainted();
   expect(requests).toEqual(['normal', 'normal']);
+  if (!id) throw new Error('not placed');
+  for (const seed of ['1', '2']) {
+    board.setPaintMany([id], { seed });
+    await board.whenPainted();
+  }
+  expect(requests).toEqual(['normal', 'normal', 'normal']);
 });

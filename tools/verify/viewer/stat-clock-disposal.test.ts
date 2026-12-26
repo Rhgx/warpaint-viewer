@@ -4,14 +4,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { createTf2Uniforms } from '../../../src/viewer/materialConfig';
 import { ModelLoader } from '../../../src/viewer/modelLoader';
-import { StatClock } from '../../../src/viewer/statClock';
+import { StatClock, releaseStatClockAssets } from '../../../src/viewer/statClock';
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-it('disposing a clock releases every shared asset, so none keeps its renderer in memory', async () => {
+it('shared assets outlive one clock and are all released when a renderer closes', async () => {
   const shared: (THREE.BufferGeometry | THREE.Texture)[] = [];
   vi.stubGlobal('fetch', async () => new Response(readFileSync('public/data/stat-clock/stat-clock.json')));
   vi.spyOn(THREE.TextureLoader.prototype, 'loadAsync').mockImplementation(async (url) => {
@@ -36,7 +36,9 @@ it('disposing a clock releases every shared asset, so none keeps its renderer in
   // WebGLRenderer listens on whatever it has drawn, just like this.
   for (const asset of shared) asset.addEventListener('dispose', () => released.add(asset));
   clock.dispose();
+  expect(released.size).toBe(0);
 
+  releaseStatClockAssets();
   expect(shared).toHaveLength(9);
   expect(released.size).toBe(shared.length);
 });

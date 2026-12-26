@@ -10,6 +10,7 @@ import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip
 import type { TextureMetadata } from '../data/types';
 import { collectVmtTextureRefs, exportPathFor, formatFor, sanitizePackName, warningsFor } from './plan';
 import { sourcePathExtension, sourceTextureCandidates } from '../source/paths';
+import { MAX_PATCH_DEPTH, decodeVmtText, patchIncludePath } from '../source/vmt';
 import type { ExportCompression, ExportTextureKind } from './plan';
 import { decodeImageExact, decodePackageImage } from './decodeImage';
 import { encodeVtf } from './vtfEncode';
@@ -207,7 +208,7 @@ export async function collectPackageFiles(
 }
 
 /**
- * Carries a definition's materials and the textures those materials name, one level deep.
+ * Carries a definition's materials, the materials those patch, and the textures they name.
  * None of these appear in the recipe, so they are followed from the definition directly, and
  * whatever the package holds is taken.
  */
@@ -254,20 +255,28 @@ export async function collectMaterialFiles(
       if (!taken.has(materialPath)) missing.push(materialPath);
       continue;
     }
-    for (const ref of collectVmtTextureRefs(new TextDecoder().decode(data))) {
-      let writeAs: string;
-      let candidates: string[];
-      try {
-        writeAs = exportPathFor(`materials/${ref}`);
-        candidates = sourceTextureCandidates(`materials/${ref}`);
-      } catch {
-        continue; // Not a path a package can hold, such as one with "..".
+    // A patch material is only its changes, so the materials it builds on go along.
+    for (let depth = 0; data && depth <= MAX_PATCH_DEPTH; depth += 1) {
+      for (const ref of collectVmtTextureRefs(decodeVmtText(data))) {
+        let writeAs: string;
+        let candidates: string[];
+        try {
+          writeAs = exportPathFor(`materials/${ref}`);
+          candidates = sourceTextureCandidates(`materials/${ref}`);
+        } catch {
+          continue; // Not a path a package can hold, such as one with "..".
+        }
+        if (taken.has(writeAs)) continue;
+        for (const candidate of candidates) {
+          if (await take(candidate, writeAs)) break;
+        }
+        if (!taken.has(writeAs) && candidates.some((candidate) => resolve(candidate))) failed.push(writeAs);
       }
-      if (taken.has(writeAs)) continue;
-      for (const candidate of candidates) {
-        if (await take(candidate, writeAs)) break;
-      }
-      if (!taken.has(writeAs) && candidates.some((candidate) => resolve(candidate))) failed.push(writeAs);
+      const include = patchIncludePath(data);
+      // Only the exact path: a lookup by filename could find the patch itself. Any other is a stock file the game has.
+      const held = include !== null && resolve(include) === include;
+      data = held ? await take(include) : null;
+      if (held && !taken.has(include)) failed.push(include);
     }
   }
   return { files, missing, repaired, failed };

@@ -31,7 +31,7 @@ export interface BoardPaintsHost {
 export class BoardPaints {
   private readonly host: BoardPaintsHost;
   readonly #materialMaps = new Map<string, Promise<THREE.Texture | null>>();
-  readonly #cubemaps = new Map<string, Promise<THREE.CubeTexture | null>>();
+  readonly #cubemaps = new Map<string, Promise<THREE.CubeTexture | null | undefined>>();
   /** Composited paints by paint key, shared by every item wearing the same one. */
   readonly #paints = new Map<string, Promise<ComposeResult | null>>();
   readonly #retiredPaints = new Set<ComposeResult>();
@@ -69,7 +69,8 @@ export class BoardPaints {
     return pending;
   }
 
-  #cubemap(ref: string): Promise<THREE.CubeTexture | null> {
+  /** Null when the material has no cubemap to load, undefined when it failed to load. */
+  #cubemap(ref: string): Promise<THREE.CubeTexture | null | undefined> {
     let pending = this.#cubemaps.get(ref);
     if (!pending) {
       pending = this.host.options.resolveCubemap(ref)
@@ -80,7 +81,7 @@ export class BoardPaints {
         })
         .catch(() => {
           this.#cubemaps.delete(ref);
-          return null;
+          return undefined;
         });
       this.#cubemaps.set(ref, pending);
     }
@@ -109,7 +110,7 @@ export class BoardPaints {
 
   #configureMaterial(runtime: ItemRuntime, source: WeaponMaterial): Promise<void> | null {
     const key = JSON.stringify(source);
-    if (runtime.materialKey === key) return null;
+    if (runtime.materialKey === key) return runtime.mapsFailed ? this.#loadMaterialMaps(runtime, source, key) : null;
     runtime.materialKey = key;
     const { material, uniforms } = runtime;
     configureTf2Material(source, material, uniforms);
@@ -123,23 +124,31 @@ export class BoardPaints {
 
   async #loadMaterialMaps(runtime: ItemRuntime, source: WeaponMaterial, key: string): Promise<void> {
     const { material, uniforms } = runtime;
+    runtime.mapsFailed = false;
+    let failed = false;
+    const load = async (ref: string | null | undefined, wrap: THREE.Wrapping = THREE.RepeatWrapping) => {
+      const texture = ref ? await this.#materialMap(ref, wrap) : null;
+      if (ref && !texture) failed = true;
+      return texture;
+    };
     // vertexlitgeneric_dx9.cpp skips the pass at zero strength.
     const strength = source.emissiveBlendStrength ?? EMISSIVE_DEFAULT_STRENGTH;
     const glows = !!source.emissiveBlend && strength > 0;
-    const glowMap = (ref: string | null | undefined) => (glows && ref ? this.#materialMap(ref, THREE.RepeatWrapping) : null);
+    const glowMap = (ref: string | null | undefined) => (glows ? load(ref) : null);
     const [normal, exponent, lightwarp, selfIllum, detail, envMap, glowBase, glowFlow, glowMask] = await Promise.all([
-      source.normalMap ? this.#materialMap(source.normalMap, THREE.RepeatWrapping) : null,
-      source.phongExponentTexture ? this.#materialMap(source.phongExponentTexture, THREE.RepeatWrapping) : null,
+      load(source.normalMap),
+      load(source.phongExponentTexture),
       // The diffuse-warp ramp is read clamped and without sRGB decode, as in Source.
-      source.lightwarpTexture ? this.#materialMap(source.lightwarpTexture, THREE.ClampToEdgeWrapping) : null,
-      source.selfIllumMask ? this.#materialMap(source.selfIllumMask, THREE.RepeatWrapping) : null,
-      source.detailTexture ? this.#materialMap(source.detailTexture, THREE.RepeatWrapping) : null,
+      load(source.lightwarpTexture, THREE.ClampToEdgeWrapping),
+      load(source.selfIllumMask),
+      load(source.detailTexture),
       source.envmapTexture ? this.#cubemap(source.envmapTexture) : null,
       glowMap(source.emissiveBlendBaseTexture),
       glowMap(source.emissiveBlendFlowTexture),
       glowMap(source.emissiveBlendTexture),
     ]);
     if (this.host.isDisposed() || runtime.materialKey !== key) return;
+    runtime.mapsFailed = failed || envMap === undefined;
     if (normal) {
       material.normalMap = normal;
       // Source normal maps use the DirectX (green-down) convention.

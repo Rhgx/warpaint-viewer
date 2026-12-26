@@ -63,7 +63,7 @@ void main() {
 
 /** The pass material, with textures and constants swapped in per applied material. */
 export function createEmissiveMaterial(): THREE.ShaderMaterial {
-  const material = new THREE.ShaderMaterial({
+  return new THREE.ShaderMaterial({
     uniforms: {
       uEmissiveBaseMap: { value: null },
       uEmissiveFlowMap: { value: null },
@@ -85,10 +85,6 @@ export function createEmissiveMaterial(): THREE.ShaderMaterial {
     blendDst: THREE.OneFactor,
     depthWrite: false,
   });
-  // Every renderer that drew the shared white texture stays reachable from it until it is disposed.
-  // One still in use is just uploaded again.
-  material.addEventListener('dispose', () => whiteFallback?.dispose());
-  return material;
 }
 
 let whiteFallback: THREE.DataTexture | null = null;
@@ -103,4 +99,9 @@ export function whiteTexture(): THREE.DataTexture {
     whiteFallback.needsUpdate = true;
   }
   return whiteFallback;
+}
+
+/** Call when a renderer that drew the pass closes: the shared texture keeps it in memory until disposed. */
+export function releaseWhiteTexture(): void {
+  whiteFallback?.dispose();
 }

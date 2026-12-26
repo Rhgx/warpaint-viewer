@@ -128,6 +128,8 @@ export interface ItemRuntime {
   uniforms: Tf2Uniforms;
   /** Which material settings and maps the TF2 shader is configured with. */
   materialKey: string;
+  /** A map of that material failed to load, so the next paint asks for it again. */
+  mapsFailed?: boolean;
   emissive: { material: THREE.ShaderMaterial; overlays: THREE.Mesh[] } | null;
   /** The emissive pass leaves these out, as in the viewer. */
   lenses: ReadonlySet<THREE.Mesh>;

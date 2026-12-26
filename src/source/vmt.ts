@@ -258,7 +258,7 @@ function weaponMaterialPaths(weaponKey: string, materialOverrideId?: string): st
 }
 
 /** VMTs are plain text, but authors' editors leave byte-order marks behind. */
-function decodeVmtText(bytes: Uint8Array): string {
+export function decodeVmtText(bytes: Uint8Array): string {
   const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe;
   return new TextDecoder(utf16 ? 'utf-16le' : 'utf-8').decode(bytes);
 }
@@ -278,14 +278,24 @@ function patchVmtBody(body: KvBlock, changes: KvValue | undefined, existingOnly:
   return next;
 }
 
-const MAX_PATCH_DEPTH = 10; // as in Source
+export const MAX_PATCH_DEPTH = 10; // as in Source
+
+/** The package path of the VMT a patch material includes, or null for any other material. */
+function patchInclude({ shader, body }: Vmt): string | null {
+  return shader.toLowerCase() === 'patch' ? vmtPathFor(kvString(kvGet(body, 'include')) ?? '') : null;
+}
+
+/** The same for a VMT file. One that cannot be read, or names no valid path, includes nothing. */
+export function patchIncludePath(bytes: Uint8Array): string | null {
+  try { return patchInclude(parseVmt(decodeVmtText(bytes))); }
+  catch { return null; }
+}
 
 /** Reads a package VMT, following a patch material to the one it includes. */
 async function readPackageVmt(pkg: SourcePackage, path: string, depth = 0): Promise<Vmt> {
   const vmt = parseVmt(decodeVmtText(await pkg.read(path)));
-  if (vmt.shader.toLowerCase() !== 'patch') return vmt;
-  const include = kvString(kvGet(vmt.body, 'include')) ?? '';
-  const includePath = vmtPathFor(include);
+  const includePath = patchInclude(vmt);
+  if (includePath === null) return vmt;
   if (!pkg.has(includePath)) throw new Error(`It patches ${includePath}, which the package does not include.`);
   if (depth === MAX_PATCH_DEPTH) throw new Error('Its patch materials include each other.');
   const base = await readPackageVmt(pkg, includePath, depth + 1);

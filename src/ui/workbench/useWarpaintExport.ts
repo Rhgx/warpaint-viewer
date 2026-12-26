@@ -89,7 +89,7 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
       const [firstUnreadable] = unreadable;
       if (firstUnreadable) {
         notes.push(
-          `${unreadable.size} package texture${unreadable.size === 1 ? '' : 's'} could not be read ` +
+          `${unreadable.size} package file${unreadable.size === 1 ? '' : 's'} could not be read ` +
             `(for example ${firstUnreadable}), so the pack leaves ${unreadable.size === 1 ? 'it' : 'them'} out.`,
         );
       }

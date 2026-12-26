@@ -37,9 +37,10 @@ import { GroupOverlays, type GroupLayerOverlayMap } from './overlays/groupOverla
 import { ModelPartPicking, type ModelPartPick } from './modelPartPicking';
 import { TransformIsolation } from './transformIsolation';
 import { SheenOverlay } from './overlays/sheenOverlay';
+import { releaseWhiteTexture } from './overlays/emissive';
 import { EmissiveOverlay } from './overlays/emissiveOverlay';
 import { WeaponAttachments } from './weaponAttachments';
-import { StatClock, type WantedClock } from './statClock';
+import { StatClock, releaseStatClockAssets, type WantedClock } from './statClock';
 import { FirstPersonStage, type FirstPersonPlaybackListener } from './firstPersonStage';
 import { MaterialTextures } from './materialTextures';
 import { ViewerCapture, type TurntableOptions, type TurntableSink } from './capture/viewerCapture';
@@ -1376,12 +1377,14 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
     this.materialLoadToken++;
     this.materialTextures.disposeTextures();
     this.emissiveOverlay.dispose();
+    releaseWhiteTexture();
     this.environmentLoadToken++;
     this.materialTextures.customEnvMap?.dispose();
     this.mapEnvMap?.dispose();
     this.editorEnvMap.dispose();
     this.weaponAttachments.dispose();
     this.statClock.dispose();
+    releaseStatClockAssets();
     this.modelLoader.dispose();
     this.renderer.dispose();
   }

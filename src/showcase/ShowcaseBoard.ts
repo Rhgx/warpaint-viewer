@@ -10,7 +10,8 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { Compositor } from '../compositor/compositor';
 import { createTf2Uniforms, LENS_MATERIAL_NAME } from '../viewer/materialConfig';
 import { DEFAULT_KILLS, supportsStatClock } from '../data/statClock';
-import { StatClock } from '../viewer/statClock';
+import { releaseWhiteTexture } from '../viewer/overlays/emissive';
+import { StatClock, releaseStatClockAssets } from '../viewer/statClock';
 import { loadEditorEnvCube, makeEnvCube } from '../viewer/env';
 import { smallTextureUrl } from '../data/loader';
 import type { WeaponEntry } from '../data/types';
@@ -1847,6 +1848,8 @@ export class ShowcaseBoard {
     this.#options.canvas.removeEventListener('pointermove', this.#onCanvasHover);
     this.#resizeObserver.disconnect();
     for (const runtime of this.#runtimes.values()) this.#disposeRuntime(runtime);
+    releaseStatClockAssets();
+    releaseWhiteTexture();
     for (const pending of this.#imageAssets.values()) void pending.then((asset) => asset?.texture.dispose()).catch(() => undefined);
     for (const url of this.#imageUrls.values()) URL.revokeObjectURL(url);
     this.#compositor.dispose();

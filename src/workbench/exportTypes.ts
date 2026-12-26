@@ -23,7 +23,7 @@ export interface ExportDefinitionsContext {
     files: { path: string; data: Uint8Array }[];
     missing: string[];
     repaired: string[];
-    /** Textures the package holds but that could not be read. */
+    /** Files the package holds but that could not be read. */
     failed: string[];
   }>;
 }
