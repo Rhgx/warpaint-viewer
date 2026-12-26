@@ -8,12 +8,12 @@
 
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import type { TextureMetadata } from '../data/types';
-import { collectVmtTextureRefs, exportPathFor, formatFor, sanitizePackName, warningsFor } from './plan';
+import { collectVmtTextureRefs, defaultFlagsFor, exportPathFor, formatFor, sanitizePackName, warningsFor } from './plan';
 import { sourcePathExtension, sourceTextureCandidates } from '../source/paths';
 import { MAX_PATCH_DEPTH, decodeVmtText, patchIncludePath } from '../source/vmt';
 import type { ExportCompression, ExportTextureKind } from './plan';
 import { decodeImageExact, decodePackageImage } from './decodeImage';
-import { encodeVtf } from './vtfEncode';
+import { encodeVtf, type VtfEncodeFlags } from './vtfEncode';
 import { writeVpk, type VpkFileEntry } from './vpkWrite';
 
 export interface ExportTextureInput {
@@ -156,7 +156,7 @@ async function encodeTexture(
   const data = encodeVtf({
     ...image,
     format: formatFor(input.kind, compression),
-    flags: input.metadata,
+    flags: input.metadata ?? defaultFlagsFor(input.kind),
   });
   return { path: exportPathFor(input.ref), data };
 }
@@ -169,12 +169,12 @@ async function readForPack(
   path: string,
   writeAs: string,
   read: (path: string) => Promise<Uint8Array>,
-  metadata?: TextureMetadata,
+  flags?: VtfEncodeFlags,
 ): Promise<Uint8Array> {
   const data = await read(path);
   const extension = sourcePathExtension(path);
   if (!writeAs.endsWith('.vtf') || !extension || extension === 'vtf') return data;
-  return encodeVtf({ ...await decodePackageImage(data, extension), format: 'bgra8888', flags: metadata });
+  return encodeVtf({ ...await decodePackageImage(data, extension), format: 'bgra8888', flags });
 }
 
 /**
@@ -188,18 +188,18 @@ export async function collectPackageFiles(
     path: string;
     /** Canonical Source path to emit when fallback matching repaired the layout. */
     writeAs?: string;
-    /** Sampling flags of the file being replaced, for a texture that has to be converted. */
-    metadata?: TextureMetadata;
+    /** Sampling flags for a texture that has to be converted. */
+    flags?: VtfEncodeFlags;
   }[],
   read: (path: string) => Promise<Uint8Array>,
   skip: ReadonlySet<string>,
 ): Promise<{ files: VpkFileEntry[]; failed: string[] }> {
   const files: VpkFileEntry[] = [];
   const failed: string[] = [];
-  for (const { path, writeAs = path, metadata } of entries) {
+  for (const { path, writeAs = path, flags } of entries) {
     if (skip.has(writeAs)) continue;
     try {
-      files.push({ path: writeAs, data: await readForPack(path, writeAs, read, metadata) });
+      files.push({ path: writeAs, data: await readForPack(path, writeAs, read, flags) });
     } catch {
       failed.push(writeAs);
     }

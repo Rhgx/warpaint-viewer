@@ -109,6 +109,14 @@ export function formatFor(kind: ExportTextureKind, compression: ExportCompressio
   return kind === 'mask' || kind === 'sticker-mask' ? 'bgra8888' : 'auto';
 }
 
+/**
+ * The game does not crop a sticker to its placement, so one that repeats covers the whole weapon.
+ * An image file cannot say that it clamps. Used when the replaced texture's own flags are unknown.
+ */
+export function defaultFlagsFor(kind: ExportTextureKind): { clampS: boolean; clampT: boolean } | undefined {
+  return kind === 'sticker' || kind === 'sticker-mask' ? { clampS: true, clampT: true } : undefined;
+}
+
 function isPowerOfTwo(value: number): boolean {
   return value > 0 && (value & (value - 1)) === 0;
 }

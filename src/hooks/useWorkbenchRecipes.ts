@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import type { ResolveRecipe } from './useComposedPaint';
 import type { DataSource } from '../data/loader';
 import type { PaintkitEntry } from '../data/types';
-import { collectTextureRefs, exportPathFor, hasExportPath, resolvePackageTextures } from '../export/plan';
+import { collectTextureRefs, defaultFlagsFor, exportPathFor, hasExportPath, resolvePackageTextures } from '../export/plan';
 import { isCustomKitId } from '../protodefs/types';
 import { sourceTextureIdentity } from '../source/paths';
 import type { SourceTextureProvider } from '../source/provider';
@@ -131,7 +131,9 @@ export function useExportDefinitions({
     // Counts this paint's package-supplied textures from the recipe, so the count is right on open.
     const pkg = sourceProvider.package;
     const refs = collectTextureRefs(editorRecipes.map((entry) => entry.recipe));
-    const specularRefs = collectSlots(editorRecipes).flatMap((slot) => slot.specularRef ?? []);
+    const slots = collectSlots(editorRecipes);
+    const specularRefs = slots.flatMap((slot) => slot.specularRef ?? []);
+    const stickerRefs = new Set([...specularRefs, ...slots.filter((slot) => slot.kind === 'sticker').map((slot) => slot.ref)]);
     const supplied = resolvePackageTextures([...refs, ...specularRefs], (ref) => sourceProvider.packagePathFor(ref));
     const unresolvedTextureRefs = refs.filter((ref) => {
       let identity: string;
@@ -155,7 +157,11 @@ export function useExportDefinitions({
         // Hand-replaced files win over the package copy, as in the viewer.
         const replaced = new Set(Object.keys(manualTextureOverrides).filter(hasExportPath).map(exportPathFor));
         return collectPackageFiles(
-          supplied.map(({ ref, path }) => ({ path, writeAs: exportPathFor(ref), metadata: data?.manifest.textures?.[ref] })),
+          supplied.map(({ ref, path }) => ({
+            path,
+            writeAs: exportPathFor(ref),
+            flags: data?.manifest.textures?.[ref] ?? defaultFlagsFor(stickerRefs.has(ref) ? 'sticker' : 'texture'),
+          })),
           (path) => pkg.read(path),
           replaced,
         );

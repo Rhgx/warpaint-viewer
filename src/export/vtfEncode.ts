@@ -28,7 +28,7 @@ const RESOURCE_HIGH_RES = 0x30;
 /** Where the resource directory starts once the compiler's padding is applied. */
 const RESOURCE_DIRECTORY_OFFSET = 80;
 
-interface VtfEncodeFlags {
+export interface VtfEncodeFlags {
   clampS?: boolean;
   clampT?: boolean;
   pointSample?: boolean;
