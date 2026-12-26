@@ -4,10 +4,10 @@ import {
   type Many,
   type OperationNodeMsg,
   type SelectStageMsg,
-  type TextureStageMsg,
   type VarDefMsg,
   type VarFieldMsg,
 } from '../../protodefs/messages';
+import { manyEntryPath } from '../../protodefs/decoderShared';
 import type {
   TextureTransformFieldFactMap,
   TextureTransformFieldFacts,
@@ -15,7 +15,10 @@ import type {
   TextureTransformRangeField,
   TextureTransformTarget,
 } from './transformMutations';
-import { collectVariables } from '../layers/groupTargets';
+import { findWeaponOverride } from '../mutationCore';
+import {
+  collectVariables, headerInherits, singleVariableValue, textureLabel, walkStages, type PlacedNode,
+} from '../layers/groupTargets';
 
 /** Proto defaults for the four range fields, mirrored from the resolver for parsing. */
 const RANGE_DEFAULTS: Record<TextureTransformRangeField, readonly [number, number]> = {
@@ -38,13 +41,9 @@ export interface TextureTransformRangeFieldState {
   readonly blockers: readonly TextureTransformFieldBlocker[];
 }
 
-interface TextureTransformFlipFieldState {
+interface TextureTransformFlipFieldState
+  extends Pick<TextureTransformRangeFieldState, 'variable' | 'headerInherits' | 'blockers'> {
   readonly allowed: boolean;
-  /** The authored stage field names a variable rather than a literal. */
-  readonly variable: boolean;
-  /** The field's header variable is unique and does not opt out of inheritance. */
-  readonly headerInherits: boolean;
-  readonly blockers: readonly TextureTransformFieldBlocker[];
 }
 
 type TextureTransformTargetBlocker =
@@ -54,8 +53,6 @@ type TextureTransformTargetBlocker =
 
 export interface TextureTransformTargetInfo {
   readonly target: TextureTransformTarget;
-  /** The authored texture this stage samples, when it resolves to a single literal. */
-  readonly textureRef?: string;
   readonly rotation: TextureTransformRangeFieldState;
   readonly scaleUv: TextureTransformRangeFieldState;
   readonly translateU: TextureTransformRangeFieldState;
@@ -115,16 +112,6 @@ function findWeaponOverrideCollectionPath(
   return seen.size === 1 ? candidate : undefined;
 }
 
-/** Whether the field's header variable is unique and inherits. Only then can a weapon override leave other weapons unchanged. */
-function headerInherits(
-  field: VarFieldMsg | undefined,
-  variables: ReadonlyMap<string, VarDefMsg[]>,
-): boolean {
-  if (!field?.variable) return false;
-  const matches = variables.get(field.variable);
-  return matches?.length === 1 && matches[0].inherit !== false;
-}
-
 function parseAuthoredRange(
   raw: string | undefined,
   fallback: readonly [number, number],
@@ -153,27 +140,9 @@ function weaponOverrideValue(
   collectionPath: readonly string[] | undefined,
   variableName: string | undefined,
 ): { value: string; sourcePath: readonly string[] } | null {
-  if (!collectionPath || !variableName || collectionPath[0] !== 'definition') return null;
-  let cursor: unknown = messages.definition;
-  for (const part of collectionPath.slice(1)) {
-    if (Array.isArray(cursor)) {
-      const index = Number(part);
-      cursor = Number.isInteger(index) ? cursor[index] : undefined;
-    } else if (cursor && typeof cursor === 'object') {
-      cursor = (cursor as Record<string, unknown>)[part];
-    } else {
-      return null;
-    }
-  }
-  const fields = many(cursor as Many<VarFieldMsg>);
-  const matches = fields.flatMap((field, index) => field.variable === variableName ? [{ field, index }] : []);
-  if (matches.length !== 1) return null;
-  const value = literalFieldValue(matches[0].field);
-  if (value === undefined) return null;
-  return {
-    value,
-    sourcePath: Array.isArray(cursor) ? [...collectionPath, String(matches[0].index)] : collectionPath,
-  };
+  const override = collectionPath && variableName ? findWeaponOverride(messages, collectionPath, variableName) : null;
+  const value = override ? literalFieldValue(override.field) : undefined;
+  return override && value !== undefined ? { value, sourcePath: override.path } : null;
 }
 
 /** Reads a field's effective value: the active weapon's traced value when available, else the shared header default. */
@@ -188,13 +157,12 @@ function resolveFieldValue(
 
   const marker = fieldPath.join('\0');
   const trace = provenance?.find((entry) => entry.fieldPath.join('\0') === marker);
-  const matches = variables.get(field.variable);
   if (trace) {
     const editable = trace.provenance.editableSourcePath;
     const sourcePath = editable && editable[0] === 'definition' && editable[1] !== 'header' ? editable : undefined;
     return { value: trace.provenance.effectiveValue, sourcePath };
   }
-  return { value: matches?.length === 1 ? matches[0].value : undefined };
+  return { value: singleVariableValue(field.variable, variables) };
 }
 
 function buildRangeField(
@@ -209,9 +177,9 @@ function buildRangeField(
   const fallback = RANGE_DEFAULTS[fieldName];
   const traced = resolveFieldValue(field, [...stagePath, fieldName], variables, provenance);
   const resolved = weaponOverrideValue(messages, weaponOverridePath, field?.variable) ?? traced;
-  const parsed = field === undefined ? { mode: 'fixed' as const, min: fallback[0], max: fallback[1] } : parseAuthoredRange(resolved.value, fallback);
+  const parsed = parseAuthoredRange(resolved.value, fallback);
   const blockers: TextureTransformFieldBlocker[] = [];
-  if (field !== undefined && parsed === null) blockers.push('invalid-value');
+  if (parsed === null) blockers.push('invalid-value');
   if (field?.variable !== undefined && resolved.value === undefined) blockers.push('unresolved-value');
   return {
     state: {
@@ -250,18 +218,9 @@ function buildFlipField(
   };
 }
 
-function textureRefOf(stage: TextureStageMsg, variables: ReadonlyMap<string, VarDefMsg[]>): string | undefined {
-  const field = stage.texture;
-  if (!field) return undefined;
-  if (!field.variable) return field.string;
-  const matches = variables.get(field.variable);
-  return matches?.length === 1 ? matches[0].value : undefined;
-}
-
 function textureFieldRef(field: VarFieldMsg, variables: ReadonlyMap<string, VarDefMsg[]>): string | undefined {
   if (!field.variable) return field.string;
-  const matches = variables.get(field.variable);
-  return matches?.length === 1 ? matches[0].value : field.string;
+  return variables.get(field.variable)?.length === 1 ? singleVariableValue(field.variable, variables) : field.string;
 }
 
 function blockedTarget(reason: TextureTransformTargetBlocker): TextureTransformTargetInfo {
@@ -283,19 +242,16 @@ function blockedTarget(reason: TextureTransformTargetBlocker): TextureTransformT
 
 function buildTarget(
   messages: ProtoDefKitMessages,
-  precedingNode: OperationNodeMsg | undefined,
-  precedingPath: readonly string[] | undefined,
+  source: PlacedNode | undefined,
   variables: ReadonlyMap<string, VarDefMsg[]>,
   provenance: readonly ProtoDefValueTrace[] | undefined,
   weaponOverridePath: readonly string[] | undefined,
 ): TextureTransformTargetInfo {
-  if (!precedingNode || !precedingPath) return blockedTarget('no-texture-lookup-stage');
-  const authoredStage = precedingNode.stage;
-  if (!authoredStage) return blockedTarget('ambiguous-source-stage');
-  const transformStage = authoredStage.texture_lookup;
+  if (!source) return blockedTarget('no-texture-lookup-stage');
+  const transformStage = source.node.stage?.texture_lookup;
   if (!transformStage) return blockedTarget('ambiguous-source-stage');
 
-  const stagePath = [...precedingPath, 'stage', 'texture_lookup'];
+  const stagePath = [...source.path, 'stage', 'texture_lookup'];
   const rotation = buildRangeField(messages, transformStage.rotation, stagePath, 'rotation', variables, provenance, weaponOverridePath);
   const scaleUv = buildRangeField(messages, transformStage.scale_uv, stagePath, 'scale_uv', variables, provenance, weaponOverridePath);
   const translateU = buildRangeField(messages, transformStage.translate_u, stagePath, 'translate_u', variables, provenance, weaponOverridePath);
@@ -323,7 +279,6 @@ function buildTarget(
       ...(Object.keys(fieldSourcePaths).length > 0 ? { fieldSourcePaths } : {}),
       ...(weaponOverridePath ? { weaponOverridePath } : {}),
     },
-    textureRef: textureRefOf(transformStage, variables),
     rotation: rotation.state,
     scaleUv: scaleUv.state,
     translateU: translateU.state,
@@ -339,16 +294,14 @@ function buildTarget(
  * selector names (`texture_layer_4_select_1` names `texture_layer_4`). Null unless exactly one child matches.
  */
 function combineLayerChild(
-  combineNode: OperationNodeMsg,
-  combinePath: readonly string[],
+  combine: PlacedNode,
   select: SelectStageMsg,
-): { node: OperationNodeMsg; path: readonly string[]; index: number } | null {
-  const stage = combineNode.stage;
+): (PlacedNode & { index: number }) | null {
+  const stage = combine.node.stage;
   const key = stage?.combine_multiply ? 'combine_multiply' : stage?.combine_add ? 'combine_add' : stage?.combine_lerp ? 'combine_lerp' : null;
   const stem = many(select.select).find((field) => field.variable)?.variable?.replace(/_select_\d+$/i, '');
   if (!stage || !key || !stem) return null;
   const children = stage[key]?.operation_node;
-  const isArray = Array.isArray(children);
   const matches = many(children).flatMap((child, index) => {
     const lookup = child.stage?.texture_lookup;
     const names = [lookup?.texture, lookup?.texture_red, lookup?.texture_blue].map((field) => field?.variable);
@@ -356,51 +309,7 @@ function combineLayerChild(
   });
   if (matches.length !== 1) return null;
   const { child, index } = matches[0];
-  const childrenPath = [...combinePath, 'stage', key, 'operation_node'];
-  return { node: child, path: isArray ? [...childrenPath, String(index)] : childrenPath, index };
-}
-
-/** Visits select stages in the same order as discoverGroupSelectTargets(), keeping the two index-aligned. */
-function walk(
-  nodes: Many<OperationNodeMsg>,
-  path: readonly string[],
-  visit: (
-    precedingNode: OperationNodeMsg | undefined,
-    precedingPath: readonly string[] | undefined,
-    select: SelectStageMsg,
-  ) => void,
-): void {
-  const entries = many(nodes);
-  const isArray = Array.isArray(nodes);
-  for (let index = 0; index < entries.length; index += 1) {
-    const node = entries[index];
-    const nodePath = isArray ? [...path, String(index)] : path;
-    const stage = node.stage;
-    if (!stage) continue;
-    if (stage.select) {
-      const precedingIndex = index - 1;
-      const precedingNode = precedingIndex >= 0 ? entries[precedingIndex] : undefined;
-      const precedingPath = precedingIndex >= 0 ? (isArray ? [...path, String(precedingIndex)] : path) : undefined;
-      visit(precedingNode, precedingPath, stage.select);
-    }
-    for (const [key, combine] of [
-      ['combine_multiply', stage.combine_multiply],
-      ['combine_add', stage.combine_add],
-      ['combine_lerp', stage.combine_lerp],
-    ] as const) {
-      if (combine) walk(combine.operation_node, [...nodePath, 'stage', key, 'operation_node'], visit);
-    }
-    if (stage.apply_sticker) walk(stage.apply_sticker.operation_node, [...nodePath, 'stage', 'apply_sticker', 'operation_node'], visit);
-  }
-}
-
-function textureLabel(textureRef: string): string {
-  const base = textureRef.replace(/\\/g, '/').split('/').at(-1)?.replace(/^p_/i, '') ?? 'Base Texture';
-  const words = base.split(/[_\-\s]+/).filter(Boolean);
-  if (words.length > 1 && /^\d{6,}$/.test(words[0])) words.shift();
-  return words.map((word) => (
-    /^\d+$/.test(word) ? word : word[0].toUpperCase() + word.slice(1)
-  )).join(' ');
+  return { node: child, path: manyEntryPath([...combine.path, 'stage', key, 'operation_node'], children, index), index };
 }
 
 /** Discover the unmasked texture stage that forms the recipe's base coat. */
@@ -412,56 +321,38 @@ export function discoverBaseTextureTransformTarget(
   const weaponOverridePath = findWeaponOverrideCollectionPath(provenance);
   const layerOneMatches: BaseTextureTransformTarget[] = [];
   const fallbackMatches: BaseTextureTransformTarget[] = [];
-  const visit = (nodes: Many<OperationNodeMsg>, path: readonly string[]): void => {
-    const entries = many(nodes);
-    const isArray = Array.isArray(nodes);
-    entries.forEach((node, index) => {
-      const nodePath = isArray ? [...path, String(index)] : path;
-      const stage = node.stage;
-      if (!stage) return;
-      const textureLookup = stage.texture_lookup;
-      if (textureLookup) {
-        const fields = [
-          ['texture', textureLookup.texture],
-          ['texture_red', textureLookup.texture_red],
-          ['texture_blue', textureLookup.texture_blue],
-        ] as const;
-        const traced = fields.flatMap(([fieldName, field]) => {
-          if (!field) return [];
-          const fieldPath = [...nodePath, 'stage', 'texture_lookup', fieldName];
-          const trace = provenance?.find((entry) => entry.fieldPath.join('\0') === fieldPath.join('\0'));
-          return [{ field, trace }];
-        });
-        const layerOne = traced.find(({ field, trace }) => (
-          trace !== undefined && (field.variable === 'texture_layer_1' || field.variable === 'texture_layer_1_blue')
-        )) ?? traced.find(({ field }) => field.variable === 'texture_layer_1')
-          ?? traced.find(({ field }) => field.variable === 'texture_layer_1_blue');
-        const fallback = traced.find(({ field, trace }) => (
-          trace !== undefined && (field.variable === 'weapon_albedo' || field.variable === 'custom_painted')
-        )) ?? traced.find(({ field }) => field.variable === 'custom_painted')
-          ?? traced.find(({ field }) => field.variable === 'weapon_albedo');
-        const candidate = layerOne ?? fallback;
-        const effectiveRef = candidate?.trace?.provenance.effectiveValue
-          ?? (candidate ? textureFieldRef(candidate.field, variables) : undefined);
-        if (candidate && effectiveRef) (layerOne ? layerOneMatches : fallbackMatches).push({
-          label: textureLabel(effectiveRef),
-          textureRef: effectiveRef,
-          transform: buildTarget(messages, node, nodePath, variables, provenance, weaponOverridePath),
-          transformLocked: candidate.field.variable === 'weapon_albedo',
-        });
-      }
-      for (const [key, combine] of [
-        ['combine_multiply', stage.combine_multiply],
-        ['combine_add', stage.combine_add],
-        ['combine_lerp', stage.combine_lerp],
-      ] as const) {
-        if (combine) visit(combine.operation_node, [...nodePath, 'stage', key, 'operation_node']);
-      }
-      if (stage.apply_sticker) visit(stage.apply_sticker.operation_node, [...nodePath, 'stage', 'apply_sticker', 'operation_node']);
-    });
-  };
   const operation = messages.operation as { operation_node?: Many<OperationNodeMsg> };
-  visit(operation.operation_node, ['operation', 'operation_node']);
+  walkStages(operation.operation_node, ['operation', 'operation_node'], ({ texture_lookup: textureLookup }, { node, path }) => {
+    if (!textureLookup) return;
+    const fields = [
+      ['texture', textureLookup.texture],
+      ['texture_red', textureLookup.texture_red],
+      ['texture_blue', textureLookup.texture_blue],
+    ] as const;
+    const traced = fields.flatMap(([fieldName, field]) => {
+      if (!field) return [];
+      const fieldPath = [...path, 'stage', 'texture_lookup', fieldName];
+      const trace = provenance?.find((entry) => entry.fieldPath.join('\0') === fieldPath.join('\0'));
+      return [{ field, trace }];
+    });
+    const layerOne = traced.find(({ field, trace }) => (
+      trace !== undefined && (field.variable === 'texture_layer_1' || field.variable === 'texture_layer_1_blue')
+    )) ?? traced.find(({ field }) => field.variable === 'texture_layer_1')
+      ?? traced.find(({ field }) => field.variable === 'texture_layer_1_blue');
+    const fallback = traced.find(({ field, trace }) => (
+      trace !== undefined && (field.variable === 'weapon_albedo' || field.variable === 'custom_painted')
+    )) ?? traced.find(({ field }) => field.variable === 'custom_painted')
+      ?? traced.find(({ field }) => field.variable === 'weapon_albedo');
+    const candidate = layerOne ?? fallback;
+    const effectiveRef = candidate?.trace?.provenance.effectiveValue
+      ?? (candidate ? textureFieldRef(candidate.field, variables) : undefined);
+    if (candidate && effectiveRef) (layerOne ? layerOneMatches : fallbackMatches).push({
+      label: textureLabel(effectiveRef) ?? 'Base Texture',
+      textureRef: effectiveRef,
+      transform: buildTarget(messages, { node, path }, variables, provenance, weaponOverridePath),
+      transformLocked: candidate.field.variable === 'weapon_albedo',
+    });
+  });
   const matches = layerOneMatches.length > 0 ? layerOneMatches : fallbackMatches;
   return matches.findLast((match) => match.transform.blockers.length === 0) ?? matches.at(-1) ?? null;
 }
@@ -475,11 +366,12 @@ export function discoverTextureTransformTargets(
   const variables = collectVariables(messages);
   const weaponOverridePath = findWeaponOverrideCollectionPath(provenance);
   const targets: (TextureTransformTargetInfo | null)[] = [];
-  walk(operation.operation_node, ['operation', 'operation_node'], (precedingNode, precedingPath, select) => {
-    const child = precedingNode && precedingPath ? combineLayerChild(precedingNode, precedingPath, select) : null;
+  walkStages(operation.operation_node, ['operation', 'operation_node'], ({ select }, _current, preceding) => {
+    if (!select) return;
+    const child = preceding ? combineLayerChild(preceding, select) : null;
     targets.push(child
-      ? { ...buildTarget(messages, child.node, child.path, variables, provenance, weaponOverridePath), layerChildIndex: child.index }
-      : buildTarget(messages, precedingNode, precedingPath, variables, provenance, weaponOverridePath));
+      ? { ...buildTarget(messages, child, variables, provenance, weaponOverridePath), layerChildIndex: child.index }
+      : buildTarget(messages, preceding, variables, provenance, weaponOverridePath));
   });
   return { targets };
 }

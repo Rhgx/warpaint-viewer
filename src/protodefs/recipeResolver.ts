@@ -7,8 +7,8 @@ import {
   stickerWeightFromString, varFieldValue, type VarEntry,
 } from './values';
 import {
-  many, type CombineStageMsg, type ItemDefinitionMsg, type ItemMsg, type Many, type OperationMsg,
-  type OperationNodeMsg, type OperationStageMsg, type PaintkitDefinitionMsg, type VarDefMsg, type VarFieldMsg,
+  many, type CombineStageMsg, type ItemDefinitionMsg, type ItemMsg, type Many,
+  type OperationNodeMsg, type OperationStageMsg, type PaintkitDefinitionMsg, type TransformFieldsMsg, type VarFieldMsg,
 } from './messages';
 import type { ResolveCtx } from './resolve';
 
@@ -31,14 +31,7 @@ function resolveTextureRef(
   return texturePublicPath(varFieldValue(chosen, dict));
 }
 
-function commonTransforms(
-  stage: {
-    adjust_black?: VarFieldMsg; adjust_offset?: VarFieldMsg; adjust_gamma?: VarFieldMsg;
-    rotation?: VarFieldMsg; translate_u?: VarFieldMsg; translate_v?: VarFieldMsg;
-    scale_uv?: VarFieldMsg; flip_u?: VarFieldMsg; flip_v?: VarFieldMsg;
-  },
-  dict: Map<string, VarEntry>,
-) {
+function commonTransforms(stage: TransformFieldsMsg, dict: Map<string, VarEntry>) {
   const flipRange = (field: VarFieldMsg | undefined): [number, number] => {
     const range = parseRange(varFieldValue(field, dict), [0, 0]);
     return range && range.every(Number.isFinite) ? range : [0, 0];
@@ -108,8 +101,7 @@ function resolveStage(
 
   if (stage.select) {
     const s = stage.select;
-    const groupsVal = varFieldValue(s.groups, dict);
-    const groups = texturePublicPath(groupsVal);
+    const groups = texturePublicPath(varFieldValue(s.groups, dict));
     const select: Array<number | string> = [];
     for (const sel of many(s.select)) {
       const v = varFieldValue(sel, dict);
@@ -132,11 +124,8 @@ function resolveStage(
         base: base ?? '',
         weight: stickerWeightFromString(varFieldValue(st.weight, dict)),
       };
-      const specVal = varFieldValue(st.spec, dict);
-      if (specVal) {
-        const spec = texturePublicPath(specVal);
-        if (spec) { entry.spec = spec; textureRefs.add(spec); }
-      }
+      const spec = texturePublicPath(varFieldValue(st.spec, dict));
+      if (spec) { entry.spec = spec; textureRefs.add(spec); }
       stickers.push(entry);
     }
     return {
@@ -155,6 +144,36 @@ function resolveStage(
   return null;
 }
 
+/** Whether expanding these nodes would reach an operation template that is already being expanded. */
+function hasTemplateCycle(nodes: Many<OperationNodeMsg>, ctx: ResolveCtx, open: readonly number[]): boolean {
+  return many(nodes).some((node) => {
+    const template = node.operation_template?.defindex;
+    if (template !== undefined) {
+      return open.includes(template) || hasTemplateCycle(ctx.opByIdx.get(template)?.operation_node, ctx, [...open, template]);
+    }
+    const stage = node.stage;
+    const parent = stage?.combine_multiply ?? stage?.combine_add ?? stage?.combine_lerp ?? stage?.apply_sticker;
+    return hasTemplateCycle(parent?.operation_node, ctx, open);
+  });
+}
+
+/** The operation one wear reads: its own override when it names one, else the paint's. Null when neither resolves. */
+export function selectOperation(paintkitDef: PaintkitDefinitionMsg, itemDef: ItemDefinitionMsg, wearIdx: number, ctx: ResolveCtx) {
+  const wears = many(itemDef.definition);
+  const wearIndex = Math.max(0, Math.min(wearIdx, wears.length - 1));
+  const perWearDef = wears.at(wearIndex);
+  const override = perWearDef?.operation_template && ctx.opByIdx.get(perWearDef.operation_template.defindex);
+  const operation = override ?? (paintkitDef.operation_template && ctx.opByIdx.get(paintkitDef.operation_template.defindex));
+  if (!operation) return null;
+  return {
+    operation,
+    perWearDef,
+    wearIndex,
+    overridden: Boolean(override),
+    headerVariables: (override ?? paintkitDef).header.variables,
+  };
+}
+
 // Mirrors tools/lib/resolve.mjs resolveRecipe, including its override order.
 export function resolveOne(
   paintkitDef: PaintkitDefinitionMsg,
@@ -164,31 +183,20 @@ export function resolveOne(
   team: 'red' | 'blu',
   ctx: ResolveCtx,
 ): { tree: RecipeNode; textureRefs: Set<string> } | null {
-  let operationMsg: OperationMsg | null = null;
-  let baseHeaderVars: Many<VarDefMsg> = paintkitDef.header.variables;
-  if (paintkitDef.operation_template) {
-    operationMsg = ctx.opByIdx.get(paintkitDef.operation_template.defindex) ?? null;
-  }
-  const defs = many(itemDef.definition);
-  const clampedIdx = Math.max(0, Math.min(wearIdx, defs.length - 1));
-  const perWearDef = defs[clampedIdx];
-  if (perWearDef && perWearDef.operation_template) {
-    const override = ctx.opByIdx.get(perWearDef.operation_template.defindex);
-    if (override) {
-      operationMsg = override;
-      baseHeaderVars = override.header.variables;
-    }
-  }
-  if (!operationMsg) return null;
+  const selected = selectOperation(paintkitDef, itemDef, wearIdx, ctx);
+  if (!selected) return null;
+  const { operation, perWearDef } = selected;
+  // No recipe, so an import sets this paint aside and still loads the others.
+  if (hasTemplateCycle(operation.operation_node, ctx, [operation.header.defindex])) return null;
 
-  const dict = buildVarDict(baseHeaderVars);
+  const dict = buildVarDict(selected.headerVariables);
   // Override order matches the SDK: item slot data vars, then item def header vars, then per-wear def vars.
   applyVarFieldOverrides(dict, slotItem.data?.variable);
   applyVarDefOverrides(dict, itemDef.header?.variables);
   if (perWearDef) applyVarFieldOverrides(dict, perWearDef.variable);
 
   const textureRefs = new Set<string>();
-  const nodes = resolveNodes(operationMsg.operation_node, ctx, dict, team, textureRefs);
+  const nodes = resolveNodes(operation.operation_node, ctx, dict, team, textureRefs);
   // A single root node is the tree; several are wrapped in a passthrough combine.
   let tree: RecipeNode;
   if (nodes.length === 1) tree = nodes[0];

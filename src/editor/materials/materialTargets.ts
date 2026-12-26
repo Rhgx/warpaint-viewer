@@ -1,30 +1,13 @@
 import type { ProtoDefKitMessages, ProtoDefKitWeaponSlot } from '../../protodefs/types';
 import { asItem } from '../../protodefs/messages';
-import type { WeaponMaterialTarget } from './materialMutations';
+import { readAtPath } from '../mutationCore';
 
 /** One weapon's current material_override state, ready for a provenance-correct write. */
 export interface WeaponMaterialTargetInfo {
   readonly weaponKey: string;
-  readonly target: WeaponMaterialTarget;
+  readonly target: ProtoDefKitWeaponSlot;
   /** The authored override path, or null when this weapon uses its stock material. */
   readonly overridePath: string | null;
-}
-
-/** Reads the value at a slot path (['definition', ...]) off the kit's two editable messages. */
-function readAtSlotPath(definition: Record<string, unknown>, path: readonly string[]): unknown {
-  if (path[0] !== 'definition') return undefined;
-  let cursor: unknown = definition;
-  for (const part of path.slice(1)) {
-    if (Array.isArray(cursor)) {
-      const index = Number(part);
-      cursor = Number.isInteger(index) ? cursor[index] : undefined;
-    } else if (cursor && typeof cursor === 'object') {
-      cursor = (cursor as Record<string, unknown>)[part];
-    } else {
-      return undefined;
-    }
-  }
-  return cursor;
 }
 
 /**
@@ -35,15 +18,14 @@ export function discoverWeaponMaterialTargets(
   messages: ProtoDefKitMessages,
   slots: readonly ProtoDefKitWeaponSlot[],
 ): WeaponMaterialTargetInfo[] {
-  const definition = messages.definition as Record<string, unknown>;
   const targets: WeaponMaterialTargetInfo[] = [];
   for (const slot of slots) {
-    const item = asItem(readAtSlotPath(definition, slot.path));
+    const item = asItem(readAtPath(messages, slot.path));
     if (!item) continue;
     const override = item.data?.material_override;
     targets.push({
       weaponKey: slot.weaponKey,
-      target: { weaponKey: slot.weaponKey, path: slot.path },
+      target: slot,
       overridePath: typeof override === 'string' && override.trim() ? override.trim() : null,
     });
   }

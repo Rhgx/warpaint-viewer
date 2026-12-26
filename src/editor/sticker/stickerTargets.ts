@@ -2,23 +2,23 @@ import type {
   ProtoDefKitMessages,
   ProtoDefRecipeWithProvenance,
   ProtoDefValueProvenance,
+  ProtoDefValueTrace,
 } from '../../protodefs/types';
 import {
   many,
   type Many,
   type OperationNodeMsg,
   type OperationStageMsg,
-  type VarDefMsg,
   type VarFieldMsg,
 } from '../../protodefs/messages';
+import { manyEntryPath } from '../../protodefs/decoderShared';
 import { sourceTextureIdentity } from '../../source/paths';
 import type { StickerQuad, StickerTarget } from './stickerMutations';
-import { EditorMutationAmbiguityError } from '../mutationCore';
+import { editableHeaders } from '../mutationCore';
 import { setStickerDestQuad } from './stickerMutations';
 
 /** A field as authored in the operation, alongside the value the resolver uses. */
 interface StickerResolvedField {
-  readonly fieldPath: readonly string[];
   readonly variableName?: string;
   /** The editable kit header's original variable value, or a literal value. */
   readonly authoredValue?: string;
@@ -95,10 +95,6 @@ function coalesceLogicalStickerTargets(targets: readonly StickerPlacementTarget[
   return output;
 }
 
-function manyEntryPath<T>(root: readonly string[], source: Many<T>, index: number): string[] {
-  return Array.isArray(source) ? [...root, String(index)] : [...root];
-}
-
 function literalFieldValue(field: VarFieldMsg | undefined): string | undefined {
   if (!field) return undefined;
   for (const key of ['string', 'float', 'double', 'uint32', 'uint64', 'sint32', 'sint64', 'bool'] as const) {
@@ -108,19 +104,12 @@ function literalFieldValue(field: VarFieldMsg | undefined): string | undefined {
 }
 
 function editableVariableValue(messages: ProtoDefKitMessages, name: string): string | undefined {
-  const matches: VarDefMsg[] = [];
-  for (const message of [messages.definition, messages.operation]) {
-    const header = message.header;
-    if (!header || typeof header !== 'object' || Array.isArray(header)) continue;
-    for (const variable of many((header as { variables?: Many<VarDefMsg> }).variables)) {
-      if (variable.name === name) matches.push(variable);
-    }
-  }
+  const matches = editableHeaders(messages).flatMap((header) => many(header.variables)).filter((variable) => variable.name === name);
   return matches.length === 1 ? matches[0].value : undefined;
 }
 
 function provenanceFor(
-  provenance: readonly { fieldPath: readonly string[]; provenance: ProtoDefValueProvenance }[] | undefined,
+  provenance: readonly ProtoDefValueTrace[] | undefined,
   fieldPath: readonly string[],
 ): ProtoDefValueProvenance | undefined {
   return provenance?.find((entry) => (
@@ -133,12 +122,11 @@ function fieldInfo(
   messages: ProtoDefKitMessages,
   field: VarFieldMsg | undefined,
   fieldPath: readonly string[],
-  provenance: readonly { fieldPath: readonly string[]; provenance: ProtoDefValueProvenance }[] | undefined,
+  provenance: readonly ProtoDefValueTrace[] | undefined,
 ): StickerResolvedField {
   const source = provenanceFor(provenance, fieldPath);
   const literal = literalFieldValue(field);
   return {
-    fieldPath,
     ...(field?.variable === undefined ? {} : { variableName: field.variable }),
     authoredValue: field?.variable ? editableVariableValue(messages, field.variable) : literal,
     resolvedValue: source?.effectiveValue ?? literal,
@@ -151,18 +139,6 @@ function parseEditableVec2(field: StickerResolvedField): readonly [number, numbe
   const values = String(field.resolvedValue).trim().split(/\s+/).filter(Boolean).map(Number);
   if (values.length < 2 || !Number.isFinite(values[0]) || !Number.isFinite(values[1])) return undefined;
   return [values[0], values[1]];
-}
-
-function duplicateDestinationVariable(
-  fields: readonly StickerResolvedField[],
-): string | undefined {
-  const seen = new Set<string>();
-  for (const field of fields) {
-    if (!field.variableName) continue;
-    if (seen.has(field.variableName)) return field.variableName;
-    seen.add(field.variableName);
-  }
-  return undefined;
 }
 
 function editableLocalSourcePath(field: StickerResolvedField): readonly string[] | undefined {
@@ -188,7 +164,7 @@ function preflightEdit(
     setStickerDestQuad(messages, target, quad);
     return undefined;
   } catch (cause) {
-    return cause instanceof EditorMutationAmbiguityError || cause instanceof Error ? cause.message : String(cause);
+    return cause instanceof Error ? cause.message : String(cause);
   }
 }
 
@@ -204,20 +180,16 @@ export function discoverStickerPlacementTargets(
   let occurrence = 0;
   const traces = resolved?.provenance;
 
-  const visitNodes = (nodes: Many<OperationNodeMsg>, root: readonly string[]) => {
-    const siblings = many(nodes);
-    siblings.forEach((node, index) => {
-      if (!node.stage) return;
-      const stagePath = [...manyEntryPath(root, nodes, index), 'stage'];
-      visitStage(node.stage, stagePath, siblings, index);
+  const visitNodes = (nodes: Many<OperationNodeMsg>, root: readonly string[], underSticker = false) => {
+    many(nodes).forEach((node, index) => {
+      if (node.stage) visitStage(node.stage, [...manyEntryPath(root, nodes, index), 'stage'], underSticker);
     });
   };
 
   const visitStage = (
     stage: OperationStageMsg,
     stagePath: readonly string[],
-    siblings: readonly OperationNodeMsg[],
-    siblingIndex: number,
+    underSticker: boolean,
   ) => {
     if (stage.apply_sticker) {
       const stickerStage = stage.apply_sticker;
@@ -254,7 +226,8 @@ export function discoverStickerPlacementTargets(
       } else if (!tl || !tr || !bl) {
         reason = 'One or more sticker corner positions are missing or are not numbers.';
       } else {
-        const duplicate = duplicateDestinationVariable([destTl, destTr, destBl]);
+        const names = [destTl, destTr, destBl].map((field) => field.variableName);
+        const duplicate = names.find((name, index) => name && names.indexOf(name) !== index);
         if (duplicate) reason = `Two corners use the same setting, “${duplicate}”. Each corner needs its own setting before the sticker can be moved.`;
         else if ([destTl, destTr, destBl].some((field, index) => (
           field.variableName
@@ -268,13 +241,16 @@ export function discoverStickerPlacementTargets(
           if (reason) quad = undefined;
         }
       }
+      const paint = many(stickerStage.operation_node);
+      // The wrapped paint is drawn first, so its stickers are listed before this one.
+      visitNodes(stickerStage.operation_node, [...stickerPath, 'operation_node'], paint.length === 1);
       output.push({
         id: `sticker:${currentOccurrence}:${stickerPath.join('/')}`,
         target,
         occurrences: [currentOccurrence],
         stagePaths: [stickerPath],
-        canMoveEarlier: siblings.some((node, index) => index < siblingIndex && Boolean(node.stage?.apply_sticker)),
-        canMoveLater: siblings.some((node, index) => index > siblingIndex && Boolean(node.stage?.apply_sticker)),
+        canMoveEarlier: paint.length === 1 && Boolean(paint[0].stage?.apply_sticker),
+        canMoveLater: underSticker,
         stickers,
         destTl,
         destTr,
@@ -283,7 +259,6 @@ export function discoverStickerPlacementTargets(
         editable: quad !== undefined,
         ...(reason ? { reason } : {}),
       });
-      visitNodes(stickerStage.operation_node, [...stickerPath, 'operation_node']);
       return;
     }
     for (const [name, combine] of [
@@ -331,11 +306,10 @@ export function stickerTargetLabel(baseRef: string | undefined, index: number): 
     // Workshop ids say nothing about the art and would crowd out the name.
     if (WORKSHOP_ID.test(raw)) continue;
     // Trailing digits are a variant counter, not part of the name.
-    const [, stem, digits] = /^(.*?)(\d*)$/.exec(raw) ?? [];
-    const token = (stem || raw).toLowerCase();
-    if (!token || UNINFORMATIVE_STICKER_TOKENS.has(token)) continue;
-    const cased = token[0].toUpperCase() + token.slice(1);
-    words.push(digits ? `${cased} ${Number(digits)}` : cased);
+    const [, stem = '', digits = ''] = /^(.*?)(\d*)$/.exec(raw) ?? [];
+    if (UNINFORMATIVE_STICKER_TOKENS.has(stem.toLowerCase())) continue;
+    if (stem) words.push(stem[0].toUpperCase() + stem.slice(1).toLowerCase());
+    if (digits) words.push(String(Number(digits)));
   }
   if (words.length === 0) return ordinal;
   const name = words.join(' ');
@@ -344,7 +318,7 @@ export function stickerTargetLabel(baseRef: string | undefined, index: number): 
 
 export function isStickerArtworkReference(reference: string): boolean {
   const lower = reference.toLowerCase();
-  if (!lower.includes('sticker') && !lower.includes('/stickers/')) return false;
+  if (!lower.includes('sticker')) return false;
   const stem = lower.replace(/\.(?:webp|vtf|png|tga|jpg|jpeg)$/, '');
   return !stem.endsWith('_s') && !stem.endsWith('_n');
 }

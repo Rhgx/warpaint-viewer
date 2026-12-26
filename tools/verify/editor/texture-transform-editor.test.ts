@@ -8,7 +8,6 @@ import {
   weaponWritableTransformFields,
   type TextureTransformField,
   type TextureTransformFieldFactMap,
-  type TextureTransformFieldFacts,
   type TextureTransformTarget,
 } from '../../../src/editor/transform/transformMutations';
 import { serializeProtoDefKitMessages } from '../../../src/editor/export/jsonExport';
@@ -93,15 +92,18 @@ test('discovers the unmasked base texture as its own transform layer', () => {
   assert.deepEqual(discovered.transform.target.stagePath, fieldPath.slice(0, -1));
 });
 
-test('Storage War exposes its crate pattern base in Transform', () => {
+function baseFor(kitId: number, weaponKey?: string) {
   const { full: decoded } = shippedProtoDefs();
-  const messages = extractKitMessages(decoded, 441);
-  const slot = getKitWeaponSlots(decoded, 441).find((entry) => entry.weaponKey === 'c_rocketlauncher');
-  assert.ok(messages && slot);
-  const recipe = resolveKitRecipeWithProvenance(decoded, 441, slot.weaponKey, 'red', 0);
-  assert.ok(recipe);
-  const base = discoverBaseTextureTransformTarget(messages, recipe.provenance);
+  const messages = extractKitMessages(decoded, kitId);
+  const weapon = weaponKey ?? getKitWeaponSlots(decoded, kitId)[0].weaponKey;
+  assert.ok(messages);
+  const base = discoverBaseTextureTransformTarget(messages, resolveKitRecipeWithProvenance(decoded, kitId, weapon, 'red', 0)?.provenance);
   assert.ok(base);
+  return base;
+}
+
+test('Storage War exposes its crate pattern base in Transform', () => {
+  const base = baseFor(441, 'c_rocketlauncher');
   assert.equal(base.label, 'Crate Pattern');
   assert.match(base.textureRef, /crate_pattern$/);
   assert.deepEqual([base.transform.rotation.min, base.transform.rotation.max], [85, 95]);
@@ -109,16 +111,6 @@ test('Storage War exposes its crate pattern base in Transform', () => {
 });
 
 test('team-texture and weapon-albedo bases use the intended transform policy', () => {
-  const { full: decoded } = shippedProtoDefs();
-  const baseFor = (kitId: number) => {
-    const messages = extractKitMessages(decoded, kitId);
-    const slot = getKitWeaponSlots(decoded, kitId)[0];
-    assert.ok(messages && slot);
-    const recipe = resolveKitRecipeWithProvenance(decoded, kitId, slot.weaponKey, 'red', 0);
-    const base = discoverBaseTextureTransformTarget(messages, recipe?.provenance);
-    assert.ok(base);
-    return base;
-  };
   assert.equal(baseFor(442).transformLocked, false, 'Die\'n Dasher layer 1 is editable');
   assert.equal(baseFor(423).transformLocked, true, 'Gobi Glazed weapon albedo stays locked');
   assert.equal(baseFor(390).transformLocked, false, 'Dragon Slayer custom paint base is editable');
@@ -128,7 +120,7 @@ const weaponOverridePath = ['definition', 'rocketlauncher', 'data', 'variable'] 
 
 // Fields that are variable-backed (with a resolvable value) and every other field literal or absent.
 function factsWithVariables(variable: readonly TextureTransformField[]): TextureTransformFieldFactMap {
-  const fact = (field: TextureTransformField): TextureTransformFieldFacts => ({
+  const fact = (field: TextureTransformField) => ({
     variable: variable.includes(field),
     editable: true,
     headerInherits: true,
@@ -203,7 +195,7 @@ test('a header variable that opts out of inheritance keeps its field shared', ()
       variableName: 'texture_layer_1',
       effectiveValue: 'patterns/test/base',
       sourcePath: ['operation', 'header', 'variables', '0'],
-      editableSourcePath: ['definition', 'rocketlauncher', 'data', 'variable', '0'],
+      editableSourcePath: [...weaponOverridePath, '0'],
       scope: 'weapon' as const,
       canOverride: true,
     },
@@ -243,10 +235,8 @@ test('texture transform scope, normalization and JSON round trip', () => {
 
   const weaponTarget: TextureTransformTarget = {
     stagePath,
-    fieldSourcePaths: {
-      rotation: ['definition', 'rocketlauncher', 'data', 'variable', '0'],
-    },
-    weaponOverridePath: ['definition', 'rocketlauncher', 'data', 'variable'],
+    fieldSourcePaths: { rotation: [...weaponOverridePath, '0'] },
+    weaponOverridePath,
   };
   const weaponOnly = setTextureTransformRange(original, weaponTarget, 'rotation', {
     mode: 'fixed', min: 45, max: 45,
@@ -261,8 +251,8 @@ test('texture transform scope, normalization and JSON round trip', () => {
     provenance: {
       variableName: 'layer_rotation',
       effectiveValue: '10 20',
-      sourcePath: ['definition', 'rocketlauncher', 'data', 'variable', '0'],
-      editableSourcePath: ['definition', 'rocketlauncher', 'data', 'variable', '0'],
+      sourcePath: [...weaponOverridePath, '0'],
+      editableSourcePath: [...weaponOverridePath, '0'],
       scope: 'weapon' as const,
       canOverride: true,
     },
@@ -296,6 +286,18 @@ test('texture transform scope, normalization and JSON round trip', () => {
   const roundTrip = { definition: literal.definition, operation: importedOperation.value };
   assert.deepEqual(dig(textureStage(roundTrip), 'translate_u'), { string: '0.25' });
   assert.equal(dig(headerVariable(roundTrip), 'value'), '0 360');
+});
+
+test('a weapon in the repeated item array takes and loses its own override', () => {
+  const messages = fixture();
+  messages.definition.item = [{ item_definition_template: { defindex: 3, type: 8 }, data: { variable: [] } }];
+  const itemPath = ['definition', 'item', '0', 'data', 'variable'];
+  const value = { mode: 'fixed', min: 45, max: 45 } as const;
+  const edited = setTextureTransformRange(messages, { stagePath, weaponOverridePath: itemPath }, 'rotation', value);
+  const itemVariables = (from: ProtoDefKitMessages) => dig(from.definition, 'item', 0, 'data', 'variable');
+  assert.deepEqual(itemVariables(edited), [{ variable: 'layer_rotation', string: '45' }]);
+  const promoted = pushTextureTransformRangeToAllWeapons(edited, { stagePath }, 'rotation', value, [itemPath]);
+  assert.deepEqual(itemVariables(promoted), []);
 });
 
 test('combine UV fields are not editable', () => {

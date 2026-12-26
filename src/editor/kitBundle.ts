@@ -65,15 +65,11 @@ export function sameBundleContent(a: ProtoDefKitBundle, b: ProtoDefKitBundle): b
 // Deep-frozen objects; a frozen snapshot can be reused by reference instead of cloned again.
 const frozenSnapshots = new WeakSet<object>();
 
-/** Freezes decoder messages to catch accidental UI mutation. The visited set keeps cycles safe. */
-function freezeDeep<T>(value: T, visited = new WeakSet<object>()): T {
+/** Freezes decoder messages to catch accidental UI mutation. */
+function freezeDeep<T>(value: T): T {
   if (!value || typeof value !== 'object') return value;
-  if (ArrayBuffer.isView(value)) return value;
-  const object = value as object;
-  if (visited.has(object)) return value;
-  visited.add(object);
-  for (const child of Object.values(object as Record<string, unknown>)) freezeDeep(child, visited);
-  frozenSnapshots.add(object);
+  for (const child of Object.values(value)) freezeDeep(child);
+  frozenSnapshots.add(value);
   return Object.freeze(value);
 }
 
@@ -84,14 +80,11 @@ function snapshotMessage<T>(value: T): T {
 
 /** Freezes a working bundle into a snapshot that shares no mutable state with its input. Frozen parts are reused by reference. */
 export function snapshotBundle(bundle: ProtoDefKitBundle): ProtoDefKitBundle {
-  const next = {
+  return Object.freeze({
     ...bundle,
     scopes: snapshotMessage(bundle.scopes),
     definition: snapshotMessage(bundle.definition),
     operations: bundle.operations.map(snapshotMessage),
     itemDefinitions: bundle.itemDefinitions.map(snapshotMessage),
-  };
-  // Every part above is already a frozen snapshot, so only the wrapper is left to freeze.
-  frozenSnapshots.add(next);
-  return Object.freeze(next);
+  });
 }

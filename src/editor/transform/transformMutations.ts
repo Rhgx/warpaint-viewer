@@ -3,10 +3,9 @@ import {
   many, type Many, type OperationNodeMsg, type TextureStageMsg, type VarDefMsg, type VarFieldMsg,
 } from '../../protodefs/messages';
 import {
-  EditorMutationAmbiguityError, cloneMessages, collectStages, literalFieldValue, replaceMany, setSelectFieldValue,
+  EditorMutationAmbiguityError, cloneMessages, collectStages, literalFieldValue, readAtPath, replaceMany,
+  setSelectFieldValue, weaponOverrideCollection,
 } from '../mutationCore';
-
-// Texture transform, flip, and team-color mutations.
 
 export type TextureTransformRangeField = 'rotation' | 'scale_uv' | 'translate_u' | 'translate_v';
 export type TextureTransformFlipField = 'flip_u' | 'flip_v';
@@ -18,7 +17,7 @@ export interface TextureTransformRangeValue {
 }
 
 export interface TextureTransformTarget {
-  /** Exact authored path from the operation root to a texture or combine stage. */
+  /** Exact authored path from the operation root to a texture_lookup stage. */
   stagePath: readonly string[];
   /** Per-field exact weapon-local override, when one already exists for that field's variable. */
   fieldSourcePaths?: Partial<Record<TextureTransformRangeField | TextureTransformFlipField, readonly string[]>>;
@@ -55,7 +54,7 @@ function isWeaponWritableField(
 ): boolean {
   if (!facts.variable) return false;
   const sourcePath = target.fieldSourcePaths?.[field];
-  if (sourcePath) return sourcePath[0] === 'definition' && sourcePath[1] !== 'header';
+  if (sourcePath) return true;
   // An override write sets the header's inherit to true, which would activate overrides on other weapons when it was false.
   return target.weaponOverridePath !== undefined && facts.headerInherits;
 }
@@ -76,28 +75,16 @@ export function defaultTransformScope(
   return weaponWritableTransformFields(target, facts).some((field) => facts[field].editable) ? 'weapon' : 'all';
 }
 
-const TRANSFORM_STAGE_NAMES = new Set(['texture_lookup']);
-
 function textureTransformStage(operation: Record<string, unknown>, target: TextureTransformTarget): TextureStageMsg {
   const path = target.stagePath;
-  if (path[0] !== 'operation' || !TRANSFORM_STAGE_NAMES.has(path.at(-1) ?? '') || path.at(-2) !== 'stage') {
+  if (path[0] !== 'operation' || path.at(-1) !== 'texture_lookup' || path.at(-2) !== 'stage') {
     throw new EditorMutationAmbiguityError('This texture transform target does not identify an editable texture stage.');
   }
-  let cursor: unknown = operation;
-  for (const part of path.slice(1)) {
-    if (Array.isArray(cursor)) {
-      const index = Number(part);
-      cursor = Number.isInteger(index) ? cursor[index] : undefined;
-    } else if (cursor && typeof cursor === 'object') {
-      cursor = (cursor as Record<string, unknown>)[part];
-    } else {
-      cursor = undefined;
-    }
-  }
-  if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) {
+  const stage = readAtPath(operation, path.slice(1));
+  if (!stage || typeof stage !== 'object' || Array.isArray(stage)) {
     throw new EditorMutationAmbiguityError('This texture transform stage no longer exists in this operation.');
   }
-  return cursor as TextureStageMsg;
+  return stage as TextureStageMsg;
 }
 
 function formatTransformNumber(value: number): string {
@@ -122,16 +109,11 @@ export function setTextureTransformRange(
   field: TextureTransformRangeField,
   value: TextureTransformRangeValue,
 ): ProtoDefKitMessages {
-  if (!Number.isFinite(value.min) || !Number.isFinite(value.max)) {
-    throw new TypeError('Texture transform values must be finite numbers.');
-  }
   const next = cloneMessages(messages);
   const stage = textureTransformStage(next.operation, target);
-  const existing = stage[field] ?? {};
-  const raw = formatTransformRange(value);
-  const sourcePath = target.fieldSourcePaths?.[field];
-  const written = setSelectFieldValue(next, existing, raw, false, sourcePath, !sourcePath ? target.weaponOverridePath : undefined);
-  stage[field] = written;
+  stage[field] = setSelectFieldValue(
+    next, stage[field] ?? {}, formatTransformRange(value), false, target.fieldSourcePaths?.[field], target.weaponOverridePath,
+  );
   return next;
 }
 
@@ -152,24 +134,11 @@ export function pushTextureTransformRangeToAllWeapons(
   if (!variableName) return next;
 
   for (const path of weaponOverridePaths) {
-    const [root, ...parts] = path;
-    if (root !== 'definition' || parts.length === 0) continue;
-    let owner: Record<string, unknown> = next.definition;
-    let valid = true;
-    for (const part of parts.slice(0, -1)) {
-      const child = owner[part];
-      if (!child || typeof child !== 'object' || Array.isArray(child)) {
-        valid = false;
-        break;
-      }
-      owner = child as Record<string, unknown>;
-    }
-    if (!valid) continue;
-    const key = parts.at(-1)!;
-    const prior = owner[key] as Many<VarFieldMsg> | undefined;
-    const fields = many(prior);
+    const collection = weaponOverrideCollection(next, path);
+    if (!collection) continue;
+    const fields = many(collection.fields);
     const filtered = fields.filter((entry) => entry.variable !== variableName);
-    if (filtered.length !== fields.length) replaceMany(owner, key, prior, filtered);
+    if (filtered.length !== fields.length) replaceMany(collection.owner, collection.key, collection.fields, filtered);
   }
   return next;
 }
@@ -277,10 +246,8 @@ export function setTextureTransformFlip(
   const field: TextureTransformFlipField = axis === 'u' ? 'flip_u' : 'flip_v';
   const next = cloneMessages(messages);
   const stage = textureTransformStage(next.operation, target);
-  const existing = stage[field] ?? {};
-  const raw = allowed ? '1' : '0';
-  const sourcePath = target.fieldSourcePaths?.[field];
-  const written = setSelectFieldValue(next, existing, raw, false, sourcePath, !sourcePath ? target.weaponOverridePath : undefined);
-  stage[field] = written;
+  stage[field] = setSelectFieldValue(
+    next, stage[field] ?? {}, allowed ? '1' : '0', false, target.fieldSourcePaths?.[field], target.weaponOverridePath,
+  );
   return next;
 }

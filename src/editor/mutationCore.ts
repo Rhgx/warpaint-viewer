@@ -3,8 +3,6 @@ import {
   many, type Many, type OperationNodeMsg, type OperationStageMsg, type VarDefMsg, type VarFieldMsg,
 } from '../protodefs/messages';
 
-// Shared proto-message helpers and the ambiguity error used by the editor mutation domains.
-
 /** A refused edit is preferable to silently changing a different authored scope. */
 export class EditorMutationAmbiguityError extends Error {
   constructor(message: string) {
@@ -13,15 +11,10 @@ export class EditorMutationAmbiguityError extends Error {
   }
 }
 
-export type MutableMessages = {
-  definition: Record<string, unknown>;
-  operation: Record<string, unknown>;
-};
-
-export function cloneMessages(messages: ProtoDefKitMessages): MutableMessages {
+export function cloneMessages(messages: ProtoDefKitMessages): ProtoDefKitMessages {
   // Exported proto messages are intentionally plain data. structuredClone keeps
   // unknown keys and singleton-vs-array field shape unlike JSON round-tripping.
-  return structuredClone(messages) as MutableMessages;
+  return structuredClone(messages);
 }
 
 export function literalFieldValue(field: VarFieldMsg | undefined): string | undefined {
@@ -32,19 +25,22 @@ export function literalFieldValue(field: VarFieldMsg | undefined): string | unde
   return undefined;
 }
 
+/** The definition and operation headers, in lookup order. A missing or malformed header is skipped. */
+export function editableHeaders(messages: ProtoDefKitMessages): (Record<string, unknown> & { variables?: Many<VarDefMsg> })[] {
+  return [messages.definition.header, messages.operation.header].filter((header): header is Record<string, unknown> => (
+    Boolean(header) && typeof header === 'object' && !Array.isArray(header)
+  ));
+}
+
 export function findEditableVariable(
-  messages: MutableMessages,
+  messages: ProtoDefKitMessages,
   variableName: string,
 ): { owner: Record<string, unknown>; all: Many<VarDefMsg>; index: number; variable: VarDefMsg } {
-  for (const message of [messages.definition, messages.operation]) {
-    const matches: Array<{ owner: Record<string, unknown>; all: Many<VarDefMsg>; index: number; variable: VarDefMsg }> = [];
-    const header = message.header;
-    if (!header || typeof header !== 'object' || Array.isArray(header)) continue;
-    const owner = header as Record<string, unknown>;
-    const variables = owner.variables as Many<VarDefMsg> | undefined;
-    many(variables).forEach((variable, index) => {
-      if (variable.name === variableName) matches.push({ owner, all: variables, index, variable });
-    });
+  for (const owner of editableHeaders(messages)) {
+    const all = owner.variables;
+    const matches = many(all).flatMap((variable, index) => (
+      variable.name === variableName ? [{ owner, all, index, variable }] : []
+    ));
     if (matches.length === 1) return matches[0];
     if (matches.length > 1) {
       throw new EditorMutationAmbiguityError(`Select variable “${variableName}” appears ${matches.length} times in one header.`);
@@ -53,13 +49,44 @@ export function findEditableVariable(
   throw new EditorMutationAmbiguityError(`Select variable “${variableName}” is not present in an editable header.`);
 }
 
-export function selectFieldValue(messages: MutableMessages, field: VarFieldMsg): string | undefined {
+/** Walks named fields and list indexes from `root`. Undefined when any step is missing. */
+export function readAtPath(root: unknown, path: readonly string[]): unknown {
+  let cursor = root;
+  for (const part of path) {
+    if (Array.isArray(cursor)) {
+      const index = Number(part);
+      cursor = Number.isInteger(index) ? cursor[index] : undefined;
+    } else if (cursor && typeof cursor === 'object') {
+      cursor = (cursor as Record<string, unknown>)[part];
+    } else {
+      return undefined;
+    }
+  }
+  return cursor;
+}
+
+/** One weapon's override of a variable and its exact path, or null unless the collection holds exactly one. */
+export function findWeaponOverride(
+  messages: ProtoDefKitMessages,
+  collectionPath: readonly string[],
+  variableName: string,
+): { field: VarFieldMsg; path: readonly string[] } | null {
+  const collection = readAtPath(messages, collectionPath) as Many<VarFieldMsg>;
+  const matches = many(collection).flatMap((field, index) => (
+    field.variable === variableName
+      ? [{ field, path: Array.isArray(collection) ? [...collectionPath, String(index)] : collectionPath }]
+      : []
+  ));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export function selectFieldValue(messages: ProtoDefKitMessages, field: VarFieldMsg): string | undefined {
   if (!field.variable) return literalFieldValue(field);
   return findEditableVariable(messages, field.variable).variable.value;
 }
 
 export function setSelectFieldValue(
-  messages: MutableMessages,
+  messages: ProtoDefKitMessages,
   field: VarFieldMsg,
   value: string,
   lockInheritance = false,
@@ -71,45 +98,39 @@ export function setSelectFieldValue(
     setVariableFieldAtSourcePath(messages, field.variable, sourcePath, value);
     return field;
   }
-  if (overridePath) {
-    upsertVariableFieldAtPath(messages, field.variable, overridePath, value);
-    const match = findEditableVariable(messages, field.variable);
-    const variables = many(match.all).map((variable, index) => (
-      index === match.index ? { ...variable, inherit: true } : variable
-    ));
-    replaceMany(match.owner, 'variables', match.all, variables);
-    return field;
-  }
+  if (overridePath) upsertVariableFieldAtPath(messages, field.variable, overridePath, value);
+  const patch = overridePath ? { inherit: true } : { value, ...(lockInheritance ? { inherit: false } : {}) };
   const match = findEditableVariable(messages, field.variable);
   const replaced = many(match.all).map((variable, index) => (
-    index === match.index
-      ? { ...variable, value, ...(lockInheritance ? { inherit: false } : {}) }
-      : variable
+    index === match.index ? { ...variable, ...patch } : variable
   ));
   replaceMany(match.owner, 'variables', match.all, replaced);
   return field;
 }
 
+/** The object that holds a weapon's `variable` list. Weapons in the repeated `item` array have an index in their path. */
+export function weaponOverrideCollection(
+  messages: ProtoDefKitMessages,
+  collectionPath: readonly string[],
+): { owner: Record<string, unknown>; key: string; fields: Many<VarFieldMsg> } | null {
+  const owner = readAtPath(messages, collectionPath.slice(0, -1));
+  const key = collectionPath.at(-1);
+  if (!owner || typeof owner !== 'object' || Array.isArray(owner) || key === undefined) return null;
+  const record = owner as Record<string, unknown>;
+  return { owner: record, key, fields: record[key] as Many<VarFieldMsg> };
+}
+
 export function upsertVariableFieldAtPath(
-  messages: MutableMessages,
+  messages: ProtoDefKitMessages,
   variableName: string,
   collectionPath: readonly string[],
   value: string,
 ): void {
-  const [root, ...parts] = collectionPath;
-  if ((root !== 'definition' && root !== 'operation') || parts.length === 0) {
+  const collection = weaponOverrideCollection(messages, collectionPath);
+  if (!collection) {
     throw new EditorMutationAmbiguityError(`Variable "${variableName}" has no editable weapon override collection.`);
   }
-  let owner: Record<string, unknown> = root === 'definition' ? messages.definition : messages.operation;
-  for (const part of parts.slice(0, -1)) {
-    const child = owner[part];
-    if (!child || typeof child !== 'object' || Array.isArray(child)) {
-      throw new EditorMutationAmbiguityError(`Variable "${variableName}" has no editable weapon override collection.`);
-    }
-    owner = child as Record<string, unknown>;
-  }
-  const key = parts.at(-1)!;
-  const prior = owner[key] as Many<VarFieldMsg> | undefined;
+  const { owner, key, fields: prior } = collection;
   const fields = many(prior);
   const matches = fields.flatMap((field, index) => field.variable === variableName ? [index] : []);
   if (matches.length > 1) {
@@ -149,31 +170,16 @@ export function replaceMany<T>(owner: Record<string, unknown>, key: string, prio
 }
 
 export function setVariableFieldAtSourcePath(
-  messages: MutableMessages,
+  messages: ProtoDefKitMessages,
   variableName: string,
   sourcePath: readonly string[],
   value: string,
 ): void {
-  const [root, ...parts] = sourcePath;
-  if ((root !== 'definition' && root !== 'operation') || parts.length === 0) {
-    throw new EditorMutationAmbiguityError(`Variable “${variableName}” resolves outside this editable kit.`);
-  }
-  let owner: Record<string, unknown> = root === 'definition' ? messages.definition : messages.operation;
-  for (const part of parts.slice(0, -1)) {
-    const child = owner[part];
-    if (!child || typeof child !== 'object') {
-      throw new EditorMutationAmbiguityError(`Variable “${variableName}” no longer has its authored weapon override.`);
-    }
-    owner = child as Record<string, unknown>;
-  }
-  const key = parts.at(-1)!;
-  const field = owner[key];
-  if (!field || typeof field !== 'object' || Array.isArray(field)
-    || (field as VarFieldMsg).variable !== variableName) {
+  const owner = readAtPath(messages, sourcePath.slice(0, -1)) as Record<string, VarFieldMsg | undefined> | undefined;
+  const key = sourcePath.at(-1)!;
+  const field = owner?.[key];
+  if (!owner || field?.variable !== variableName) {
     throw new EditorMutationAmbiguityError(`Weapon provenance no longer identifies variable “${variableName}” in this draft.`);
   }
-  const authored = field as VarFieldMsg;
-  const literal = { ...authored };
-  delete literal.variable;
-  owner[key] = { ...fieldWithLiteralLike(literal, value), variable: variableName };
+  owner[key] = { ...fieldWithLiteralLike({ ...field, variable: undefined }, value), variable: variableName };
 }

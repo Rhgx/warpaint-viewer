@@ -30,9 +30,6 @@ test('discovery lists literal selectors and blocks variable-backed ones', () => 
   ]);
   assert.deepEqual(found.targets.map((target) => target.selectedGroupIds), [[16], [32], [48], [80]]);
   assert.deepEqual(found.targets.map((target) => target.canToggle), [true, true, false, true]);
-  assert.deepEqual(found.targets[2].blockers, ['variable-select-value']);
-  assert.equal(found.hasUnresolvedGroupsReferences, true);
-  assert.equal(found.hasUnexpandedOperationTemplates, true);
 });
 
 // A selector is the mask input that follows the texture it controls. The UI

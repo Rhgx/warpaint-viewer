@@ -58,10 +58,7 @@ export interface ItemDefinitionMsg {
   definition?: Many<DefinitionEntryMsg>;
 }
 
-export interface TextureStageMsg {
-  texture?: VarFieldMsg;
-  texture_red?: VarFieldMsg;
-  texture_blue?: VarFieldMsg;
+export interface TransformFieldsMsg {
   adjust_black?: VarFieldMsg;
   adjust_offset?: VarFieldMsg;
   adjust_gamma?: VarFieldMsg;
@@ -73,16 +70,13 @@ export interface TextureStageMsg {
   flip_v?: VarFieldMsg;
 }
 
-export interface CombineStageMsg {
-  adjust_black?: VarFieldMsg;
-  adjust_offset?: VarFieldMsg;
-  adjust_gamma?: VarFieldMsg;
-  rotation?: VarFieldMsg;
-  translate_u?: VarFieldMsg;
-  translate_v?: VarFieldMsg;
-  scale_uv?: VarFieldMsg;
-  flip_u?: VarFieldMsg;
-  flip_v?: VarFieldMsg;
+export interface TextureStageMsg extends TransformFieldsMsg {
+  texture?: VarFieldMsg;
+  texture_red?: VarFieldMsg;
+  texture_blue?: VarFieldMsg;
+}
+
+export interface CombineStageMsg extends TransformFieldsMsg {
   operation_node?: Many<OperationNodeMsg>;
 }
 

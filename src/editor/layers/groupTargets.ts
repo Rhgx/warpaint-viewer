@@ -1,5 +1,6 @@
 import type { ProtoDefKitMessages, ProtoDefValueTrace } from '../../protodefs/types';
 import { many, type Many, type OperationNodeMsg, type OperationStageMsg, type VarDefMsg, type VarFieldMsg } from '../../protodefs/messages';
+import { manyEntryPath } from '../../protodefs/decoderShared';
 import type { GroupTextureTarget, SelectGroupTarget } from './groupMutations';
 import { normalizeGroupTextureReference } from './groupNames';
 
@@ -8,7 +9,7 @@ interface GroupSelectTargetInfo {
   target: SelectGroupTarget;
   /** The unmodified literal string from CMsgPaintKit_Operation_SelectStage.groups. */
   groupsRef: string;
-  /** Distinct non-zero group ids that can be read without resolving variables. */
+  /** Distinct non-zero group ids, from literals and header variable values. */
   selectedGroupIds: number[];
   /** The authored texture reference this selector masks, when it is unambiguous. */
   textureRef?: string;
@@ -18,24 +19,13 @@ interface GroupSelectTargetInfo {
   sourceKey: string;
   /** True while at least one selector slot can still be overridden by a weapon or wear definition. */
   hasInheritedVariableValues: boolean;
-  /** False when a select value is variable-backed or not a valid raw group id. */
+  /** False when a value does not resolve to a valid raw group id, or no inherited value can be written for this weapon. */
   canToggle: boolean;
-  /** Why this target is read-only. Empty for a directly editable target. */
-  blockers: GroupSelectTargetBlocker[];
 }
-
-type GroupSelectTargetBlocker =
-  | 'variable-select-value'
-  | 'invalid-select-value'
-  | 'uneditable-weapon-select-value';
 
 export interface GroupSelectDiscovery {
   /** Select stages with a literal groups-texture reference. */
   targets: GroupSelectTargetInfo[];
-  /** True when an operation template stops traversal at an external operation. */
-  hasUnexpandedOperationTemplates: boolean;
-  /** True when a select stage's groups field is not a direct literal string. */
-  hasUnresolvedGroupsReferences: boolean;
 }
 
 /** Find the inherited groups variable and scope its write to the active weapon. */
@@ -93,9 +83,16 @@ function literalGroupId(field: VarFieldMsg): number | undefined {
   return Number.isSafeInteger(value) && value >= 0 && value <= 255 ? value : undefined;
 }
 
-function singleVariableValue(variableName: string, variables: ReadonlyMap<string, VarDefMsg[]>): string | undefined {
+export function singleVariableValue(variableName: string, variables: ReadonlyMap<string, VarDefMsg[]>): string | undefined {
   const matches = variables.get(variableName);
   return matches?.length === 1 ? matches[0].value : undefined;
+}
+
+/** Whether the field's header variable is unique and inherits. Only then can a weapon override leave other weapons unchanged. */
+export function headerInherits(field: VarFieldMsg | undefined, variables: ReadonlyMap<string, VarDefMsg[]>): boolean {
+  if (!field?.variable) return false;
+  const matches = variables.get(field.variable);
+  return matches?.length === 1 && matches[0].inherit !== false;
 }
 
 /** Resolve a texture field only when its authored value has one clear source. */
@@ -110,7 +107,7 @@ function textureReference(
 }
 
 /** Readable name from a texture reference's basename. The folder is omitted from the compact UI. */
-function textureLabel(textureRef: string): string | undefined {
+export function textureLabel(textureRef: string): string | undefined {
   const clean = textureRef.replace(/[?#].*$/, '').replace(/\\/g, '/').replace(/\/+$/, '');
   const base = clean.split('/').pop()
     ?.replace(/\.(?:vtf|tga|png|webp)$/i, '')
@@ -119,6 +116,8 @@ function textureLabel(textureRef: string): string | undefined {
   if (!base) return undefined;
   const words = base.split(/[_\-\s]+/).filter(Boolean);
   if (words.length === 0) return undefined;
+  // A leading workshop id says nothing about the art.
+  if (words.length > 1 && /^\d{6,}$/.test(words[0])) words.shift();
   return words.map((word) => {
     if (/^\d+$/.test(word) || /^[A-Z0-9]+$/.test(word)) return word;
     return word[0].toUpperCase() + word.slice(1);
@@ -142,32 +141,29 @@ function textureReferencesInNode(
   return [];
 }
 
-/**
- * A select stage masks the sibling just before it. A multi-texture sibling has no single
- * display name, so callers fall back to the selector variable name.
- */
-function selectTextureReferences(
+export interface PlacedNode {
+  readonly node: OperationNodeMsg;
+  readonly path: readonly string[];
+}
+
+/** Visits every authored stage depth-first with its sibling just before it. Layer and transform discovery share it, so their targets line up. */
+export function walkStages(
   nodes: Many<OperationNodeMsg>,
-  visit: (stage: OperationStageMsg, textureRef: string | undefined) => void,
-  variables: ReadonlyMap<string, VarDefMsg[]>,
-  state: { hasUnexpandedOperationTemplates: boolean },
+  path: readonly string[],
+  visit: (stage: OperationStageMsg, current: PlacedNode, preceding: PlacedNode | undefined) => void,
 ): void {
-  const entries = many(nodes);
-  for (let index = 0; index < entries.length; index += 1) {
-    const node = entries[index];
-    if (node.operation_template) state.hasUnexpandedOperationTemplates = true;
+  let preceding: PlacedNode | undefined;
+  many(nodes).forEach((node, index) => {
+    const current = { node, path: manyEntryPath(path, nodes, index) };
     const stage = node.stage;
-    if (!stage) continue;
-    if (stage.select) {
-      const refs = textureReferencesInNode(entries[index - 1], variables);
-      const unique = [...new Set(refs)];
-      visit(stage, unique.length === 1 ? unique[0] : undefined);
+    if (stage) {
+      visit(stage, current, preceding);
+      for (const key of ['combine_multiply', 'combine_add', 'combine_lerp', 'apply_sticker'] as const) {
+        walkStages(stage[key]?.operation_node, [...current.path, 'stage', key, 'operation_node'], visit);
+      }
     }
-    for (const combine of [stage.combine_multiply, stage.combine_add, stage.combine_lerp]) {
-      if (combine) selectTextureReferences(combine.operation_node, visit, variables, state);
-    }
-    if (stage.apply_sticker) selectTextureReferences(stage.apply_sticker.operation_node, visit, variables, state);
-  }
+    preceding = current;
+  });
 }
 
 /** Header variables by name, from the first header that declares each name. */
@@ -184,55 +180,40 @@ export function collectVariables(messages: ProtoDefKitMessages): Map<string, Var
   return variables;
 }
 
-/** Find literal group-map select stages in the editable operation. Variable values are never resolved or guessed. */
+/** Find literal group-map select stages in the editable operation. */
 export function discoverGroupSelectTargets(
   messages: ProtoDefKitMessages,
   provenance?: readonly ProtoDefValueTrace[],
 ): GroupSelectDiscovery {
   const targets: GroupSelectTargetInfo[] = [];
   const occurrences = new Map<string, number>();
-  const state = { hasUnexpandedOperationTemplates: false, hasUnresolvedGroupsReferences: false };
   const operation = messages.operation as { operation_node?: Many<OperationNodeMsg> };
   const variables = collectVariables(messages);
 
-  selectTextureReferences(operation.operation_node, (stage, textureRef) => {
-    const select = stage.select;
-    if (!select) return;
-    const groupsRef = directLiteralGroupRef(select.groups);
-    if (groupsRef === undefined) {
-      state.hasUnresolvedGroupsReferences = true;
-      return;
-    }
+  walkStages(operation.operation_node, ['operation', 'operation_node'], ({ select }, _current, preceding) => {
+    const groupsRef = directLiteralGroupRef(select?.groups);
+    if (!select || groupsRef === undefined) return;
 
+    // A select stage masks the sibling just before it. A multi-texture sibling has no single
+    // display name, so the label falls back to the selector variable name.
+    const maskedRefs = new Set(textureReferencesInNode(preceding?.node, variables));
+    const textureRef = maskedRefs.size === 1 ? [...maskedRefs][0] : undefined;
     const occurrence = occurrences.get(groupsRef) ?? 0;
     occurrences.set(groupsRef, occurrence + 1);
-    const blockers = new Set<GroupSelectTargetBlocker>();
     const ids = new Set<number>();
     const selectFields = many(select.select);
-    const headerInheritedSelectFields = selectFields.map((field) => {
-      if (!field.variable) return false;
-      const matches = variables.get(field.variable);
-      return matches?.length === 1 && matches[0].inherit !== false;
-    });
+    const headerInheritedSelectFields = selectFields.map((field) => headerInherits(field, variables));
     const variableNames = selectFields.map((field) => field.variable).filter((name): name is string => Boolean(name));
     const variableStem = selectFields.find((field) => field.variable)?.variable
       ?.replace(/_select_\d+$/i, '')
       .replace(/_/g, ' ');
+    let canToggle = true;
     for (const field of selectFields) {
-      let id: number | undefined;
-      if (field.variable !== undefined) {
-        const matches = variables.get(field.variable);
-        const value = matches?.length === 1 ? matches[0].value : undefined;
-        id = value === undefined ? undefined : literalGroupId({ string: value });
-        if (id === undefined) blockers.add('variable-select-value');
-      } else {
-        id = literalGroupId(field);
-      }
-      if (id === undefined) {
-        if (field.variable === undefined) blockers.add('invalid-select-value');
-        continue;
-      }
-      if (id !== 0) ids.add(id);
+      const id = literalGroupId(field.variable === undefined
+        ? field
+        : { string: singleVariableValue(field.variable, variables) });
+      if (id === undefined) canToggle = false;
+      else if (id !== 0) ids.add(id);
     }
     const valueSourcePaths = selectFields.map((field) => {
       if (!field.variable) return undefined;
@@ -245,7 +226,7 @@ export function discoverGroupSelectTargets(
       return unique.length === 1 ? unique[0] : undefined;
     });
     const overrideParents = [...new Map(valueSourcePaths.filter((path): path is string[] => Boolean(path)).map((path) => {
-      const parent = path.slice(0, -1);
+      const parent = path.at(-1) === 'variable' ? path : path.slice(0, -1);
       return [parent.join('\0'), parent];
     })).values()];
     const valueOverridePath = overrideParents.length === 1 ? overrideParents[0] : undefined;
@@ -255,9 +236,7 @@ export function discoverGroupSelectTargets(
       inherits && (provenance === undefined || valueSourcePaths[index] !== undefined)
     ));
     const hasInheritedVariableValues = inheritedSelectFields.some(Boolean);
-    if (headerInheritedSelectFields.some(Boolean) && !hasInheritedVariableValues) {
-      blockers.add('uneditable-weapon-select-value');
-    }
+    if (headerInheritedSelectFields.some(Boolean) && !hasInheritedVariableValues) canToggle = false;
     targets.push({
       target: {
         groupsValue: groupsRef,
@@ -269,19 +248,16 @@ export function discoverGroupSelectTargets(
       groupsRef,
       selectedGroupIds: [...ids].sort((a, b) => a - b),
       textureRef,
-      label: textureRef && textureLabel(textureRef)
-        ? textureLabel(textureRef)!
-        : variableStem
-        ? variableStem.replace(/\b\w/g, (letter) => letter.toUpperCase())
-        : `Paint Layer ${targets.length + 1}`,
+      label: (textureRef && textureLabel(textureRef))
+        || variableStem?.replace(/\b\w/g, (letter) => letter.toUpperCase())
+        || `Paint Layer ${targets.length + 1}`,
       sourceKey: variableNames.length === selectFields.length
         ? `variables:${variableNames.join('|')}`
         : `literal:${groupsRef}:${occurrence}`,
       hasInheritedVariableValues,
-      canToggle: blockers.size === 0,
-      blockers: [...blockers],
+      canToggle,
     });
-  }, variables, state);
+  });
 
-  return { targets, ...state };
+  return { targets };
 }

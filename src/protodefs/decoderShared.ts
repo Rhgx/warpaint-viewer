@@ -22,8 +22,8 @@ export interface ResolvedSlot {
   weaponKey: string;
 }
 
-export function manyEntryPath<T>(root: string[], source: Many<T>, index: number): string[] {
-  return Array.isArray(source) ? [...root, String(index)] : root;
+export function manyEntryPath<T>(root: readonly string[], source: Many<T>, index: number): string[] {
+  return Array.isArray(source) ? [...root, String(index)] : [...root];
 }
 
 // A weapon slot's item message: a named WEAPON_SLOTS field, or an index into the repeated
@@ -32,9 +32,7 @@ export function slotSourcePath(paintkitDef: PaintkitDefinitionMsg, slotItem: Ite
   for (const name of WEAPON_SLOTS) {
     if (asItem(paintkitDef[name]) === slotItem) return ['definition', name];
   }
-  const items = many(paintkitDef.item);
-  const index = items.indexOf(slotItem);
-  return index >= 0 ? manyEntryPath(['definition', 'item'], paintkitDef.item, index) : ['weaponSlot'];
+  return manyEntryPath(['definition', 'item'], paintkitDef.item, many(paintkitDef.item).indexOf(slotItem));
 }
 
 export interface DecodedContainer {

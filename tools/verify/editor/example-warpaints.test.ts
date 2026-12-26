@@ -16,14 +16,12 @@ const EXAMPLES = path.join(ROOT, '.tmp', 'example-warpaints');
 test('every example recipe resolves and target discovery never throws', async (context) => {
   if (!process.env.VERIFY_EXAMPLES) {
     context.skip('Set VERIFY_EXAMPLES=1 (or run npm run verify:examples) to audit local example archives');
-    return;
   }
   const archives = fs.existsSync(EXAMPLES)
     ? fs.readdirSync(EXAMPLES).filter((name) => name.toLowerCase().endsWith('.zip')).sort()
     : [];
   if (archives.length === 0) {
     context.skip('No local example war paints');
-    return;
   }
   const { baseBytes, options } = shippedProtoDefs();
   const failures: string[] = [];

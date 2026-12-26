@@ -1,17 +1,12 @@
 // Provenance tracing for resolved recipe values. Runs beside the resolver, never inside it.
-import { many, type ItemDefinitionMsg, type ItemMsg, type Many, type OperationMsg, type OperationNodeMsg, type PaintkitDefinitionMsg, type VarDefMsg, type VarFieldMsg } from './messages';
+import { many, type ItemDefinitionMsg, type ItemMsg, type Many, type OperationNodeMsg, type PaintkitDefinitionMsg, type TransformFieldsMsg, type VarDefMsg, type VarFieldMsg } from './messages';
 import type { ResolveCtx } from './resolve';
 import { manyEntryPath, slotSourcePath } from './decoderShared';
-import { varFieldValue, type VarEntry } from './values';
+import { selectOperation } from './recipeResolver';
+import { varFieldValue } from './values';
 import type { ProtoDefValueProvenance, ProtoDefValueTrace } from './types';
 
-// Provenance tracing runs beside the resolver, not inside it, so the recipe path is unchanged.
-
-interface TracedVarEntry extends VarEntry {
-  provenance: ProtoDefValueProvenance;
-}
-
-type TracedDict = Map<string, TracedVarEntry>;
+type TracedDict = Map<string, ProtoDefValueProvenance>;
 
 function literalFieldValue(field: VarFieldMsg | undefined): string | undefined {
   return varFieldValue(field && { ...field, variable: undefined }, new Map());
@@ -25,16 +20,12 @@ function buildTracedVarDict(
   many(variables).forEach((variable, index) => {
     const variablePath = manyEntryPath(sourceRoot, variables, index);
     dict.set(variable.name, {
-      value: variable.value ?? '',
+      variableName: variable.name,
+      effectiveValue: variable.value ?? '',
+      sourcePath: [...variablePath, 'value'],
+      editableSourcePath: [...variablePath, 'value'],
+      scope: 'global',
       canOverride: variable.inherit !== false,
-      provenance: {
-        variableName: variable.name,
-        effectiveValue: variable.value ?? '',
-        sourcePath: [...variablePath, 'value'],
-        editableSourcePath: [...variablePath, 'value'],
-        scope: 'global',
-        canOverride: variable.inherit !== false,
-      },
     });
   });
   return dict;
@@ -48,11 +39,9 @@ function applyTracedFieldOverrides(
 ): void {
   many(fields).forEach((field, index) => {
     const fieldPath = manyEntryPath(sourceRoot, fields, index);
-    const entry = field.variable == null ? undefined : dict.get(field.variable);
     const value = literalFieldValue(field);
-    if (!entry || !entry.canOverride || value === undefined) return;
-    entry.value = value;
-    entry.provenance = {
+    if (field.variable == null || !dict.get(field.variable)?.canOverride || value === undefined) return;
+    dict.set(field.variable, {
       variableName: field.variable,
       effectiveValue: value,
       sourcePath: fieldPath,
@@ -60,8 +49,8 @@ function applyTracedFieldOverrides(
       // overrides live in the shared base container and cannot be written safely.
       ...(sourceRoot[0] === 'definition' ? { editableSourcePath: fieldPath } : {}),
       scope,
-      canOverride: entry.canOverride,
-    };
+      canOverride: true,
+    });
   });
 }
 
@@ -72,17 +61,14 @@ function applyTracedDefOverrides(
 ): void {
   many(definitions).forEach((definition, index) => {
     const definitionPath = manyEntryPath(sourceRoot, definitions, index);
-    const entry = dict.get(definition.name);
-    if (!entry?.canOverride) return;
-    const value = definition.value ?? '';
-    entry.value = value;
-    entry.provenance = {
+    if (!dict.get(definition.name)?.canOverride) return;
+    dict.set(definition.name, {
       variableName: definition.name,
-      effectiveValue: value,
+      effectiveValue: definition.value ?? '',
       sourcePath: [...definitionPath, 'value'],
       scope: 'weapon',
-      canOverride: entry.canOverride,
-    };
+      canOverride: true,
+    });
   });
 }
 
@@ -96,7 +82,7 @@ function traceField(
   const variable = field.variable;
   const entry = variable === undefined ? undefined : dict.get(variable);
   if (entry) {
-    output.push({ fieldPath, provenance: { ...entry.provenance, effectiveValue: entry.value } });
+    output.push({ fieldPath, provenance: entry });
     return;
   }
   output.push({
@@ -112,11 +98,7 @@ function traceField(
 }
 
 function traceCommonTransforms(
-  stage: {
-    adjust_black?: VarFieldMsg; adjust_offset?: VarFieldMsg; adjust_gamma?: VarFieldMsg;
-    rotation?: VarFieldMsg; translate_u?: VarFieldMsg; translate_v?: VarFieldMsg;
-    scale_uv?: VarFieldMsg; flip_u?: VarFieldMsg; flip_v?: VarFieldMsg;
-  },
+  stage: TransformFieldsMsg,
   path: string[],
   dict: TracedDict,
   output: ProtoDefValueTrace[],
@@ -193,24 +175,11 @@ export function traceResolvedValues(
   team: 'red' | 'blu',
   ctx: ResolveCtx,
 ): ProtoDefValueTrace[] {
-  let operationMsg: OperationMsg | null = null;
-  let headerVariables = paintkitDef.header.variables;
-  let headerPath = ['definition', 'header', 'variables'];
-  if (paintkitDef.operation_template) operationMsg = ctx.opByIdx.get(paintkitDef.operation_template.defindex) ?? null;
-  const definitions = many(itemDef.definition);
-  const clampedIdx = Math.max(0, Math.min(wearIdx, definitions.length - 1));
-  const perWearDef = definitions[clampedIdx];
-  if (perWearDef?.operation_template) {
-    const override = ctx.opByIdx.get(perWearDef.operation_template.defindex);
-    if (override) {
-      operationMsg = override;
-      headerVariables = override.header.variables;
-      headerPath = ['operation', 'header', 'variables'];
-    }
-  }
-  if (!operationMsg) return [];
+  const selected = selectOperation(paintkitDef, itemDef, wearIdx, ctx);
+  if (!selected) return [];
+  const { operation, perWearDef, wearIndex, overridden } = selected;
 
-  const dict = buildTracedVarDict(headerVariables, headerPath);
+  const dict = buildTracedVarDict(selected.headerVariables, [overridden ? 'operation' : 'definition', 'header', 'variables']);
   const slotPath = slotSourcePath(paintkitDef, slotItem);
   applyTracedFieldOverrides(dict, slotItem.data?.variable, [...slotPath, 'data', 'variable'], 'weapon');
   applyTracedDefOverrides(dict, itemDef.header?.variables, ['itemDefinition', String(itemDef.header.defindex), 'header', 'variables']);
@@ -218,12 +187,12 @@ export function traceResolvedValues(
     const wearPath = manyEntryPath(
       ['itemDefinition', String(itemDef.header.defindex), 'definition'],
       itemDef.definition,
-      clampedIdx,
+      wearIndex,
     );
     applyTracedFieldOverrides(dict, perWearDef.variable, [...wearPath, 'variable'], 'wear');
   }
 
   const output: ProtoDefValueTrace[] = [];
-  traceNodes(operationMsg.operation_node, ctx, dict, team, ['operation', 'operation_node'], output, new Set([operationMsg.header.defindex]));
+  traceNodes(operation.operation_node, ctx, dict, team, ['operation', 'operation_node'], output, new Set([operation.header.defindex]));
   return output;
 }

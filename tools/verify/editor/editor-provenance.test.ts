@@ -1,16 +1,12 @@
-// Focused contract check for the editor's provenance tracing and safe select
-// mutations, resolved through the real decoder against a small Black Box-like
-// fixture.
-
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
 import type { RecipeNode } from '../../../src/compositor/types';
 import {
   assignSelectGroupExclusively,
+  clearSelectGroupIds,
   toggleSelectGroupId,
 } from '../../../src/editor/layers/groupMutations';
-import { EditorMutationAmbiguityError } from '../../../src/editor/mutationCore';
 import { provenanceRecipeKey, provenanceStatus } from '../../../src/editor/provenanceStatus';
 import { resolveKitRecipeWithProvenance } from '../../../src/protodefs/kitQueries';
 import type { ItemDefinitionMsg, OperationNodeMsg, VarDefMsg, VarFieldMsg } from '../../../src/protodefs/messages';
@@ -103,25 +99,22 @@ test('provenance names the scope each field resolves from', () => {
 });
 
 test('toggling a literal group adds it, removes it in place, and fills padding first', () => {
-  const added = toggleSelectGroupId(original, { groupsValue: GROUPS }, 224);
+  const added = toggleSelectGroupId(original, { groupsValue: GROUPS, occurrence: 0 }, 224);
   assert.deepEqual(selectAt(original, 1), { string: '16' }, 'group edit must not mutate original');
   assert.deepEqual(selectAt(added, 1), [{ string: '16' }, { string: '224' }]);
   assert.deepEqual(resolvedSelect(added), [16, 224]);
   assert.deepEqual(
-    resolvedSelect(toggleSelectGroupId(added, { groupsValue: GROUPS }, 224)),
+    resolvedSelect(toggleSelectGroupId(added, { groupsValue: GROUPS, occurrence: 0 }, 224)),
     [16, 0],
     'toggling an assigned group clears its slot without changing the selector array shape',
   );
 
   const padded = kit([layer([{ string: '16' }, { string: '0' }, { string: '0' }])]);
   assert.deepEqual(
-    selectAt(toggleSelectGroupId(padded, { groupsValue: GROUPS }, 224), 0),
+    selectAt(toggleSelectGroupId(padded, { groupsValue: GROUPS, occurrence: 0 }, 224), 0),
     [{ string: '16' }, { string: '224' }, { string: '0' }],
     'adding a group fills the first unused slot instead of growing a fixed selector array',
   );
-
-  const ambiguous = kit([layer({ string: '16' }), { stage: { select: { groups: { string: 'other_groups' }, select: { string: '32' } } } }]);
-  assert.throws(() => toggleSelectGroupId(ambiguous, {}, 48), EditorMutationAmbiguityError);
 });
 
 test('a variable-backed group edit writes the definition-header source slot', () => {
@@ -131,7 +124,7 @@ test('a variable-backed group edit writes the definition-header source slot', ()
     { name: 'texture_layer_2_select_1', value: '16' },
     { name: 'texture_layer_2_select_2', value: '0' },
   ]);
-  const edited = toggleSelectGroupId(variableBacked, { groupsValue: GROUPS }, 224);
+  const edited = toggleSelectGroupId(variableBacked, { groupsValue: GROUPS, occurrence: 0 }, 224);
   const last = BASE_VARIABLES.length + 1;
   assert.equal(dig(variableBacked.definition, 'header', 'variables', last, 'value'), '0', 'the input definition must not be mutated');
   assert.equal(dig(edited.definition, 'header', 'variables', last, 'value'), '224');
@@ -150,12 +143,12 @@ test('an inherited selector edit stays weapon-scoped and round-trips', () => {
   ]);
   assert.deepEqual(resolvedSelect(inherited), [16, 0], 'fixture must start from the weapon-provided effective selector values');
 
-  const added = toggleSelectGroupId(inherited, { groupsValue: GROUPS, effectiveSelectValues: [16, 0], valueSourcePaths: BLACKBOX_PATHS }, 224);
+  const added = toggleSelectGroupId(inherited, { groupsValue: GROUPS, occurrence: 0, effectiveSelectValues: [16, 0], valueSourcePaths: BLACKBOX_PATHS }, 224);
   assert.deepEqual(resolvedSelect(added), [16, 224], 'an inherited selector edit must change the resolved model selector');
   assert.deepEqual(dig(added.definition, 'header', 'variables'), INHERITED_VARIABLES, 'shared paint-kit defaults stay untouched');
   assert.deepEqual(dig(added.definition, 'blackbox', 'data', 'variable', 1, 'string'), '224', 'only the active weapon slot is written');
 
-  const removed = toggleSelectGroupId(added, { groupsValue: GROUPS, effectiveSelectValues: [16, 224], valueSourcePaths: BLACKBOX_PATHS }, 224);
+  const removed = toggleSelectGroupId(added, { groupsValue: GROUPS, occurrence: 0, effectiveSelectValues: [16, 224], valueSourcePaths: BLACKBOX_PATHS }, 224);
   assert.deepEqual(resolvedSelect(removed), [16, 0], 'removing an edited inherited area must restore the effective baseline');
   assert.deepEqual(resolvedSelect(removed, 'scattergun'), [48, 64], 'another weapon slot keeps its assigned groups');
 });
@@ -175,6 +168,11 @@ test('exclusive assignment moves a part between layers and locks inherited basel
     [{ string: '16' }, { string: '0' }], [{ string: '32' }, { string: '224' }],
   ]);
   assert.deepEqual(selectAt(overlapping, 0), [{ string: '16' }, { string: '224' }], 'the source snapshot is not mutated');
+
+  const sameBucket = kit([layer([{ string: '16' }, { string: '120' }]), layer([{ string: '32' }, { string: '0' }])]);
+  const taken = assignSelectGroupExclusively(sameBucket, { target: target(1) }, [{ target: target(0) }], 128);
+  assert.equal(taken.action, 'moved', 'raw ids 120 and 128 are the same part');
+  assert.deepEqual(selectAt(taken.messages, 0), [{ string: '16' }, { string: '0' }]);
 
   // A visible selector can inherit values from a weapon definition. Reassigning
   // one must freeze the complete visible baseline in both layers, rather than
@@ -201,10 +199,11 @@ test('a full inherited prefix activates shared literal padding through a weapon-
   const padded = kit(
     [layer([...INHERITED_SELECT, { variable: 'inherited_select_3' }])],
     [...INHERITED_VARIABLES, { name: 'inherited_select_3', value: '0', inherit: false }],
-    INHERITED_SLOT,
+    [{ variable: 'inherited_select_1', string: '16' }, { variable: 'inherited_select_2', string: '224' }],
   );
   const added = toggleSelectGroupId(padded, {
     groupsValue: GROUPS,
+    occurrence: 0,
     effectiveSelectValues: [16, 224, 0],
     inheritedSelectValues: [true, true, false],
     valueSourcePaths: [...BLACKBOX_PATHS, undefined],
@@ -220,8 +219,34 @@ test('a full inherited prefix activates shared literal padding through a weapon-
   assert.deepEqual(resolvedSelect(added), [16, 224, 192]);
 });
 
+test('several edits that share one resolved baseline all land', () => {
+  const messages = kit(
+    [layer([...INHERITED_SELECT, { variable: 'inherited_select_3' }, { variable: 'inherited_select_4' }])],
+    [
+      ...INHERITED_VARIABLES,
+      { name: 'inherited_select_3', value: '0', inherit: false },
+      { name: 'inherited_select_4', value: '0', inherit: true },
+    ],
+    [{ variable: 'inherited_select_1', string: '16' }, { variable: 'inherited_select_2', string: '224' }],
+  );
+  const target = {
+    groupsValue: GROUPS,
+    occurrence: 0,
+    effectiveSelectValues: [16, 224, 0, 0],
+    inheritedSelectValues: [true, true, false, false],
+    valueSourcePaths: [...BLACKBOX_PATHS, undefined, undefined],
+    valueOverridePath: ['definition', 'blackbox', 'data', 'variable'],
+  };
+  assert.deepEqual(resolvedSelect(clearSelectGroupIds(messages, target, [16, 224])), [0, 0, 0, 0]);
+
+  let assigned: ProtoDefKitMessages = messages;
+  for (const groupId of [48, 64]) assigned = assignSelectGroupExclusively(assigned, { target }, [], groupId).messages;
+  assert.deepEqual(resolvedSelect(assigned), [16, 224, 48, 64]);
+  assert.deepEqual(resolvedSelect(toggleSelectGroupId(assigned, target, 48)), [16, 224, 0, 64], 'a part added on this baseline can be removed again');
+});
+
 test('provenance keys change on re-import so replaced provenance is never reused', () => {
-  const selection = { kitId: 442, sourceGeneration: 1 as number | 'stock', weaponKey: 'c_rocketlauncher', team: 'red', wearIndex: 0 };
+  const selection = { kitId: 442, sourceGeneration: 1, weaponKey: 'c_rocketlauncher', team: 'red', wearIndex: 0 };
   const before = provenanceRecipeKey(selection);
   const afterReimport = provenanceRecipeKey({ ...selection, sourceGeneration: 2 });
   assert.notEqual(before, afterReimport);

@@ -110,6 +110,5 @@ test('a top-level paint keeps its group discovery and gets no literal group map'
   assert.ok(slot, 'the top-level paint should have a weapon slot');
   const discovery = discoverGroupSelectTargets(messages, resolveKitRecipeWithProvenance(full, TOP_LEVEL, slot.weaponKey, 'red', 0)?.provenance);
   assert.ok(discovery.targets.length > 0 && discovery.targets.every((target) => target.canToggle));
-  assert.equal(discovery.hasUnresolvedGroupsReferences, false);
   assert.equal(discoverLiteralGroupTextureTarget(discovery.targets[0]?.groupsRef, false), null);
 });

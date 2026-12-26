@@ -4,15 +4,12 @@ import {
 } from '../../protodefs/messages';
 import { stickerWeightFromString } from '../../protodefs/values';
 import {
-  EditorMutationAmbiguityError, cloneMessages, collectStages, fieldWithLiteralLike, replaceMany, selectFieldValue,
-  setVariableFieldAtSourcePath, type MutableMessages,
+  EditorMutationAmbiguityError, cloneMessages, collectStages, editableHeaders, fieldWithLiteralLike, readAtPath,
+  replaceMany, selectFieldValue, setVariableFieldAtSourcePath,
 } from '../mutationCore';
 
-// Sticker placement, structure, and variant mutations.
-
 export interface StickerTarget {
-  /** Required when the operation contains more than one apply_sticker stage. */
-  occurrence?: number;
+  occurrence: number;
   /** Variable-value paths that won provenance resolution. Duplicate variable names are refused without them. */
   destinationSourcePaths?: Partial<Record<'dest_tl' | 'dest_tr' | 'dest_bl', readonly string[]>>;
 }
@@ -38,14 +35,9 @@ function stickerTarget(operation: Record<string, unknown>, target: StickerTarget
   collectStages((operation as { operation_node?: Many<OperationNodeMsg> }).operation_node, (stage) => {
     if (stage.apply_sticker) matches.push(stage.apply_sticker);
   });
-  if (matches.length === 0) throw new EditorMutationAmbiguityError('No apply_sticker stage exists in this operation.');
-  if (target.occurrence !== undefined) {
-    const selected = matches[target.occurrence];
-    if (!selected) throw new EditorMutationAmbiguityError(`Sticker occurrence ${target.occurrence} does not exist.`);
-    return selected;
-  }
-  if (matches.length !== 1) throw new EditorMutationAmbiguityError(`Sticker target is ambiguous: ${matches.length} stages match. Supply an occurrence.`);
-  return matches[0];
+  const selected = matches[target.occurrence];
+  if (!selected) throw new EditorMutationAmbiguityError(`Sticker occurrence ${target.occurrence} does not exist.`);
+  return selected;
 }
 
 type StickerNodeLocation = {
@@ -53,6 +45,8 @@ type StickerNodeLocation = {
   prior: Many<OperationNodeMsg>;
   nodes: OperationNodeMsg[];
   index: number;
+  node: OperationNodeMsg;
+  stage: StickerStageMsg;
 };
 
 function stickerNodeLocation(operation: Record<string, unknown>, stagePath: readonly string[]): StickerNodeLocation {
@@ -64,30 +58,22 @@ function stickerNodeLocation(operation: Record<string, unknown>, stagePath: read
   if (collectionIndex < 0) {
     throw new EditorMutationAmbiguityError('Sticker stage path has no editable operation-node collection.');
   }
-  let cursor: unknown = operation;
-  for (const part of nodePath.slice(0, collectionIndex)) {
-    if (Array.isArray(cursor)) {
-      const index = Number(part);
-      cursor = Number.isInteger(index) ? cursor[index] : undefined;
-    } else if (cursor && typeof cursor === 'object') {
-      cursor = (cursor as Record<string, unknown>)[part];
-    } else {
-      cursor = undefined;
-    }
-    if (!cursor || typeof cursor !== 'object') {
-      throw new EditorMutationAmbiguityError('Sticker stage path no longer exists in this operation.');
-    }
+  const parent = readAtPath(operation, nodePath.slice(0, collectionIndex));
+  if (!parent || typeof parent !== 'object') {
+    throw new EditorMutationAmbiguityError('Sticker stage path no longer exists in this operation.');
   }
-  if (Array.isArray(cursor)) throw new EditorMutationAmbiguityError('Sticker operation-node owner is invalid.');
-  const owner = cursor as Record<string, unknown>;
+  if (Array.isArray(parent)) throw new EditorMutationAmbiguityError('Sticker operation-node owner is invalid.');
+  const owner = parent as Record<string, unknown>;
   const prior = owner.operation_node as Many<OperationNodeMsg> | undefined;
   const nodes = many(prior);
   const selector = nodePath.slice(collectionIndex + 1);
   const index = selector.length === 0 ? 0 : Number(selector[0]);
-  if (selector.length > 1 || !Number.isInteger(index) || !nodes[index]?.stage?.apply_sticker) {
+  const node = nodes[index];
+  const stage = node?.stage?.apply_sticker;
+  if (selector.length > 1 || !Number.isInteger(index) || !stage) {
     throw new EditorMutationAmbiguityError('Sticker stage path no longer identifies an apply_sticker node.');
   }
-  return { owner, prior, nodes, index };
+  return { owner, prior, nodes, index, node, stage };
 }
 
 /** Resolves each authored sticker path and groups the results by the sibling collection that holds them. */
@@ -103,12 +89,10 @@ function stickerLocationsByOwner(
   return byOwner;
 }
 
-function freshStickerVariableNames(messages: MutableMessages): { tl: string; tr: string; bl: string } {
+function freshStickerVariableNames(messages: ProtoDefKitMessages): { tl: string; tr: string; bl: string } {
   const used = new Set<string>();
-  for (const message of [messages.definition, messages.operation]) {
-    const header = message.header;
-    if (!header || typeof header !== 'object' || Array.isArray(header)) continue;
-    for (const variable of many((header as { variables?: Many<VarDefMsg> }).variables)) {
+  for (const header of editableHeaders(messages)) {
+    for (const variable of many(header.variables)) {
       if (variable.name) used.add(variable.name);
     }
   }
@@ -121,7 +105,7 @@ function freshStickerVariableNames(messages: MutableMessages): { tl: string; tr:
   };
 }
 
-function appendDefinitionVariables(messages: MutableMessages, variables: readonly VarDefMsg[]): void {
+function appendDefinitionVariables(messages: ProtoDefKitMessages, variables: readonly VarDefMsg[]): void {
   const header = messages.definition.header;
   if (!header || typeof header !== 'object' || Array.isArray(header)) {
     throw new EditorMutationAmbiguityError('The definition has no editable header for new sticker placement variables.');
@@ -142,14 +126,11 @@ function referencedVariableNames(value: unknown, output = new Set<string>()): Se
   return output;
 }
 
-function removeUnusedHeaderVariables(messages: MutableMessages, candidates: ReadonlySet<string>): void {
+function removeUnusedHeaderVariables(messages: ProtoDefKitMessages, candidates: ReadonlySet<string>): void {
   const referenced = referencedVariableNames(messages.operation);
-  for (const message of [messages.definition, messages.operation]) {
-    const header = message.header;
-    if (!header || typeof header !== 'object' || Array.isArray(header)) continue;
-    const owner = header as Record<string, unknown>;
-    const prior = owner.variables as Many<VarDefMsg> | undefined;
-    replaceMany(owner, 'variables', prior, many(prior).filter((variable) => (
+  for (const header of editableHeaders(messages)) {
+    const prior = header.variables;
+    replaceMany(header, 'variables', prior, many(prior).filter((variable) => (
       !variable.name || !candidates.has(variable.name) || referenced.has(variable.name)
     )));
   }
@@ -161,14 +142,13 @@ function formatVec2(value: readonly [number, number]): string {
 }
 
 type StickerVariableMatch = {
-  owner: { header: Record<string, unknown> };
+  header: Record<string, unknown>;
   index: number;
-  variable: VarDefMsg;
   all: Many<VarDefMsg>;
 };
 
 function sourceMatchedStickerVariable(
-  messages: MutableMessages,
+  messages: ProtoDefKitMessages,
   variableName: string,
   sourcePath: readonly string[],
 ): StickerVariableMatch {
@@ -181,21 +161,30 @@ function sourceMatchedStickerVariable(
   if (!header || typeof header !== 'object' || Array.isArray(header)) {
     throw new EditorMutationAmbiguityError(`Sticker variable “${variableName}” has no editable header.`);
   }
-  const owner = { header: header as Record<string, unknown> };
-  const all = owner.header.variables as Many<VarDefMsg> | undefined;
-  const variables = many(all);
+  const record = header as Record<string, unknown>;
+  const all = record.variables as Many<VarDefMsg> | undefined;
   const index = Array.isArray(all)
     ? (maybeValue === 'value' && /^\d+$/.test(maybeIndex ?? '') ? Number(maybeIndex) : -1)
     : (maybeIndex === 'value' && maybeValue === undefined ? 0 : -1);
-  const variable = variables[index];
-  if (!variable || variable.name !== variableName) {
+  if (many(all)[index]?.name !== variableName) {
     throw new EditorMutationAmbiguityError(`Sticker provenance no longer identifies variable “${variableName}” in this draft.`);
   }
-  return { owner, index, variable, all };
+  return { header: record, index, all };
+}
+
+function uniqueStickerVariable(messages: ProtoDefKitMessages, variableName: string): StickerVariableMatch {
+  const matches = editableHeaders(messages).flatMap((header) => many(header.variables).flatMap((variable, index) => (
+    variable.name === variableName ? [{ header, index, all: header.variables }] : []
+  )));
+  if (matches.length !== 1) {
+    const detail = matches.length === 0 ? 'is not present in either editable header' : `appears ${matches.length} times`;
+    throw new EditorMutationAmbiguityError(`Sticker field variable “${variableName}” ${detail}; its write scope cannot be inferred safely.`);
+  }
+  return matches[0];
 }
 
 function setStickerField(
-  messages: MutableMessages,
+  messages: ProtoDefKitMessages,
   stage: StickerStageMsg,
   name: 'dest_tl' | 'dest_tr' | 'dest_bl',
   value: string,
@@ -208,40 +197,18 @@ function setStickerField(
   }
 
   const variableName = existing.variable;
-  const owners: StickerVariableMatch['owner'][] = [];
-  for (const message of [messages.definition, messages.operation]) {
-    const header = message.header;
-    if (header && typeof header === 'object' && !Array.isArray(header)) owners.push({ header: header as Record<string, unknown> });
-  }
-  const matches: StickerVariableMatch[] = [];
-  for (const owner of owners) {
-    const variables = (owner.header.variables as Many<VarDefMsg> | undefined);
-    many(variables).forEach((variable, index) => {
-      if (variable.name === variableName) matches.push({ owner, index, variable, all: variables });
-    });
-  }
-  if (sourcePath) {
-    if (sourcePath[0] === 'definition' && sourcePath[1] !== 'header') {
-      setVariableFieldAtSourcePath(messages, variableName, sourcePath, value);
-      return;
-    }
-    const match = sourceMatchedStickerVariable(messages, variableName, sourcePath);
-    const replaced = many(match.all).map((variable, index) => (
-      index === match.index ? { ...variable, value, inherit: false } : variable
-    ));
-    replaceMany(match.owner.header, 'variables', match.all, replaced);
+  if (sourcePath && sourcePath[0] === 'definition' && sourcePath[1] !== 'header') {
+    setVariableFieldAtSourcePath(messages, variableName, sourcePath, value);
     return;
   }
-  if (matches.length !== 1) {
-    const detail = matches.length === 0 ? 'is not present in either editable header' : `appears ${matches.length} times`;
-    throw new EditorMutationAmbiguityError(`Sticker field variable “${variableName}” ${detail}; its write scope cannot be inferred safely.`);
-  }
-  const match = matches[0];
+  const match = sourcePath
+    ? sourceMatchedStickerVariable(messages, variableName, sourcePath)
+    : uniqueStickerVariable(messages, variableName);
   // Freeze each written corner (inherit: false) so re-resolution cannot restore a weapon or wear override.
   const replaced = many(match.all).map((variable, index) => (
     index === match.index ? { ...variable, value, inherit: false } : variable
   ));
-  replaceMany(match.owner.header, 'variables', match.all, replaced);
+  replaceMany(match.header, 'variables', match.all, replaced);
 }
 
 /** Set a sticker UV parallelogram (TL/TR/BL) on a cloned, uniquely identified stage. */
@@ -276,7 +243,10 @@ export function setStickerDestQuad(
   return next;
 }
 
-/** Add one artwork choice as a new sticker after the selected authored stage. */
+/**
+ * Paints one artwork choice as a new sticker over the selected one. The new stage wraps the old stage:
+ * a sibling would be another input of the parent combine and would shift the ones after it.
+ */
 export function addStickerStages(
   messages: ProtoDefKitMessages,
   target: StickerStructureTarget,
@@ -292,21 +262,16 @@ export function addStickerStages(
     { name: names.tr, value: formatVec2(quad.tr), inherit: false },
     { name: names.bl, value: formatVec2(quad.bl), inherit: false },
   ]);
-  const byOwner = stickerLocationsByOwner(next.operation, target.stagePaths);
-  for (const entries of byOwner.values()) {
-    const first = entries[0];
-    const nodes = [...first.nodes];
-    for (const location of [...entries].sort((a, b) => b.index - a.index)) {
-      const added = structuredClone(nodes[location.index]) as OperationNodeMsg;
-      const stage = added.stage?.apply_sticker;
-      if (!stage) throw new EditorMutationAmbiguityError('Sticker stage could not be added.');
-      stage.sticker = { base: { string: baseReference.trim() } };
-      stage.dest_tl = { variable: names.tl };
-      stage.dest_tr = { variable: names.tr };
-      stage.dest_bl = { variable: names.bl };
-      nodes.splice(location.index + 1, 0, added);
-    }
-    replaceMany(first.owner, 'operation_node', first.prior, nodes);
+  for (const { node } of target.stagePaths.map((path) => stickerNodeLocation(next.operation, path))) {
+    node.stage = {
+      apply_sticker: {
+        sticker: { base: { string: baseReference.trim() } },
+        dest_tl: { variable: names.tl },
+        dest_tr: { variable: names.tr },
+        dest_bl: { variable: names.bl },
+        operation_node: { stage: node.stage },
+      },
+    };
   }
   return next;
 }
@@ -319,11 +284,9 @@ export function removeStickerStages(
   if (target.stagePaths.length === 0) throw new EditorMutationAmbiguityError('No authored sticker stage is available to remove.');
   const next = cloneMessages(messages);
   const byOwner = stickerLocationsByOwner(next.operation, target.stagePaths);
-  const placementVariables = new Set([...byOwner.values()].flat().flatMap((location) => {
-    const stage = location.nodes[location.index]?.stage?.apply_sticker;
-    return [stage?.dest_tl?.variable, stage?.dest_tr?.variable, stage?.dest_bl?.variable]
-      .filter((name): name is string => Boolean(name));
-  }));
+  const placementVariables = new Set([...byOwner.values()].flat().flatMap(({ stage }) => (
+    [stage.dest_tl?.variable, stage.dest_tr?.variable, stage.dest_bl?.variable].filter((name): name is string => Boolean(name))
+  )));
   for (const entries of byOwner.values()) {
     const first = entries[0];
     const removed = new Set(entries.map((entry) => entry.index));
@@ -352,9 +315,7 @@ export function setStickerBaseReference(
   if (!baseReference.trim()) throw new TypeError('A sticker texture reference is required.');
   const next = cloneMessages(messages);
   for (const path of target.stagePaths) {
-    const location = stickerNodeLocation(next.operation, path);
-    const stage = location.nodes[location.index]?.stage?.apply_sticker;
-    if (!stage) throw new EditorMutationAmbiguityError('This sticker stage no longer exists in this operation.');
+    const { stage } = stickerNodeLocation(next.operation, path);
     const variants = many(stage.sticker);
     const replaced = (variants.length > 0 ? variants : [{}]).map((variant) => ({ ...variant, base: { string: baseReference.trim() } }));
     replaceMany(stage as Record<string, unknown>, 'sticker', stage.sticker, replaced);
@@ -365,12 +326,7 @@ export function setStickerBaseReference(
 /** Every occurrence of one logical sticker. Refused when occurrences list different variants. */
 function stickerVariantStages(operation: Record<string, unknown>, target: StickerStructureTarget): StickerStageMsg[] {
   if (target.stagePaths.length === 0) throw new EditorMutationAmbiguityError('No authored sticker stage is available to change.');
-  const stages = target.stagePaths.map((path) => {
-    const location = stickerNodeLocation(operation, path);
-    const stage = location.nodes[location.index]?.stage?.apply_sticker;
-    if (!stage) throw new EditorMutationAmbiguityError('This sticker stage no longer exists in this operation.');
-    return stage;
-  });
+  const stages = target.stagePaths.map((path) => stickerNodeLocation(operation, path).stage);
   if (new Set(stages.map((stage) => many(stage.sticker).length)).size > 1) {
     throw new EditorMutationAmbiguityError('The occurrences of this sticker list different variants, so they cannot be edited safely.');
   }
@@ -378,7 +334,7 @@ function stickerVariantStages(operation: Record<string, unknown>, target: Sticke
 }
 
 function currentVariantWeights(
-  messages: MutableMessages,
+  messages: ProtoDefKitMessages,
   variants: readonly { weight?: VarFieldMsg }[],
   effectiveWeights: readonly number[] | undefined,
 ): number[] {
@@ -490,7 +446,7 @@ export function equalizeStickerVariantWeights(
   return next;
 }
 
-/** Move a logical sticker before or after the adjacent sticker in each sibling collection. */
+/** Swaps a logical sticker with the one it is painted over (-1) or the one painted over it (1). */
 export function moveStickerStages(
   messages: ProtoDefKitMessages,
   target: StickerStructureTarget,
@@ -498,19 +454,19 @@ export function moveStickerStages(
 ): ProtoDefKitMessages {
   if (target.stagePaths.length === 0) throw new EditorMutationAmbiguityError('No authored sticker stage is available to reorder.');
   const next = cloneMessages(messages);
-  const byOwner = stickerLocationsByOwner(next.operation, target.stagePaths);
-  for (const entries of byOwner.values()) {
-    if (entries.length !== 1) {
-      throw new EditorMutationAmbiguityError('Repeated logical stickers in one operation branch cannot be reordered safely.');
+  for (const path of target.stagePaths) {
+    // A sticker paints over what its stage wraps, so the wrapped sticker is the earlier one.
+    const wrapperPath = direction < 0 ? path : path.slice(0, path.lastIndexOf('operation_node'));
+    const wrapper = wrapperPath.at(-1) === 'apply_sticker' ? stickerNodeLocation(next.operation, wrapperPath).node.stage : undefined;
+    const paint = many(wrapper?.apply_sticker?.operation_node);
+    const wrapped = paint.length === 1 ? paint[0].stage : undefined;
+    if (!wrapper?.apply_sticker || !wrapped?.apply_sticker) {
+      throw new EditorMutationAmbiguityError(`This sticker is already ${direction < 0 ? 'first' : 'last'} in its group.`);
     }
-    const location = entries[0];
-    const adjacent = direction < 0
-      ? location.nodes.findLastIndex((node, index) => index < location.index && Boolean(node.stage?.apply_sticker))
-      : location.nodes.findIndex((node, index) => index > location.index && Boolean(node.stage?.apply_sticker));
-    if (adjacent < 0) throw new EditorMutationAmbiguityError(`This sticker is already ${direction < 0 ? 'first' : 'last'} in its group.`);
-    const nodes = [...location.nodes];
-    [nodes[location.index], nodes[adjacent]] = [nodes[adjacent], nodes[location.index]];
-    replaceMany(location.owner, 'operation_node', location.prior, nodes);
+    const over = wrapper.apply_sticker;
+    const under = wrapped.apply_sticker;
+    wrapper.apply_sticker = { ...under, operation_node: over.operation_node };
+    wrapped.apply_sticker = { ...over, operation_node: under.operation_node };
   }
   return next;
 }

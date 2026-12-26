@@ -8,8 +8,11 @@ import {
   setTextureLayerTeamColors,
   setTextureLayerTeamTexture,
 } from '../../../src/editor/transform/transformMutations';
-import { setStickerBaseReference } from '../../../src/editor/sticker/stickerMutations';
+import {
+  addStickerStages, moveStickerStages, removeStickerStages, setStickerBaseReference,
+} from '../../../src/editor/sticker/stickerMutations';
 import type { ProtoDefKitMessages } from '../../../src/protodefs/types';
+import { dig, lerpNode, selectNode, textureNode } from '../fixtures';
 
 const layer = { stagePath: ['operation', 'operation_node', '0', 'stage', 'apply_sticker', 'operation_node', 'stage', 'texture_lookup'] };
 const secondSticker = ['operation', 'operation_node', '1', 'stage', 'apply_sticker'];
@@ -34,10 +37,32 @@ test('a sticker can take new artwork without moving the stickers that shared it'
   const before = kit();
   const snapshot = structuredClone(before);
   const next = setStickerBaseReference(before, { stagePaths: [secondSticker] }, 'stickers/shared_2');
-  const nodes = next.operation.operation_node as { stage: { apply_sticker: { sticker: unknown } } }[];
-  assert.deepEqual(nodes[1].stage.apply_sticker.sticker, [{ base: { string: 'stickers/shared_2' }, weight: { float: 1 } }]);
-  assert.deepEqual(nodes[0].stage.apply_sticker.sticker, { base: { variable: '$art' } });
+  const stickerAt = (index: number) => dig(next.operation, 'operation_node', index, 'stage', 'apply_sticker', 'sticker');
+  assert.deepEqual(stickerAt(1), [{ base: { string: 'stickers/shared_2' }, weight: { float: 1 } }]);
+  assert.deepEqual(stickerAt(0), { base: { variable: '$art' } });
   assert.deepEqual(before, snapshot);
+});
+
+test('an added sticker is painted over the selected one and leaves the paint and its mask alone', () => {
+  const quad = { tl: [0, 0], tr: [1, 0], bl: [0, 1] } as const;
+  const selected = { stage: { apply_sticker: { sticker: { base: { string: 'stickers/a' } }, operation_node: textureNode('patterns/top') } } };
+  const before: ProtoDefKitMessages = {
+    definition: { header: { defindex: 1, variables: [] } },
+    operation: { header: { defindex: 2 }, operation_node: lerpNode([textureNode('patterns/base'), selected, selectNode()]) },
+  };
+  const target = { stagePaths: [['operation', 'operation_node', 'stage', 'combine_lerp', 'operation_node', '1', 'stage', 'apply_sticker']] };
+  const added = addStickerStages(before, target, quad, 'stickers/new');
+  const inputs = dig(added.operation, 'operation_node', 'stage', 'combine_lerp', 'operation_node');
+  assert.deepEqual([dig(inputs, 0), dig(inputs, 2), dig(inputs, 3)], [textureNode('patterns/base'), selectNode(), undefined]);
+  assert.deepEqual(dig(inputs, 1, 'stage', 'apply_sticker', 'sticker'), { base: { string: 'stickers/new' } });
+  assert.deepEqual(dig(inputs, 1, 'stage', 'apply_sticker', 'operation_node'), selected);
+
+  const moved = moveStickerStages(added, target, -1);
+  const stack = dig(moved.operation, 'operation_node', 'stage', 'combine_lerp', 'operation_node', 1, 'stage', 'apply_sticker');
+  assert.deepEqual(dig(stack, 'sticker'), { base: { string: 'stickers/a' } });
+  assert.deepEqual(dig(stack, 'operation_node', 'stage', 'apply_sticker', 'operation_node'), textureNode('patterns/top'));
+  const removed = removeStickerStages(added, target);
+  assert.deepEqual(removed.operation.operation_node, before.operation.operation_node, 'removing the added sticker restores the paint');
 });
 
 test('team colors start identical, split per team, and fold back to RED', () => {
@@ -73,6 +98,9 @@ test('a layer with template team sides reads as on even while team textures are 
   assert.notEqual(on, before);
   assert.equal(on.definition.has_team_textures, true);
   assert.equal(readTextureLayerTeamColors(on, layer)?.enabled, true);
-  const stage = (on.operation.operation_node as typeof nodes)[0].stage.apply_sticker.operation_node.stage.texture_lookup;
-  assert.deepEqual(stage.texture_blue, { variable: 'texture_layer_1_blue' }, 'authored team sides are kept');
+  assert.deepEqual(
+    dig(on.operation, ...layer.stagePath.slice(1), 'texture_blue'),
+    { variable: 'texture_layer_1_blue' },
+    'authored team sides are kept',
+  );
 });

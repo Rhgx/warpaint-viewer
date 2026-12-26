@@ -3,6 +3,7 @@ import { test } from 'vitest';
 import { discoverGroupTextureTarget } from '../../../src/editor/layers/groupTargets';
 import { setGroupTextureReference } from '../../../src/editor/layers/groupMutations';
 import type { ProtoDefKitMessages, ProtoDefValueTrace } from '../../../src/protodefs/types';
+import { dig } from '../fixtures';
 
 const messages: ProtoDefKitMessages = {
   definition: {
@@ -43,19 +44,9 @@ test('discovers and edits a weapon-local group texture', () => {
   );
   assert.ok(target);
   const edited = setGroupTextureReference(messages, target, ' models/rocket_groups_02 ');
-  assert.equal(
-    (edited.definition.rocketlauncher as { data: { variable: { string: string } } }).data.variable.string,
-    'models/rocket_groups_02',
-  );
-  assert.equal(
-    (edited.definition.scattergun as { data: { variable: { string: string } } }).data.variable.string,
-    'models/scatter_groups',
-  );
-  assert.equal(
-    ((messages.definition.rocketlauncher as { data: { variable: { string: string } } }).data.variable.string),
-    'models/rocket_groups_04',
-    'the source snapshot remains immutable',
-  );
+  assert.equal(dig(edited.definition, 'rocketlauncher', 'data', 'variable', 'string'), 'models/rocket_groups_02');
+  assert.equal(dig(edited.definition, 'scattergun', 'data', 'variable', 'string'), 'models/scatter_groups');
+  assert.equal(dig(messages.definition, 'rocketlauncher', 'data', 'variable', 'string'), 'models/rocket_groups_04', 'the source snapshot remains immutable');
 });
 
 test('creates a missing weapon override and rejects unsafe discovery', () => {
@@ -68,10 +59,7 @@ test('creates a missing weapon override and rejects unsafe discovery', () => {
   const withoutOverride = structuredClone(messages);
   (withoutOverride.definition.rocketlauncher as { data: Record<string, unknown> }).data.variable = undefined;
   const edited = setGroupTextureReference(withoutOverride, target, 'models/rocket_groups_05');
-  assert.deepEqual(
-    (edited.definition.rocketlauncher as { data: { variable: unknown } }).data.variable,
-    { variable: 'weapon_groups', string: 'models/rocket_groups_05' },
-  );
+  assert.deepEqual(dig(edited.definition, 'rocketlauncher', 'data', 'variable'), { variable: 'weapon_groups', string: 'models/rocket_groups_05' });
   assert.equal(discoverGroupTextureTarget(provenance, 'models/other_groups', target.overridePath), null);
   assert.equal(discoverGroupTextureTarget(provenance, 'models/rocket_groups_04', undefined), null);
   const external = structuredClone(provenance);
