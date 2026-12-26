@@ -94,7 +94,8 @@ export class AdvancedFlyCamera {
       const outward = distance > 1e-6 ? Math.max(0, wish.dot(offset.multiplyScalar(1 / distance))) : 0;
       const softStart = maxDistance * ADVANCED_SOFT_BOUNDARY_START;
       const softScale = distance <= softStart ? 1 : THREE.MathUtils.clamp((maxDistance - distance) / (maxDistance - softStart), 0, 1);
-      const boosted = this.pressedKeys.has('ControlLeft') || this.pressedKeys.has('ControlRight');
+      // Not Ctrl: browsers close the tab on Ctrl+W, and the page cannot prevent it.
+      const boosted = this.pressedKeys.has('Tab');
       const precision = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
       const speed = this.host.getRadius() * ADVANCED_SPEED_FACTOR
         * (boosted ? ADVANCED_BOOST_MULTIPLIER : 1)

@@ -789,7 +789,7 @@ export class InspectControls {
   private isAdvancedKey(code: string) {
     return code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD'
       || code === 'KeyE' || code === 'KeyQ' || code === 'Space'
-      || code === 'ControlLeft' || code === 'ControlRight'
+      || code === 'Tab'
       || code === 'ShiftLeft' || code === 'ShiftRight';
   }
 
