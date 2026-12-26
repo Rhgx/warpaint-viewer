@@ -103,10 +103,6 @@ function loadImage(source: string, signal: AbortSignal): Promise<HTMLImageElemen
       image.src = '';
       reject(new DOMException('Image loading was cancelled.', 'AbortError'));
     };
-    if (signal.aborted) {
-      abort();
-      return;
-    }
     signal.addEventListener('abort', abort, { once: true });
     image.onload = () => {
       signal.removeEventListener('abort', abort);
@@ -155,7 +151,6 @@ async function createRuntime(
     loadImage(sources.endpointZeroSrc, signal),
     loadImage(sources.endpointOneSrc, signal),
   ]);
-  if (signal.aborted) throw new DOMException('Preview creation was cancelled.', 'AbortError');
 
   const vertexShader = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
   const fragmentShader = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
@@ -253,8 +248,9 @@ export function GroupStickerUvPreview({
       }
       runtimeRef.current = runtime;
       runtime.draw(quadRef.current);
-    }).catch(() => {
+    }).catch((cause: unknown) => {
       // The editor stays usable via handles and exact values if this optional visual fails.
+      if (!controller.signal.aborted) console.warn('The group sticker preview could not be drawn.', cause);
     });
     return () => {
       controller.abort();

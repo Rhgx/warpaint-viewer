@@ -4,7 +4,7 @@ const NOTICE_MS = 1200;
 
 /** Copies text to the clipboard and briefly holds the outcome for inline button feedback. */
 export function useCopyText() {
-  const [notice, setNotice] = useState<'Copied' | 'Copy failed' | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!notice) return;
@@ -12,10 +12,10 @@ export function useCopyText() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const copy = async (text: string) => {
+  const copy = async (text: string, success = 'Copied') => {
     try {
       await navigator.clipboard.writeText(text);
-      setNotice('Copied');
+      setNotice(success);
     } catch {
       setNotice('Copy failed');
     }

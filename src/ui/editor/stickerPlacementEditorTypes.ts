@@ -3,12 +3,10 @@ import { Expand, Move, RotateCw } from 'lucide-react';
 import type { StickerCorner, StickerEdge, StickerPlacement, StickerPoint } from '../../editor/sticker/stickerGeometry';
 import type { StickerViewport } from '../../editor/sticker/stickerViewport';
 
-export type StickerPlacementChangeReason = 'move' | 'resize' | 'rotate' | 'nudge' | 'value' | 'fit';
 export type StickerTransformTool = 'move' | 'scale' | 'turn';
 
 export interface StickerSelectionTarget {
   readonly id: string;
-  readonly label: string;
   readonly placement: StickerPlacement;
 }
 

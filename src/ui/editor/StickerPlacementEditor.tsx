@@ -8,7 +8,6 @@ import {
   moveStickerPlacement,
   resizeStickerFromCorner,
   resizeStickerFromEdge,
-  rotateStickerPlacement,
   snapStickerRotationToCardinal,
   snapStickerPlacement,
   stickerPlacementContainsPoint,
@@ -29,7 +28,10 @@ import {
   type StickerViewport,
   type StickerViewportSize,
 } from '../../editor/sticker/stickerViewport';
+import { useStableCallback } from '../../hooks/useStableCallback';
+import { useCopyText } from '../catalog/useCopyText';
 import { ControlLabel } from '../common/controls';
+import { shortcutTargetsEditableContent } from '../common/shortcuts';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { COMPACT_INPUTS, Input } from '../primitives/Input';
@@ -56,7 +58,6 @@ import {
   TOOLS,
   TOOL_SHORTCUTS,
   type PointerInteraction,
-  type StickerPlacementChangeReason,
   type StickerSelectionTarget,
   type StickerTransformTool,
 } from './stickerPlacementEditorTypes';
@@ -89,60 +90,53 @@ export interface StickerPlacementEditorProps {
   /** The decal artwork. URLs may be object URLs. */
   readonly stickerSrc: string | null;
   /** Live selector inputs for a group sticker. Its visible colour depends on placement. */
-  readonly groupPreview?: GroupStickerPreviewSources | null;
-  /** False when the visible block is already baked into textureSrc. */
-  readonly renderStickerArtwork?: boolean;
+  readonly groupPreview: GroupStickerPreviewSources | null;
+  /** False for a group sticker, whose stickerSrc is not its final look: groupPreview draws it. */
+  readonly renderStickerArtwork: boolean;
   /** Controlled, normalized texture-space placement. */
   readonly placement: StickerPlacement;
   /** Exact authored destination coordinates, edited under the Proto mode. */
   readonly quad?: StickerAffineQuad;
-  readonly onPlacementChange: (placement: StickerPlacement, reason: StickerPlacementChangeReason) => void;
-  readonly onQuadChange?: (quad: StickerAffineQuad) => void;
+  readonly onPlacementChange: (placement: StickerPlacement) => void;
+  readonly onQuadChange: (quad: StickerAffineQuad) => void;
   readonly protoVariableNames?: Partial<Record<'tl' | 'tr' | 'bl', string>>;
   /** Changes when the owner picks another sticker; the view then frames it, as a wide drawer cannot show atlas and decal together. */
   readonly focusKey?: string;
   /** Lets the owner make one history item for a drag rather than one per frame. */
-  readonly onInteractionStart?: () => void;
-  readonly onInteractionEnd?: () => void;
-  readonly onInteractionCancel?: () => void;
-  readonly disabled?: boolean;
+  readonly onInteractionStart: () => void;
+  readonly onInteractionEnd: () => void;
+  readonly onInteractionCancel: () => void;
+  readonly disabled: boolean;
   readonly label?: string;
-  /** Optional source dimensions ratio so the preview does not distort the texture. */
-  readonly textureAspect?: number;
+  /** Source dimensions ratio, so the preview does not distort the texture. */
+  readonly textureAspect: number;
   /** Creates a valid authored quad when the current one is writable but degenerate. */
   readonly onCreatePlacement?: () => void;
   readonly notice?: string | null;
-  /** Optional controlled transform mode. Omitting this keeps the control local to the editor. */
-  readonly activeTool?: StickerTransformTool;
-  readonly onActiveToolChange?: (tool: StickerTransformTool) => void;
+  readonly activeTool: StickerTransformTool;
+  readonly onActiveToolChange: (tool: StickerTransformTool) => void;
   /** Keeps width and height proportional while scaling. Shift temporarily inverts it. */
-  readonly aspectLocked?: boolean;
-  readonly onAspectLockedChange?: (locked: boolean) => void;
-  /** Optional controlled grid state. Omitting this keeps the checkbox local to the editor. */
-  readonly snapEnabled?: boolean;
-  readonly onSnapEnabledChange?: (enabled: boolean) => void;
-  /** Fixed grid spacing in normalized UV. Omit to follow the zoom adaptively. */
-  readonly snapStep?: number;
+  readonly aspectLocked: boolean;
+  readonly onAspectLockedChange: (locked: boolean) => void;
   /** Other placed stickers that can be selected directly from the UV surface. */
-  readonly selectionTargets?: readonly StickerSelectionTarget[];
+  readonly selectionTargets: readonly StickerSelectionTarget[];
   readonly activeSelectionId?: string;
-  readonly onSelectionChange?: (id: string) => void;
-  readonly modelPartPickingActive?: boolean;
-  readonly hiddenModelPartCount?: number;
-  readonly onModelPartPickingChange?: (active: boolean) => void;
-  readonly onRestoreHiddenModelParts?: () => void;
+  readonly onSelectionChange: (id: string) => void;
+  readonly modelPartPickingActive: boolean;
+  readonly hiddenModelPartCount: number;
+  readonly onModelPartPickingChange: (active: boolean) => void;
+  readonly onRestoreHiddenModelParts: () => void;
   /** The sticker's weighted artwork choices, shown under a third inspector tab. */
   readonly variantsPanel?: ReactNode;
   readonly variantCount?: number;
 }
 
-/** Shared verbatim with the model-side interaction, so 2D edits and 3D placement stay in lockstep. */
 export function StickerPlacementEditor({
   draftStore,
   textureSrc,
   stickerSrc,
   groupPreview,
-  renderStickerArtwork = true,
+  renderStickerArtwork,
   placement: authoredPlacement,
   quad: authoredQuad,
   onPlacementChange,
@@ -152,23 +146,20 @@ export function StickerPlacementEditor({
   onInteractionStart,
   onInteractionEnd,
   onInteractionCancel,
-  disabled = false,
+  disabled,
   label = 'Sticker placement',
-  textureAspect = 1.6,
+  textureAspect,
   onCreatePlacement,
   notice,
-  activeTool,
+  activeTool: tool,
   onActiveToolChange,
-  aspectLocked,
+  aspectLocked: isAspectLocked,
   onAspectLockedChange,
-  snapEnabled,
-  onSnapEnabledChange,
-  snapStep,
-  selectionTargets = [],
+  selectionTargets,
   activeSelectionId,
   onSelectionChange,
-  modelPartPickingActive = false,
-  hiddenModelPartCount = 0,
+  modelPartPickingActive,
+  hiddenModelPartCount,
   onModelPartPickingChange,
   onRestoreHiddenModelParts,
   variantsPanel,
@@ -180,45 +171,31 @@ export function StickerPlacementEditor({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const interactionRef = useRef<PointerInteraction | null>(null);
   const selectionPointerRef = useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null);
+  // True while the sticker is kept in frame. Any deliberate view or placement change ends it.
   const pendingFrameRef = useRef(false);
   const frameRef = useRef<(() => void) | null>(null);
-  const typingRef = useRef<{ timer: number | null }>({ timer: null });
-  const revertRef = useRef<StickerPlacement | null>(null);
-  const [internalTool, setInternalTool] = useState<StickerTransformTool>('move');
-  const [internalAspectLocked, setInternalAspectLocked] = useState(true);
+  const typingTimerRef = useRef<number | null>(null);
+  const revertRef = useRef<{ placement: StickerPlacement; quad: StickerAffineQuad } | null>(null);
   // Numbers show by default; they are hidden only when the surface is wanted clear.
   const [valuesOpen, setValuesOpen] = useState(true);
   const [valueMode, setValueMode] = useState<'simple' | 'proto' | 'variants'>('simple');
   const shownMode = valueMode === 'variants' && !variantsPanel ? 'simple' : valueMode;
   const [editingValue, setEditingValue] = useState<{ field: keyof StickerPlacement; text: string } | null>(null);
   const [cornerError, setCornerError] = useState<string | null>(null);
-  const [copyNotice, setCopyNotice] = useState<string | null>(null);
-  const [internalSnapEnabled, setInternalSnapEnabled] = useState(false);
+  const { notice: copyNotice, copy } = useCopyText();
+  const [isSnapEnabled, setSnapEnabled] = useState(false);
   const [viewport, setViewport] = useState<StickerViewport>(DEFAULT_STICKER_VIEWPORT);
   const [texturePixels, setTexturePixels] = useState<StickerViewportSize | null>(null);
   const placementValue = constrainStickerPlacementToTexture(placement);
   const quadValue = quad ?? stickerPlacementToQuad(placementValue);
-  const quadKey = quadValue ? [quadValue.tl, quadValue.tr, quadValue.bl].flat().join('|') : '';
+  const quadKey = [quadValue.tl, quadValue.tr, quadValue.bl].flat().join('|');
   const [cornerDraft, setCornerDraft] = useState({ tlX: '', tlY: '', trX: '', trY: '', blX: '', blY: '' });
+  const editingCornerRef = useRef<keyof typeof cornerDraft | null>(null);
   const unavailable = disabled || (!stickerSrc && !groupPreview);
   const previousHiddenModelPartCountRef = useRef(hiddenModelPartCount);
   const [modelPartStatus, setModelPartStatus] = useState('');
   const partsControlsExpanded = modelPartPickingActive || hiddenModelPartCount > 0;
-  const tool = activeTool ?? internalTool;
-  const isAspectLocked = aspectLocked ?? internalAspectLocked;
-  const isSnapEnabled = snapEnabled ?? internalSnapEnabled;
-  const safeSnapStep = snapStep !== undefined && Number.isFinite(snapStep) && snapStep > 0
-    ? Math.min(snapStep, 1)
-    : adaptiveSnapStep(viewport.zoom);
-  const surfaceAspect = Number.isFinite(textureAspect) ? Math.min(10, Math.max(0.1, textureAspect)) : 1.6;
-  const placementStyle = (targetPlacement: StickerPlacement, zIndex: number): CSSProperties => ({
-    left: `${targetPlacement.x * 100}%`,
-    top: `${targetPlacement.y * 100}%`,
-    width: `${targetPlacement.width * 100}%`,
-    height: `${targetPlacement.height * 100}%`,
-    transform: `translate(-50%, -50%) rotate(${targetPlacement.rotation}deg)`,
-    zIndex,
-  });
+  const snapStep = adaptiveSnapStep(viewport.zoom);
 
   const selectionAtPoint = (point: StickerPoint) => selectionTargets
     .map((target, index) => ({ target, index }))
@@ -240,7 +217,7 @@ export function StickerPlacementEditor({
 
   useEffect(() => {
     const surface = surfaceRef.current;
-    if (!surface || typeof ResizeObserver === 'undefined') return undefined;
+    if (!surface) return undefined;
     const observer = new ResizeObserver(() => {
       // Re-frame, not just clamp, while framing is pending; a drawer that grows after mount would hide the sticker.
       if (pendingFrameRef.current && frameRef.current) {
@@ -255,32 +232,30 @@ export function StickerPlacementEditor({
 
   const exitModelPartPicking = () => {
     if (!modelPartPickingActive) return;
-    onModelPartPickingChange?.(false);
+    onModelPartPickingChange(false);
   };
 
-  const emit = (next: StickerPlacement, reason: StickerPlacementChangeReason, snap = false) => {
+  const emit = (next: StickerPlacement, snap = false) => {
     exitModelPartPicking();
     const limited = constrainStickerPlacementToTexture(next);
-    onPlacementChange(snap ? snapStickerPlacement(limited, safeSnapStep) : limited, reason);
+    onPlacementChange(snap ? snapStickerPlacement(limited, snapStep) : limited);
   };
 
   const setTool = useCallback((nextTool: StickerTransformTool) => {
-    setInternalTool(nextTool);
-    onActiveToolChange?.(nextTool);
-    onModelPartPickingChange?.(false);
+    onActiveToolChange(nextTool);
+    onModelPartPickingChange(false);
   }, [onActiveToolChange, onModelPartPickingChange]);
 
   useEffect(() => {
     if (unavailable) return;
     const onShortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      const target = event.target instanceof Element ? event.target : document.activeElement;
-      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], [role="textbox"]')) return;
+      if (shortcutTargetsEditableContent(event.target)) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (event.key === 'Escape') {
         if (!modelPartPickingActive) return;
         event.preventDefault();
-        onModelPartPickingChange?.(false);
+        onModelPartPickingChange(false);
         return;
       }
       const nextTool = TOOL_SHORTCUTS[event.key];
@@ -292,16 +267,6 @@ export function StickerPlacementEditor({
     return () => window.removeEventListener('keydown', onShortcut);
   }, [modelPartPickingActive, onModelPartPickingChange, setTool, unavailable]);
 
-  const setSnap = (enabled: boolean) => {
-    setInternalSnapEnabled(enabled);
-    onSnapEnabledChange?.(enabled);
-  };
-
-  const setAspectLock = (locked: boolean) => {
-    setInternalAspectLocked(locked);
-    onAspectLockedChange?.(locked);
-  };
-
   const begin = (event: React.PointerEvent<HTMLElement>, interaction: PointerInteraction) => {
     if (unavailable || !surfaceRef.current) return;
     exitModelPartPicking();
@@ -311,7 +276,7 @@ export function StickerPlacementEditor({
     interactionRef.current = interaction;
     surfaceRef.current.focus({ preventScroll: true });
     surfaceRef.current.setPointerCapture(event.pointerId);
-    onInteractionStart?.();
+    onInteractionStart();
   };
 
   const beginMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -320,9 +285,10 @@ export function StickerPlacementEditor({
     const point = stickerViewportPointToUv(pointerInSurface(event, surface), viewport, surfaceSize(surface));
     const selected = selectionAtPoint(point);
     if (selected && selected.id !== activeSelectionId) {
+      finishTyping();
       event.preventDefault();
       event.stopPropagation();
-      onSelectionChange?.(selected.id);
+      onSelectionChange(selected.id);
       return;
     }
     begin(event, {
@@ -365,6 +331,7 @@ export function StickerPlacementEditor({
       return;
     }
     if (event.button !== 2) return;
+    pendingFrameRef.current = false;
     event.preventDefault();
     event.stopPropagation();
     interactionRef.current = { kind: 'pan', initial: viewport, pointer: pointerInSurface(event, surface) };
@@ -372,21 +339,21 @@ export function StickerPlacementEditor({
     surface.setPointerCapture(event.pointerId);
   };
 
-  const end = (event?: React.PointerEvent<HTMLDivElement>) => {
+  const end = (event: React.PointerEvent<HTMLDivElement>) => {
     const interaction = interactionRef.current;
     if (!interaction) {
       const selection = selectionPointerRef.current;
       selectionPointerRef.current = null;
       const surface = surfaceRef.current;
-      if (!event || !surface || !selection || selection.pointerId !== event.pointerId || selection.moved) return;
+      if (!surface || !selection || selection.pointerId !== event.pointerId || selection.moved) return;
       const point = stickerViewportPointToUv(pointerInSurface(event, surface), viewport, surfaceSize(surface));
       const selected = selectionAtPoint(point);
-      if (selected && selected.id !== activeSelectionId) onSelectionChange?.(selected.id);
+      if (selected && selected.id !== activeSelectionId) onSelectionChange(selected.id);
       return;
     }
     interactionRef.current = null;
-    if (event && surfaceRef.current?.hasPointerCapture(event.pointerId)) surfaceRef.current.releasePointerCapture(event.pointerId);
-    if (interaction.kind !== 'pan') onInteractionEnd?.();
+    if (surfaceRef.current?.hasPointerCapture(event.pointerId)) surfaceRef.current.releasePointerCapture(event.pointerId);
+    if (interaction.kind !== 'pan') onInteractionEnd();
   };
 
   const cancel = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -395,7 +362,7 @@ export function StickerPlacementEditor({
     if (!interaction) return;
     interactionRef.current = null;
     if (surfaceRef.current?.hasPointerCapture(event.pointerId)) surfaceRef.current.releasePointerCapture(event.pointerId);
-    if (interaction.kind !== 'pan') onInteractionCancel?.();
+    if (interaction.kind !== 'pan') onInteractionCancel();
   };
 
   const movePointer = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -422,10 +389,10 @@ export function StickerPlacementEditor({
     const snap = isSnapEnabled || event.ctrlKey;
     switch (interaction.kind) {
       case 'move':
-        emit(moveStickerPlacement(interaction.initial, { x: pointer.x - interaction.pointer.x, y: pointer.y - interaction.pointer.y }), 'move', snap);
+        emit(moveStickerPlacement(interaction.initial, { x: pointer.x - interaction.pointer.x, y: pointer.y - interaction.pointer.y }), snap);
         break;
       case 'resize':
-        emit(resizeStickerFromCorner(interaction.initial, interaction.corner, pointer, { preserveAspect: interaction.preserveAspect }), 'resize', snap);
+        emit(resizeStickerFromCorner(interaction.initial, interaction.corner, pointer, { preserveAspect: interaction.preserveAspect }), snap);
         break;
       case 'resize-axis':
         emit(resizeStickerFromEdge(
@@ -433,21 +400,20 @@ export function StickerPlacementEditor({
           interaction.edge,
           pointer,
           { preserveAspect: interaction.preserveAspect },
-        ), 'resize', snap);
+        ), snap);
         break;
       case 'rotate':
-        emit(rotateStickerPlacement(
-          interaction.initial,
-          event.shiftKey
+        emit({
+          ...interaction.initial,
+          rotation: event.shiftKey
             ? rotationForPointer(pointer, interaction.initial)
             : snapStickerRotationToCardinal(rotationForPointer(pointer, interaction.initial)),
-        ), 'rotate', snap);
+        }, snap);
         break;
     }
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.target instanceof HTMLInputElement) return;
     if (event.key === '+' || event.key === '=') {
       event.preventDefault();
       setViewportZoom(viewport.zoom * 1.2);
@@ -464,100 +430,89 @@ export function StickerPlacementEditor({
       return;
     }
     if (unavailable || event.metaKey) return;
-    if (event.ctrlKey && ['z', 'y'].includes(event.key.toLowerCase())) return;
     const amount = event.shiftKey ? 0.025 : 0.005;
     let next: StickerPlacement | null = null;
-    let reason: StickerPlacementChangeReason = 'nudge';
     switch (event.key) {
       case 'ArrowLeft': next = moveStickerPlacement(placementValue, { x: -amount, y: 0 }); break;
       case 'ArrowRight': next = moveStickerPlacement(placementValue, { x: amount, y: 0 }); break;
       case 'ArrowUp': next = moveStickerPlacement(placementValue, { x: 0, y: -amount }); break;
       case 'ArrowDown': next = moveStickerPlacement(placementValue, { x: 0, y: amount }); break;
-      case '[': next = { ...placementValue, width: placementValue.width * 0.96, height: placementValue.height * 0.96 }; reason = 'resize'; break;
-      case ']': next = { ...placementValue, width: placementValue.width / 0.96, height: placementValue.height / 0.96 }; reason = 'resize'; break;
+      case '[': next = { ...placementValue, width: placementValue.width * 0.96, height: placementValue.height * 0.96 }; break;
+      case ']': next = { ...placementValue, width: placementValue.width / 0.96, height: placementValue.height / 0.96 }; break;
       case 'q':
-      case 'Q': next = rotateStickerPlacement(placementValue, placementValue.rotation - 2); reason = 'rotate'; break;
+      case 'Q': next = { ...placementValue, rotation: placementValue.rotation - 2 }; break;
       case 'e':
-      case 'E': next = rotateStickerPlacement(placementValue, placementValue.rotation + 2); reason = 'rotate'; break;
+      case 'E': next = { ...placementValue, rotation: placementValue.rotation + 2 }; break;
       default: return;
     }
     event.preventDefault();
-    onInteractionStart?.();
-    emit(next, reason, isSnapEnabled || event.ctrlKey);
-    onInteractionEnd?.();
+    onInteractionStart();
+    emit(next, isSnapEnabled || event.ctrlKey);
+    onInteractionEnd();
   };
 
-  /** A burst of typing is one history entry: the first keystroke opens it and a pause closes it. */
+  // Stable, so the unmount cleanup below ends the edit of the sticker selected then, not the first one.
+  const finishTyping = useStableCallback(() => {
+    if (typingTimerRef.current === null) return;
+    window.clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = null;
+    onInteractionEnd();
+  });
+
+  /** A burst of typing is one history entry: the first keystroke opens it, and a pause or leaving the field closes it. */
   const noteTyping = () => {
-    const current = typingRef.current;
-    if (current.timer === null) onInteractionStart?.();
-    else window.clearTimeout(current.timer);
-    current.timer = window.setTimeout(() => {
-      current.timer = null;
-      onInteractionEnd?.();
-    }, 450);
+    if (typingTimerRef.current === null) onInteractionStart();
+    else window.clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = window.setTimeout(finishTyping, 450);
   };
 
-  useEffect(() => () => {
-    const current = typingRef.current;
-    if (current.timer === null) return;
-    window.clearTimeout(current.timer);
-    current.timer = null;
-    onInteractionEnd?.();
-    // Only ever runs on unmount, to close a history entry left open by typing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => finishTyping, [finishTyping]);
 
   const updateValue = (field: keyof StickerPlacement, rawValue: string, temporarySnap = false) => {
     const parsed = nextNumber(rawValue);
     if (parsed === null) return;
     noteTyping();
-    const aspect = placementValue.width / Math.max(placementValue.height, 0.0001);
+    // The live size is already clamped partway through a number, so take the ratio from before the typing.
+    const { width, height } = revertRef.current?.placement ?? placementValue;
+    const aspect = width / height;
     const linkedSize = isAspectLocked && field === 'width'
       ? { height: parsed / aspect }
       : isAspectLocked && field === 'height'
         ? { width: parsed * aspect }
         : {};
-    emit({ ...placementValue, ...linkedSize, [field]: parsed }, 'value', isSnapEnabled || temporarySnap);
+    emit({ ...placementValue, ...linkedSize, [field]: parsed }, isSnapEnabled || temporarySnap);
   };
 
   /** Live-apply the corner draft whenever the six numbers describe a real rectangle. */
   const applyCornerDraft = (draft: typeof cornerDraft) => {
-    const values = Object.fromEntries(
-      Object.entries(draft).map(([key, value]) => [key, nextNumber(value)]),
-    ) as Record<keyof typeof cornerDraft, number | null>;
-    if (Object.values(values).some((value) => value === null)) {
+    const [tlX, tlY, trX, trY, blX, blY] = [draft.tlX, draft.tlY, draft.trX, draft.trY, draft.blX, draft.blY].map(nextNumber);
+    if (tlX === null || tlY === null || trX === null || trY === null || blX === null || blY === null) {
       setCornerError(null);
       return;
     }
-    const next: StickerAffineQuad = {
-      tl: [values.tlX as number, values.tlY as number],
-      tr: [values.trX as number, values.trY as number],
-      bl: [values.blX as number, values.blY as number],
-    };
+    const next: StickerAffineQuad = { tl: [tlX, tlY], tr: [trX, trY], bl: [blX, blY] };
     if (!stickerPlacementFromQuad(next).editable) {
       setCornerError('The three corner points must make a shape with a width and height.');
       return;
     }
     setCornerError(null);
-    if (!onQuadChange) return;
     exitModelPartPicking();
     noteTyping();
     onQuadChange(next);
   };
 
   const fitViewport = () => {
-    releaseFraming();
+    pendingFrameRef.current = false;
     setViewport(DEFAULT_STICKER_VIEWPORT);
   };
 
-  const setViewportZoom = (nextZoom: number, anchor?: StickerPoint) => {
+  const setViewportZoom = (nextZoom: number) => {
     const surface = surfaceRef.current;
-    releaseFraming();
+    pendingFrameRef.current = false;
     if (!surface) return;
     const size = surfaceSize(surface);
-    const pointer = anchor ?? { x: size.width / 2, y: size.height / 2 };
-    setViewport((current) => zoomStickerViewportAt(current, nextZoom, pointer, size));
+    const centre = { x: size.width / 2, y: size.height / 2 };
+    setViewport((current) => zoomStickerViewportAt(current, nextZoom, centre, size));
   };
 
   const zoomToActualPixels = () => {
@@ -566,9 +521,8 @@ export function StickerPlacementEditor({
       fitViewport();
       return;
     }
-    const size = surfaceSize(surface);
     // This factor makes one source texel one CSS pixel, not 100% of the fitted view.
-    setViewportZoom(clampStickerViewportZoom(texturePixels.width / size.width));
+    setViewportZoom(texturePixels.width / surfaceSize(surface).width);
   };
 
   // React wheel listeners are passive, so attach natively for preventDefault to stop page scroll.
@@ -601,31 +555,27 @@ export function StickerPlacementEditor({
     return () => surface.removeEventListener('wheel', zoom);
   }, [unavailable]);
 
-  /** Frames the selected sticker at a workable size; Fit restores the whole-texture view. */
-  useEffect(() => {
-    if (!quadKey) return;
-    const [tlX, tlY, trX, trY, blX, blY] = quadKey.split('|').map(Number);
-    setCornerDraft({
-      tlX: formatStickerValue(tlX), tlY: formatStickerValue(tlY),
-      trX: formatStickerValue(trX), trY: formatStickerValue(trY),
-      blX: formatStickerValue(blX), blY: formatStickerValue(blY),
-    });
+  const syncCornerDraft = useCallback(() => {
+    const [tlX, tlY, trX, trY, blX, blY] = quadKey.split('|').map((value) => formatStickerValue(Number(value)));
+    const editing = editingCornerRef.current;
+    // The field being typed in keeps its text, so a live commit cannot reformat it under the caret.
+    setCornerDraft((current) => ({
+      tlX, tlY, trX, trY, blX, blY, ...(editing ? { [editing]: current[editing] } : {}),
+    }));
     setCornerError(null);
   }, [quadKey]);
 
   useEffect(() => {
-    if (!copyNotice) return;
-    const timer = window.setTimeout(() => setCopyNotice(null), 1600);
-    return () => window.clearTimeout(timer);
-  }, [copyNotice]);
+    // A field that gets disabled loses focus without a blur event.
+    if (unavailable) editingCornerRef.current = null;
+    syncCornerDraft();
+  }, [syncCornerDraft, unavailable]);
 
-  const copyText = async (text: string, notice: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyNotice(notice);
-    } catch {
-      setCopyNotice('Copy failed');
-    }
+  const leaveCorner = () => {
+    editingCornerRef.current = null;
+    finishTyping();
+    // Unfinished or refused numbers stay, so the next field can complete them.
+    if (!cornerError && Object.values(cornerDraft).every((value) => nextNumber(value) !== null)) syncCornerDraft();
   };
 
   const copySnippet = () => {
@@ -634,7 +584,7 @@ export function StickerPlacementEditor({
       const variable = protoVariableNames?.[corner];
       return variable ? { variable, string: value } : { [field]: { string: value } };
     });
-    void copyText(entries.map((entry) => JSON.stringify(entry, null, 2)).join(',\n'), 'JSON entries copied');
+    void copy(entries.map((entry) => JSON.stringify(entry, null, 2)).join(',\n'), 'JSON entries copied');
   };
 
   const editCorner = (key: keyof typeof cornerDraft, text: string) => {
@@ -643,25 +593,21 @@ export function StickerPlacementEditor({
     applyCornerDraft(next);
   };
 
-  /** Any deliberate view or placement change hands control back to the user. */
-  const releaseFraming = () => { pendingFrameRef.current = false; };
-
-  const frameSticker = (target: StickerPlacement) => {
+  /** Frames the selected sticker at a workable size; Fit restores the whole-texture view. */
+  const frameSticker = () => {
     const surface = surfaceRef.current;
     if (!surface) return;
     const size = surfaceSize(surface);
-    const span = Math.max(target.width, target.height, 0.01);
-    // Aim for the sticker covering roughly a third of the shorter edge.
-    const desired = (Math.min(size.width, size.height) * 0.34) / (span * Math.min(size.width, size.height));
-    const zoom = clampStickerViewportZoom(Math.max(1, desired));
+    // Aim for the sticker's longer side covering roughly a third of the view.
+    const zoom = clampStickerViewportZoom(Math.max(1, 0.34 / Math.max(placementValue.width, placementValue.height)));
     setViewport(normalizeStickerViewport({
       zoom,
-      panX: size.width / 2 - target.x * size.width * zoom,
-      panY: size.height / 2 - target.y * size.height * zoom,
+      panX: size.width / 2 - placementValue.x * size.width * zoom,
+      panY: size.height / 2 - placementValue.y * size.height * zoom,
     }, size));
   };
 
-  frameRef.current = () => frameSticker(constrainStickerPlacementToTexture(placement));
+  frameRef.current = frameSticker;
 
   const focusRef = useRef<string | null>(null);
   useEffect(() => {
@@ -671,13 +617,13 @@ export function StickerPlacementEditor({
     focusRef.current = key;
     // The drawer and surface may still be settling, so stay armed until the box stops changing.
     pendingFrameRef.current = true;
-    frameSticker(constrainStickerPlacementToTexture(placement));
+    frameSticker();
     // Frame on sticker change, not every placement edit, so the view stays still while dragging.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusKey, unavailable, texturePixels]);
+  }, [focusKey, unavailable]);
 
   const fitPercent = texturePixels && surfaceRef.current
-    ? Math.min(1, surfaceSize(surfaceRef.current).width / Math.max(texturePixels.width, 1))
+    ? surfaceSize(surfaceRef.current).width / texturePixels.width
     : 1;
   const displayZoom = Math.round(viewport.zoom * fitPercent * 100);
 
@@ -716,60 +662,52 @@ export function StickerPlacementEditor({
               aria-pressed={isAspectLocked}
               title={`${isAspectLocked ? 'Proportions locked' : 'Proportions unlocked'}. Hold Shift during a drag to temporarily ${isAspectLocked ? 'stretch freely' : 'keep proportions'}.`}
               disabled={unavailable}
-              onClick={() => setAspectLock(!isAspectLocked)}
+              onClick={() => onAspectLockedChange(!isAspectLocked)}
             >
               {isAspectLocked ? <Link2 size={15} aria-hidden="true" /> : <Unlink2 size={15} aria-hidden="true" />}
             </Button>
-            {onModelPartPickingChange && (
-              <>
-                <span className={TOOL_DIVIDER} aria-hidden="true" />
-                <span className="contents max-[620px]:flex max-[620px]:items-center max-[620px]:gap-1.25">
-                  <Button
-                    variant="toggle"
-                    size="compact"
-                    className={cn(EDITOR_BUTTON, TOOL)}
-                    aria-label={`${modelPartPickingActive ? 'Stop picking model parts' : 'Pick model parts to hide'}${hiddenModelPartCount > 0 ? ` (${hiddenModelPartCount} hidden)` : ''}`}
-                    aria-pressed={modelPartPickingActive}
-                    title={modelPartPickingActive
-                      ? 'Click a part to hide it, or click a hidden outline to show it again. Esc leaves the picker.'
-                      : 'Hide model parts that cover the surface you want to sticker'}
-                    disabled={unavailable}
-                    onClick={() => onModelPartPickingChange(!modelPartPickingActive)}
-                  >
-                    <EyeOff size={14} aria-hidden="true" />
-                    <span>Parts</span>
-                    {/* Hidden rather than absent, so that the tools after it hold their place. */}
-                    <span
-                      className={cn('min-w-[1.25em] rounded-xs border border-current px-1 py-px text-center text-9 leading-[1.1] tabular-nums', !partsControlsExpanded && 'invisible')}
-                      aria-hidden="true"
-                    >
-                      {hiddenModelPartCount}
-                    </span>
-                  </Button>
-                  {onRestoreHiddenModelParts && (
-                    <Button
-                      size="compact"
-                      className={cn(EDITOR_BUTTON, !partsControlsExpanded && 'invisible')}
-                      aria-label={`Show all hidden model parts (${hiddenModelPartCount})`}
-                      aria-hidden={!partsControlsExpanded}
-                      title="Show every hidden model part again"
-                      disabled={unavailable || hiddenModelPartCount === 0}
-                      tabIndex={partsControlsExpanded ? undefined : -1}
-                      onClick={onRestoreHiddenModelParts}
-                    >
-                      <Eye size={14} aria-hidden="true" />
-                      <span>Show All</span>
-                    </Button>
-                  )}
+            <span className={TOOL_DIVIDER} aria-hidden="true" />
+            <span className="contents max-[620px]:flex max-[620px]:items-center max-[620px]:gap-1.25">
+              <Button
+                variant="toggle"
+                size="compact"
+                className={cn(EDITOR_BUTTON, TOOL)}
+                aria-label={`${modelPartPickingActive ? 'Stop picking model parts' : 'Pick model parts to hide'}${hiddenModelPartCount > 0 ? ` (${hiddenModelPartCount} hidden)` : ''}`}
+                aria-pressed={modelPartPickingActive}
+                title={modelPartPickingActive
+                  ? 'Click a part to hide it, or click a hidden outline to show it again. Esc leaves the picker.'
+                  : 'Hide model parts that cover the surface you want to sticker'}
+                disabled={unavailable}
+                onClick={() => onModelPartPickingChange(!modelPartPickingActive)}
+              >
+                <EyeOff size={14} aria-hidden="true" />
+                <span>Parts</span>
+                {/* Hidden rather than absent, so that the tools after it hold their place. */}
+                <span
+                  className={cn('min-w-[1.25em] rounded-xs border border-current px-1 py-px text-center text-9 leading-[1.1] tabular-nums', !partsControlsExpanded && 'invisible')}
+                  aria-hidden="true"
+                >
+                  {hiddenModelPartCount}
                 </span>
-              </>
-            )}
+              </Button>
+              <Button
+                size="compact"
+                className={cn(EDITOR_BUTTON, !partsControlsExpanded && 'invisible')}
+                aria-label={`Show all hidden model parts (${hiddenModelPartCount})`}
+                aria-hidden={!partsControlsExpanded}
+                title="Show every hidden model part again"
+                disabled={unavailable || hiddenModelPartCount === 0}
+                tabIndex={partsControlsExpanded ? undefined : -1}
+                onClick={onRestoreHiddenModelParts}
+              >
+                <Eye size={14} aria-hidden="true" />
+                <span>Show All</span>
+              </Button>
+            </span>
           </div>
-          {onModelPartPickingChange && (
-            <output className="sr-only" aria-live="polite" aria-atomic="true">
-              {modelPartStatus}
-            </output>
-          )}
+          <output className="sr-only" aria-live="polite" aria-atomic="true">
+            {modelPartStatus}
+          </output>
           <span className="mx-0.5 my-1 w-px self-stretch bg-border" aria-hidden="true" />
           <Button
             variant="toggle"
@@ -779,7 +717,7 @@ export function StickerPlacementEditor({
             aria-pressed={isSnapEnabled}
             title="Align edits to the grid. Hold Ctrl to snap just for one drag."
             disabled={unavailable}
-            onClick={() => setSnap(!isSnapEnabled)}
+            onClick={() => setSnapEnabled(!isSnapEnabled)}
           >
             <Magnet size={13} aria-hidden="true" />
             Snap
@@ -852,12 +790,15 @@ export function StickerPlacementEditor({
                     step={step}
                     min={minimum}
                     value={shown}
-                    onFocus={() => { revertRef.current = placementValue; }}
+                    onFocus={() => { revertRef.current = { placement: placementValue, quad: quadValue }; }}
                     onChange={(event) => {
                       setEditingValue({ field, text: event.target.value });
                       updateValue(field, event.target.value);
                     }}
-                    onBlur={() => setEditingValue(null)}
+                    onBlur={() => {
+                      finishTyping();
+                      setEditingValue(null);
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
                         if (event.ctrlKey) {
@@ -870,7 +811,11 @@ export function StickerPlacementEditor({
                         event.preventDefault();
                         const original = revertRef.current;
                         setEditingValue(null);
-                        if (original) emit(original, 'value');
+                        // The exact quad: a placement is clamped, and stock stickers can be smaller than its minimum.
+                        if (original && editingValue) {
+                          noteTyping();
+                          onQuadChange(original.quad);
+                        }
                         event.currentTarget.blur();
                       }
                     }}
@@ -898,6 +843,8 @@ export function StickerPlacementEditor({
                       inputMode="decimal"
                       value={cornerDraft[xKey]}
                       disabled={unavailable}
+                      onFocus={() => { editingCornerRef.current = xKey; }}
+                      onBlur={leaveCorner}
                       onChange={(event) => editCorner(xKey, event.target.value)}
                     />
                     <Input
@@ -906,6 +853,8 @@ export function StickerPlacementEditor({
                       inputMode="decimal"
                       value={cornerDraft[yKey]}
                       disabled={unavailable}
+                      onFocus={() => { editingCornerRef.current = yKey; }}
+                      onBlur={leaveCorner}
                       onChange={(event) => editCorner(yKey, event.target.value)}
                     />
                     <Button
@@ -913,7 +862,7 @@ export function StickerPlacementEditor({
                       aria-label={`Copy ${rowLabel}`}
                       title={`Copy ${rowLabel}`}
                       disabled={unavailable}
-                      onClick={() => void copyText(`${cornerDraft[xKey]} ${cornerDraft[yKey]}`, `${rowLabel} copied`)}
+                      onClick={() => void copy(`${cornerDraft[xKey]} ${cornerDraft[yKey]}`, `${rowLabel} copied`)}
                     >
                       <Copy size={12} aria-hidden="true" />
                     </Button>
@@ -948,8 +897,8 @@ export function StickerPlacementEditor({
           className="group/surface checker-cells relative aspect-(--sticker-texture-aspect) h-full max-w-full min-w-0 min-h-0 cursor-default touch-none overflow-hidden rounded-sm border border-strong bg-checker focus-ring focus-visible:border-accent"
           data-slot="sticker-surface"
           style={{
-            '--sticker-texture-aspect': String(surfaceAspect),
-            '--sticker-grid-step': `${safeSnapStep * 100}%`,
+            '--sticker-texture-aspect': String(textureAspect),
+            '--sticker-grid-step': `${snapStep * 100}%`,
           } as React.CSSProperties}
           data-snap={isSnapEnabled ? '' : undefined}
           data-tool={tool}
@@ -982,12 +931,16 @@ export function StickerPlacementEditor({
               <div
                 className="absolute z-4 box-border touch-none border border-accent shadow-[0_1px_4px_rgb(0_0_0/38%)] ring-1 ring-accent/45 select-none group-data-[tool=move]/surface:cursor-grab group-data-[tool=move]/surface:active:cursor-grabbing forced-colors:border-[Highlight]"
                 style={{
-                  ...placementStyle(placementValue, 4 + selectionTargets.length),
+                  left: `${placementValue.x * 100}%`,
+                  top: `${placementValue.y * 100}%`,
+                  width: `${placementValue.width * 100}%`,
+                  height: `${placementValue.height * 100}%`,
+                  transform: `translate(-50%, -50%) rotate(${placementValue.rotation}deg)`,
                   '--sticker-control-scale': Math.min(1.25, 1 / viewport.zoom),
                 } as CSSProperties}
                 onPointerDown={beginMove}
               >
-                {groupPreview && quadValue
+                {groupPreview
                   ? <GroupStickerUvPreview sources={groupPreview} quad={quadValue} />
                   : (renderStickerArtwork && stickerSrc ? <img className="pointer-events-none block size-full select-none" src={stickerSrc} alt="" draggable={false} /> : null)}
                 {tool === 'scale' && CORNERS.map((corner) => (

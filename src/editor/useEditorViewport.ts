@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Dispatch, PointerEvent as ReactPointerEvent, SetStateAction } from 'react';
 import type { Viewer } from '../viewer/Viewer';
 import { snapStickerRotationToCardinal, stickerPlacementFromQuad, stickerPlacementToQuad } from './sticker/stickerGeometry';
@@ -26,13 +26,12 @@ interface UseEditorViewportOptions extends
     | 'selectedStickerUsesComposedArtwork'
     | 'authoredStickerQuad'
     | 'activeGroupStickerResources'
-    | 'destinationEditSettling'
     | 'stickerBaseSurfaceKey'
     | 'stickerDraftActive'
     | 'stickerSpecularUrl'
     | 'stickerSurfaceComposeKey'
-    | 'effectiveStickerTextureUrl'
-    | 'stickerBaseSurfaceResultRef'
+    | 'stickerTextureUrl'
+    | 'stickerBaseSurfaceRef'
     | 'stickerDraftRef'
     | 'stickerGestureRef'
     | 'stickerGizmoGestureRef'
@@ -40,7 +39,6 @@ interface UseEditorViewportOptions extends
     | 'updateStickerDraft'
     | 'stickerPlacementActive'
     | 'stickerPartPickingActive'
-    | 'beginStickerInteraction'
     | 'previewStickerDraft'
   >;
 }
@@ -72,13 +70,12 @@ export function useEditorViewport({
     selectedStickerUsesComposedArtwork,
     authoredStickerQuad,
     activeGroupStickerResources,
-    destinationEditSettling,
     stickerBaseSurfaceKey,
     stickerDraftActive,
     stickerSpecularUrl,
     stickerSurfaceComposeKey,
-    effectiveStickerTextureUrl,
-    stickerBaseSurfaceResultRef,
+    stickerTextureUrl,
+    stickerBaseSurfaceRef,
     stickerDraftRef,
     stickerGestureRef,
     stickerGizmoGestureRef,
@@ -86,7 +83,6 @@ export function useEditorViewport({
     updateStickerDraft,
     stickerPlacementActive,
     stickerPartPickingActive,
-    beginStickerInteraction,
     previewStickerDraft,
   } = sticker;
   const [editorSelectionHeld, setEditorSelectionHeld] = useState(false);
@@ -122,38 +118,36 @@ export function useEditorViewport({
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
-    const surface = stickerBaseSurfaceResultRef.current;
+    const surface = stickerBaseSurfaceRef.current?.result;
     const quad = stickerDraftRef.current ?? authoredStickerQuad;
     const awaitingNormalComposition = !stickerPlacementActive
       && (editorPreviewPending || visibleDefinitionGeneration < editorDefinitionGeneration);
     const canPreview = (stickerPlacementActive || awaitingNormalComposition)
-      && (stickerBaseSurfaceKey === stickerSurfaceComposeKey || destinationEditSettling)
+      && stickerBaseSurfaceKey === stickerSurfaceComposeKey
       && surface
-      && effectiveStickerTextureUrl
+      && stickerTextureUrl
       && quad;
     if (canPreview) {
       // Swap the material source first: the base recipe excludes only this sticker, so no old baked position shows.
       viewer.setStickerEditorBaseMap(surface.texture);
       showStickerPreview(viewer, quad, {
         groupResources: selectedStickerUsesComposedArtwork ? activeGroupStickerResources : null,
-        textureUrl: effectiveStickerTextureUrl,
+        textureUrl: stickerTextureUrl,
         specularUrl: stickerSpecularUrl,
         tool: stickerTransformTool,
       });
       if (!stickerPlacementActive || modelPartPickingActive) viewer.setStickerGizmo(null);
-    } else if (stickerPlacementActive && authoredStickerQuad && !modelPartPickingActive) {
-      viewer.setStickerEditorBaseMap(null);
-      viewer.clearStickerPreview();
-      viewer.setStickerGizmo(authoredStickerQuad, stickerTransformTool);
     } else {
       viewer.setStickerEditorBaseMap(null);
       viewer.clearStickerPreview();
+      if (stickerPlacementActive && authoredStickerQuad && !modelPartPickingActive) {
+        viewer.setStickerGizmo(authoredStickerQuad, stickerTransformTool);
+      }
     }
   }, [
     authoredStickerQuad,
     activeGroupStickerResources,
     editorDefinitionGeneration,
-    destinationEditSettling,
     editorPreviewPending,
     engineReady,
     stickerBaseSurfaceKey,
@@ -163,15 +157,15 @@ export function useEditorViewport({
     modelPartPickingActive,
     stickerSpecularUrl,
     stickerSurfaceComposeKey,
-    effectiveStickerTextureUrl,
+    stickerTextureUrl,
     stickerTransformTool,
     visibleDefinitionGeneration,
     stickerDraftRef,
-    stickerBaseSurfaceResultRef,
+    stickerBaseSurfaceRef,
     viewerRef,
   ]);
 
-  const beginEditorPointer = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+  const beginEditorPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (stickerPartPickingActive && event.button === 0 && event.target === canvasRef.current) {
       event.preventDefault();
       event.stopPropagation();
@@ -194,10 +188,12 @@ export function useEditorViewport({
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
+    // The last drag's draft is newer than the authored quad until its commit arrives.
+    const currentQuad = stickerDraftRef.current ?? authoredStickerQuad;
     if (stickerPlacementActive && event.button === 0 && event.target === canvasRef.current
-      && authoredStickerQuad) {
+      && currentQuad) {
       const viewer = viewerRef.current;
-      const drag = viewer?.beginStickerGizmoDrag(event.clientX, event.clientY, authoredStickerQuad);
+      const drag = viewer?.beginStickerGizmoDrag(event.clientX, event.clientY, currentQuad);
       if (drag) {
         event.preventDefault();
         event.stopPropagation();
@@ -208,17 +204,16 @@ export function useEditorViewport({
           pointerId: event.pointerId,
           drag,
           preserveAspect: event.shiftKey ? !stickerAspectLocked : stickerAspectLocked,
-          base: authoredStickerQuad,
-          latest: authoredStickerQuad,
+          base: currentQuad,
+          latest: currentQuad,
         };
-        beginStickerInteraction();
         return;
       }
     }
     if (stickerPlacementActive && event.shiftKey && event.button === 0
-      && event.target === canvasRef.current && authoredStickerQuad) {
+      && event.target === canvasRef.current && currentQuad) {
       const moved = viewerRef.current?.moveStickerQuadToClientPoint(
-        authoredStickerQuad,
+        currentQuad,
         event.clientX,
         event.clientY,
       );
@@ -227,7 +222,7 @@ export function useEditorViewport({
       event.currentTarget.setPointerCapture(event.pointerId);
       stickerGestureRef.current = {
         pointerId: event.pointerId,
-        base: authoredStickerQuad,
+        base: currentQuad,
         latest: moved,
       };
       previewStickerDraft(moved);
@@ -236,9 +231,9 @@ export function useEditorViewport({
     }
     if (!groupAssignActive || !event.shiftKey || event.button !== 0 || event.target !== canvasRef.current) return;
     groupPointerRef.current = { x: event.clientX, y: event.clientY, moved: false };
-  }, [authoredStickerQuad, beginStickerInteraction, groupAssignActive, groupPointerRef, modelPartPointerRef, previewStickerDraft, setHoverBucket, stickerAspectLocked, stickerGestureRef, stickerGizmoGestureRef, stickerPartPickingActive, stickerPlacementActive, updateStickerDraft, canvasRef, setHintDismissed, viewerRef]);
+  };
 
-  const previewEditorSurface = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+  const previewEditorSurface = (event: ReactPointerEvent<HTMLDivElement>) => {
     const modelPartGesture = modelPartPointerRef.current;
     if (modelPartGesture && modelPartGesture.pointerId === event.pointerId) {
       if (Math.hypot(event.clientX - modelPartGesture.x, event.clientY - modelPartGesture.y) > 4) {
@@ -269,7 +264,7 @@ export function useEditorViewport({
             nextQuad = stickerPlacementToQuad({
               ...read.placement,
               rotation: snapStickerRotationToCardinal(read.placement.rotation),
-            }) ?? result.quad;
+            });
           }
         }
         gizmoGesture.latest = nextQuad;
@@ -301,34 +296,25 @@ export function useEditorViewport({
     const start = groupPointerRef.current;
     if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) start.moved = true;
     sampleEditorSurface(event.clientX, event.clientY);
-  }, [groupAssignActive, groupPointerRef, modelPartPointerRef, previewStickerDraft, sampleEditorSurface, setHoverBucket, stickerGestureRef, stickerGizmoGestureRef, stickerPartPickingActive, updateStickerDraft, canvasRef, viewerRef]);
+  };
 
-  // Ends a sticker drag: commit the quad if it moved and the target is editable, else drop the draft.
-  const endStickerGesture = useCallback((
-    event: ReactPointerEvent<HTMLDivElement>,
-    gesture: { base: StickerPlacementQuad; latest: StickerPlacementQuad },
-  ) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
+  // Ends a sticker drag: commit the quad if it moved, else drop the draft unless its own commit is still settling.
+  const endStickerGesture = (gesture: { base: StickerPlacementQuad; latest: StickerPlacementQuad }) => {
     if (!stickerQuadsEqual(gesture.latest, gesture.base)
       && selectedStickerTarget?.editable) {
       if (!setSessionStickerQuad(selectedStickerTarget.target, gesture.latest)) updateStickerDraft(null);
-    } else {
+    } else if (!authoredStickerQuad || stickerQuadsEqual(gesture.latest, authoredStickerQuad)) {
       updateStickerDraft(null);
     }
-  }, [selectedStickerTarget, setSessionStickerQuad, updateStickerDraft]);
+  };
 
-  const finishEditorPointer = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+  const finishEditorPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     const modelPartGesture = modelPartPointerRef.current;
     if (modelPartGesture && modelPartGesture.pointerId === event.pointerId) {
       const moved = modelPartGesture.moved
         || Math.hypot(event.clientX - modelPartGesture.x, event.clientY - modelPartGesture.y) > 4;
       const viewer = viewerRef.current;
       modelPartPointerRef.current = null;
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
       event.preventDefault();
       event.stopPropagation();
       const pick = viewer?.pickModelPartAt(event.clientX, event.clientY) ?? null;
@@ -340,13 +326,13 @@ export function useEditorViewport({
     const gizmoGesture = stickerGizmoGestureRef.current;
     if (gizmoGesture && gizmoGesture.pointerId === event.pointerId) {
       stickerGizmoGestureRef.current = null;
-      endStickerGesture(event, gizmoGesture);
+      endStickerGesture(gizmoGesture);
       return;
     }
     const stickerGesture = stickerGestureRef.current;
     if (stickerGesture && stickerGesture.pointerId === event.pointerId) {
       stickerGestureRef.current = null;
-      endStickerGesture(event, stickerGesture);
+      endStickerGesture(stickerGesture);
       return;
     }
     const start = groupPointerRef.current;
@@ -354,15 +340,12 @@ export function useEditorViewport({
     if (!groupAssignActive || !event.shiftKey || !start || start.moved || event.button !== 0 || event.target !== canvasRef.current) return;
     const sampled = sampleEditorSurface(event.clientX, event.clientY);
     if (sampled && sampled.bucket > 0) toggleEditorGroup(sampled.bucket);
-  }, [endStickerGesture, groupAssignActive, groupPointerRef, modelPartPointerRef, sampleEditorSurface, setHiddenModelPartCount, stickerGestureRef, stickerGizmoGestureRef, stickerPartPickingActive, toggleEditorGroup, canvasRef, viewerRef]);
+  };
 
-  const cancelEditorPointer = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+  const cancelEditorPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
     groupPointerRef.current = null;
     if (modelPartPointerRef.current?.pointerId === event.pointerId) {
       modelPartPointerRef.current = null;
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
       viewerRef.current?.clearModelPartHover();
     }
     if (stickerGizmoGestureRef.current?.pointerId === event.pointerId) {
@@ -373,7 +356,7 @@ export function useEditorViewport({
       stickerGestureRef.current = null;
       updateStickerDraft(null);
     }
-  }, [groupPointerRef, modelPartPointerRef, stickerGestureRef, stickerGizmoGestureRef, updateStickerDraft, viewerRef]);
+  };
 
   const canvasHandlers = {
     onPointerDownCapture: beginEditorPointer,

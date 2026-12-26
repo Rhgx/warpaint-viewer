@@ -18,12 +18,8 @@ export interface StickerPoint {
 
 /** Test a V-down UV point against a rotated sticker rectangle. */
 export function stickerPlacementContainsPoint(placement: StickerPlacement, point: StickerPoint): boolean {
-  const radians = -placement.rotation * Math.PI / 180;
-  const dx = point.x - placement.x;
-  const dy = point.y - placement.y;
-  const localX = dx * Math.cos(radians) - dy * Math.sin(radians);
-  const localY = dx * Math.sin(radians) + dy * Math.cos(radians);
-  return Math.abs(localX) <= placement.width * 0.5 && Math.abs(localY) <= placement.height * 0.5;
+  const local = rotateStickerPoint({ x: point.x - placement.x, y: point.y - placement.y }, -placement.rotation);
+  return Math.abs(local.x) <= placement.width * 0.5 && Math.abs(local.y) <= placement.height * 0.5;
 }
 
 export type StickerCorner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
@@ -41,7 +37,6 @@ export interface StickerAffineQuad {
   readonly bl: readonly [number, number];
 }
 
-/** Compact-editor read of a quad. Skewed or mirrored quads are not editable: the controls only express rotated rectangles. */
 export interface StickerPlacementReadResult {
   readonly placement?: StickerPlacement;
   readonly editable: boolean;
@@ -50,9 +45,8 @@ export interface StickerPlacementReadResult {
 
 const MIN_SIZE = 0.02;
 const MAX_SIZE = 1.5;
-const DEFAULT_STICKER_SNAP_STEP = 0.025;
-const DEFAULT_STICKER_TURN_SNAP = 15;
-const DEFAULT_CARDINAL_SNAP_THRESHOLD = 4;
+const TURN_SNAP = 15;
+const CARDINAL_SNAP_THRESHOLD = 4;
 
 export const DEFAULT_STICKER_PLACEMENT: StickerPlacement = Object.freeze({
   x: 0.5,
@@ -68,10 +62,6 @@ export function finite(value: number, fallback: number): number {
 
 export function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
-}
-
-function usableSnapStep(value: number, fallback: number, maximum = 1): number {
-  return Number.isFinite(value) && value > 0 ? Math.min(value, maximum) : fallback;
 }
 
 function snap(value: number, step: number): number {
@@ -98,14 +88,10 @@ export function constrainStickerPlacementToTexture(placement: StickerPlacement):
 }
 
 /** Magnetize an angle near a cardinal direction without quantizing free rotation. */
-export function snapStickerRotationToCardinal(
-  rotation: number,
-  threshold = DEFAULT_CARDINAL_SNAP_THRESHOLD,
-): number {
+export function snapStickerRotationToCardinal(rotation: number): number {
   const normalized = normalizeStickerRotation(rotation);
   const nearest = Math.round(normalized / 90) * 90;
-  const safeThreshold = clamp(finite(threshold, DEFAULT_CARDINAL_SNAP_THRESHOLD), 0, 45);
-  return Math.abs(normalizeStickerRotation(normalized - nearest)) <= safeThreshold
+  return Math.abs(normalizeStickerRotation(normalized - nearest)) <= CARDINAL_SNAP_THRESHOLD
     ? normalizeStickerRotation(nearest)
     : normalized;
 }
@@ -121,24 +107,14 @@ export function moveStickerPlacement(
   });
 }
 
-export function rotateStickerPlacement(placement: StickerPlacement, degrees: number): StickerPlacement {
-  return constrainStickerPlacementToTexture({ ...placement, rotation: degrees });
-}
-
 /** Snap a placement to the texture grid, so mouse, keyboard and value edits agree. */
-export function snapStickerPlacement(
-  placement: StickerPlacement,
-  step = DEFAULT_STICKER_SNAP_STEP,
-  turnStep = DEFAULT_STICKER_TURN_SNAP,
-): StickerPlacement {
-  const positionStep = usableSnapStep(step, DEFAULT_STICKER_SNAP_STEP);
-  const angleStep = usableSnapStep(turnStep, DEFAULT_STICKER_TURN_SNAP, 360);
+export function snapStickerPlacement(placement: StickerPlacement, step: number): StickerPlacement {
   return constrainStickerPlacementToTexture({
-    x: snap(placement.x, positionStep),
-    y: snap(placement.y, positionStep),
-    width: snap(placement.width, positionStep),
-    height: snap(placement.height, positionStep),
-    rotation: snap(placement.rotation, angleStep),
+    x: snap(placement.x, step),
+    y: snap(placement.y, step),
+    width: snap(placement.width, step),
+    height: snap(placement.height, step),
+    rotation: snap(placement.rotation, TURN_SNAP),
   });
 }
 
@@ -175,9 +151,7 @@ export function stickerCoverageQuad(quad: StickerAffineQuad): StickerAffineQuad 
 }
 
 /** Convert a compact placement to the three-point form without clamping, so an authored quad round-trips exactly. */
-export function stickerPlacementToQuad(placement: StickerPlacement): StickerAffineQuad | undefined {
-  if (![placement.x, placement.y, placement.width, placement.height, placement.rotation].every(Number.isFinite)) return undefined;
-  if (placement.width <= 0 || placement.height <= 0) return undefined;
+export function stickerPlacementToQuad(placement: StickerPlacement): StickerAffineQuad {
   const topRightOffset = rotateStickerPoint({ x: placement.width / 2, y: -placement.height / 2 }, placement.rotation);
   const topLeftOffset = rotateStickerPoint({ x: -placement.width / 2, y: -placement.height / 2 }, placement.rotation);
   const bottomLeftOffset = rotateStickerPoint({ x: -placement.width / 2, y: placement.height / 2 }, placement.rotation);

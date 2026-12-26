@@ -6,7 +6,7 @@ import { createStore } from 'zustand/vanilla';
 import type { ComposeResult, Compositor } from '../../compositor/compositor';
 import type { ResolvedNode } from '../../compositor/resolve';
 import type { DataSource } from '../../data/loader';
-import { applyTextureOverrides } from '../../hooks/useComposedPaint';
+import { applyTextureOverrides, compositeDimensions } from '../../hooks/useComposedPaint';
 import type { SourceTextureProvider } from '../../source/provider';
 import type { StickerTransformTool } from '../../ui/editor/stickerPlacementEditorTypes';
 import type { ControlsState } from '../../viewer/controls';
@@ -90,7 +90,6 @@ type StickerVariantSource = StickerPlacementTarget['stickers'][number];
 
 interface GroupStickerResources {
   key: string;
-  targetId: string;
   maskUrl: string;
   selectorBase: ComposeResult;
   selectorBaseUrl: string;
@@ -98,13 +97,22 @@ interface GroupStickerResources {
   endpointZeroUrl: string;
   endpointOne: ComposeResult;
   endpointOneUrl: string;
-  artworkUrl: string;
   levels: readonly [number, number, number];
 }
 
 /** Every variant's weight as resolved for the selected weapon, team, and wear. */
 function resolvedVariantWeights(variants: readonly StickerVariantSource[]): number[] {
   return variants.map((variant) => stickerWeightFromString(variant.weight.resolvedValue));
+}
+
+function stickerThumbnail(reference: string | undefined, thumbnails: ReadonlyMap<string, string | null | undefined>) {
+  if (!reference) return null;
+  try {
+    return thumbnails.get(protoTextureReference(reference)) ?? null;
+  } catch {
+    // An imported definition can name a path that is not a valid texture reference.
+    return null;
+  }
 }
 
 /** Variant rows for the active sticker. `picked` marks the seeded artwork only when it is unambiguous. */
@@ -122,7 +130,7 @@ function stickerVariantRows(
     return {
       index,
       baseReference: value,
-      thumbnail: value ? (thumbnails.get(protoTextureReference(value)) ?? null) : null,
+      thumbnail: stickerThumbnail(value, thumbnails),
       weight: stickerWeightFromString(variant.weight.resolvedValue),
       picked: pickedCount === 1 && files[index] === pickedBase,
       previewing: index === previewingIndex,
@@ -178,22 +186,20 @@ export function useStickerEditor({
   const [activeStickerTarget, setActiveStickerTarget] = useState(0);
   // Pinned preview variant. It names its sticker, so a stale pin never applies elsewhere.
   const [previewVariant, setPreviewVariant] = useState<{ targetId: string; index: number } | null>(null);
-  const [pendingAddedStickerRef, setPendingAddedStickerRef] = useState<string | null>(null);
-  const [stickerTargetThumbnails, setStickerTargetThumbnails] = useState<Record<string, string>>({});
+  // The destination variables that existed when a sticker was added. The added sticker is the one with a new variable.
+  const [variablesBeforeAdd, setVariablesBeforeAdd] = useState<ReadonlySet<string | undefined> | null>(null);
   const [stickerTargetArtwork, setStickerTargetArtwork] = useState<Record<string, string>>({});
-  const [stickerSpecularUrl, setStickerSpecularUrl] = useState<string | null>(null);
+  const [stickerSpecular, setStickerSpecular] = useState<{ key: string; url: string } | null>(null);
   const [groupStickerArtwork, setGroupStickerArtwork] = useState<Record<string, { key: string; url: string }>>({});
   const [stickerSurfaceUrl, setStickerSurfaceUrl] = useState<string | null>(null);
   const [stickerBaseSurfaceKey, setStickerBaseSurfaceKey] = useState<string | null>(null);
   const [groupStickerResources, setGroupStickerResources] = useState<GroupStickerResources | null>(null);
-  const groupStickerResourcesKey = groupStickerResources?.key ?? null;
   const [stickerAspect, setStickerAspect] = useState(1);
-  const [stickerSurfaceAspect, setStickerSurfaceAspect] = useState(1.6);
   const [stickerDraftStore] = useState(() => createStore<StickerPlacementQuad | null>(() => null));
   const stickerDraftActive = useStore(stickerDraftStore, (quad) => quad !== null);
   const stickerDraftRef = useRef<StickerPlacementQuad | null>(null);
-  const stickerBaseSurfaceResultRef = useRef<ComposeResult | null>(null);
-  const groupStickerResourcesRef = useRef<GroupStickerResources | null>(null);
+  const stickerInteractionBaseRef = useRef<StickerPlacementQuad | null>(null);
+  const stickerBaseSurfaceRef = useRef<{ key: string; result: ComposeResult } | null>(null);
   const groupStickerPreparationRef = useRef<{
     targetId: string;
     context: ResolvedGroupStickerContext;
@@ -220,6 +226,7 @@ export function useStickerEditor({
   } | null>(null);
   const updateStickerDraft = useCallback((quad: StickerPlacementQuad | null) => {
     stickerDraftRef.current = quad;
+    if (!quad) stickerInteractionBaseRef.current = null;
     stickerDraftStore.setState(quad, true);
   }, [stickerDraftStore]);
   const discardStickerDraft = useCallback(() => {
@@ -333,10 +340,7 @@ export function useStickerEditor({
   const selectedStickerUsesComposedArtwork = selectedStickerTarget
     ? composedStickerTargetIds.has(selectedStickerTarget.id)
     : false;
-  const selectedResolvedStickerStages = useMemo(() => {
-    if (selectedStickerIndex < 0) return [];
-    return matchedStickerStageGroups[selectedStickerIndex] ?? [];
-  }, [matchedStickerStageGroups, selectedStickerIndex]);
+  const selectedResolvedStickerStages = matchedStickerStageGroups[selectedStickerIndex];
   const selectedStickerSpecularRef = (() => {
     const sticker = matchedStickerStages[selectedStickerIndex];
     if (!sticker) return null;
@@ -345,7 +349,7 @@ export function useStickerEditor({
     return packageStickerSpecularOverrides[inferred] || manualTextureOverrides[inferred] ? inferred : null;
   })();
   const selectedGroupStickerContext = useMemo(() => {
-    if (!selectedStickerUsesComposedArtwork || selectedResolvedStickerStages.length === 0 || !resolvedPreviewRecipe) return null;
+    if (!selectedStickerUsesComposedArtwork || !selectedResolvedStickerStages?.length || !resolvedPreviewRecipe) return null;
     const context = resolvedGroupStickerContext(resolvedPreviewRecipe, selectedResolvedStickerStages);
     if (!context) return null;
     const mapReference = (reference: string) => activeTextureOverrides[reference] ?? reference;
@@ -360,13 +364,10 @@ export function useStickerEditor({
     };
   }, [activeTextureOverrides, previewedVariantBase, resolvedPreviewRecipe, selectedResolvedStickerStages, selectedStickerUsesComposedArtwork]);
   const authoredStickerQuad = selectedStickerTarget?.quad ?? null;
-  const stickerPlacementRead = useMemo(
-    () => authoredStickerQuad ? stickerPlacementFromQuad(authoredStickerQuad) : { editable: false as const },
-    [authoredStickerQuad],
-  );
+  const stickerPlacementRead = authoredStickerQuad
+    ? stickerPlacementFromQuad(authoredStickerQuad)
+    : { editable: false as const };
   const stickerPlacement = stickerPlacementRead.placement;
-  const stickerTargetEditable = Boolean(selectedStickerTarget?.editable && authoredStickerQuad);
-  const stickerEditorEnabled = Boolean(stickerTargetEditable && stickerPlacement);
   // Remove only this sticker occurrence from the full recipe; composing just its child would lose visible work.
   const stickerSurfaceNode = useMemo(
     () => selectedStickerTarget
@@ -383,8 +384,9 @@ export function useStickerEditor({
       overrides: activeTextureOverrides,
       weapon: state.weaponKey,
       contextRestores,
+      packageGeneration,
     });
-  }, [activeTextureOverrides, contextRestores, state.seed, state.weaponKey, stickerSurfaceNode]);
+  }, [activeTextureOverrides, contextRestores, packageGeneration, state.seed, state.weaponKey, stickerSurfaceNode]);
   const groupStickerComposeKey = selectedStickerUsesComposedArtwork && selectedStickerTarget
     && selectedGroupStickerContext && stickerSurfaceComposeKey
     ? `${selectedStickerTarget.id}\0${stickerSurfaceComposeKey}\0${activeTextureOverrides[selectedGroupStickerContext.sticker.base] ?? selectedGroupStickerContext.sticker.base}\0${selectedGroupStickerContext.sticker.black}\0${selectedGroupStickerContext.sticker.white}\0${selectedGroupStickerContext.sticker.gamma}`
@@ -404,57 +406,24 @@ export function useStickerEditor({
         : null
       : stickerTargetArtwork[selectedStickerTarget.id] ?? null
     : null;
-  const exactGroupStickerResources = groupStickerResourcesKey === groupStickerComposeKey
+  const activeGroupStickerResources = groupStickerResources?.key === groupStickerComposeKey
     ? groupStickerResources
     : null;
-  // The draft stays authoritative until the provenance recipe reports the committed destination.
-  // The base does not depend on destination, so retained resources avoid a preparation flash.
-  const destinationEditSettling = Boolean(stickerDraftActive && selectedStickerTarget);
-  const retainedGroupStickerResources = destinationEditSettling
-    && groupStickerResources?.targetId === selectedStickerTarget?.id
-    ? groupStickerResources
-    : null;
-  const activeGroupStickerResources = exactGroupStickerResources ?? retainedGroupStickerResources;
-  const effectiveStickerTextureUrl = stickerTextureUrl
-    ?? (selectedStickerUsesComposedArtwork ? retainedGroupStickerResources?.artworkUrl ?? null : null);
 
-  const [specularInputs, setSpecularInputs] = useState({
-    manualTextureOverrides,
-    packageGeneration,
-    selectedStickerSpecularRef,
-    selectedStickerUsesComposedArtwork,
-    sourceProvider,
-  });
-  if (specularInputs.manualTextureOverrides !== manualTextureOverrides
-    || specularInputs.packageGeneration !== packageGeneration
-    || specularInputs.selectedStickerSpecularRef !== selectedStickerSpecularRef
-    || specularInputs.selectedStickerUsesComposedArtwork !== selectedStickerUsesComposedArtwork
-    || specularInputs.sourceProvider !== sourceProvider) {
-    setSpecularInputs({
-      manualTextureOverrides,
-      packageGeneration,
-      selectedStickerSpecularRef,
-      selectedStickerUsesComposedArtwork,
-      sourceProvider,
-    });
-    setStickerSpecularUrl(null);
-  }
+  const stickerSpecularOverride = selectedStickerSpecularRef ? manualTextureOverrides[selectedStickerSpecularRef] : undefined;
+  const stickerSpecularKey = selectedStickerSpecularRef && !selectedStickerUsesComposedArtwork
+    ? JSON.stringify([packageGeneration, selectedStickerSpecularRef, stickerSpecularOverride])
+    : null;
+  const stickerSpecularUrl = stickerSpecular?.key === stickerSpecularKey ? stickerSpecular.url : null;
 
   useEffect(() => {
-    if (selectedStickerUsesComposedArtwork || !selectedStickerSpecularRef) return;
+    if (!selectedStickerSpecularRef || !stickerSpecularKey) return;
     let cancelled = false;
-    const override = manualTextureOverrides[selectedStickerSpecularRef];
-    void (override ? Promise.resolve(override) : sourceProvider.resolvePreview(selectedStickerSpecularRef))
-      .then((url) => { if (!cancelled) setStickerSpecularUrl(url); })
+    void (stickerSpecularOverride ? Promise.resolve(stickerSpecularOverride) : sourceProvider.resolvePreview(selectedStickerSpecularRef))
+      .then((url) => { if (!cancelled) setStickerSpecular({ key: stickerSpecularKey, url }); })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [
-    manualTextureOverrides,
-    packageGeneration,
-    selectedStickerSpecularRef,
-    selectedStickerUsesComposedArtwork,
-    sourceProvider,
-  ]);
+  }, [selectedStickerSpecularRef, sourceProvider, stickerSpecularKey, stickerSpecularOverride]);
   const groupStickerUvPreview = selectedStickerUsesComposedArtwork
     && activeGroupStickerResources
     ? {
@@ -467,13 +436,11 @@ export function useStickerEditor({
     : null;
   // Both views need the same stripped base, so show preparation until the target and artwork are ready.
   const stickerEditorReady = Boolean(
-    stickerEditorEnabled
-    && effectiveStickerTextureUrl
-    && (stickerBaseSurfaceKey === stickerSurfaceComposeKey || destinationEditSettling)
+    stickerPlacement
+    && stickerTextureUrl
+    && stickerBaseSurfaceKey === stickerSurfaceComposeKey
     && stickerBaseSurfaceKey !== null
-    && (!selectedStickerUsesComposedArtwork
-      || groupStickerResourcesKey === groupStickerComposeKey
-      || activeGroupStickerResources)
+    && (!selectedStickerUsesComposedArtwork || activeGroupStickerResources)
   );
 
   if (activeStickerTarget > 0 && activeStickerTarget >= stickerTargets.length) setActiveStickerTarget(0);
@@ -482,14 +449,11 @@ export function useStickerEditor({
     if (stickerTargets.length === 0 && editorTool === 'sticker') setEditorTool('paint');
   }, [editorTool, setEditorTool, stickerTargets.length]);
 
-  if (pendingAddedStickerRef) {
-    const addedIndex = stickerTargets.findLastIndex((target) => target.stickers.some((sticker) => (
-      sticker.base.resolvedValue === pendingAddedStickerRef
-      || sticker.base.authoredValue === pendingAddedStickerRef
-    )));
+  if (variablesBeforeAdd) {
+    const addedIndex = stickerTargets.findIndex((target) => !variablesBeforeAdd.has(target.destTl.variableName));
     if (addedIndex >= 0) {
       setActiveStickerTarget(addedIndex);
-      setPendingAddedStickerRef(null);
+      setVariablesBeforeAdd(null);
     }
   }
 
@@ -521,7 +485,6 @@ export function useStickerEditor({
   // Show the stage output, not the raw source: some Flak Furnished stickers are white masks that only their levels make visible.
   useEffect(() => {
     let cancelled = false;
-    const created = new Map<string, { url: string; dispose(): void }>();
     void (async () => {
       const cache = stickerArtworkCacheRef.current;
       const currentKeys = new Set<string>();
@@ -543,40 +506,30 @@ export function useStickerEditor({
           let artwork = cache.get(key);
           if (!artwork) {
             artwork = await prepareStickerArtwork(sourceUrl, levels);
-            created.set(key, artwork);
+            if (cancelled) {
+              artwork.dispose();
+              return [target.id, null] as const;
+            }
             cache.set(key, artwork);
           }
-          return [target.id, artwork.url, artwork.url] as const;
+          return [target.id, artwork.url] as const;
         } catch {
           return [target.id, null] as const;
         }
       }));
-      if (cancelled) {
-        for (const [key, artwork] of created) {
-          if (cache.get(key) === artwork) cache.delete(key);
-          artwork.dispose();
-        }
-        return;
-      }
+      // A newer run may already use what this one cached, so only a finished run prunes the cache.
+      if (cancelled) return;
       const nextArtwork: Record<string, string> = {};
-      const nextThumbnails: Record<string, string> = {};
-      for (const [id, artworkUrl, thumbnailUrl] of entries) {
+      for (const [id, artworkUrl] of entries) {
         if (artworkUrl) nextArtwork[id] = artworkUrl;
-        if (thumbnailUrl) nextThumbnails[id] = thumbnailUrl;
       }
       setStickerTargetArtwork(nextArtwork);
-      setStickerTargetThumbnails(nextThumbnails);
       for (const [key, artwork] of cache) {
         if (currentKeys.has(key)) continue;
         cache.delete(key);
         artwork.dispose();
       }
-    })().catch(() => {
-      for (const [key, artwork] of created) {
-        if (stickerArtworkCacheRef.current.get(key) === artwork) stickerArtworkCacheRef.current.delete(key);
-        artwork.dispose();
-      }
-    });
+    })();
     return () => { cancelled = true; };
   }, [
     activeTextureOverrides,
@@ -614,9 +567,9 @@ export function useStickerEditor({
     const discardCurrentBase = () => {
       viewer?.clearStickerPreview();
       viewer?.setStickerEditorBaseMap(null);
-      const current = stickerBaseSurfaceResultRef.current;
-      stickerBaseSurfaceResultRef.current = null;
-      if (current && compositor) compositor.releaseResult(current);
+      const current = stickerBaseSurfaceRef.current;
+      stickerBaseSurfaceRef.current = null;
+      if (current && compositor) compositor.releaseResult(current.result);
       setStickerBaseSurfaceKey(null);
     };
 
@@ -630,7 +583,7 @@ export function useStickerEditor({
     const weapon = data.manifest.weapons.find((entry) => entry.key === state.weaponKey);
     if (!compositor || !weapon) return;
     // A destination-only edit keeps the stripped recipe, so keep the base until the new location's composite arrives.
-    if (stickerBaseSurfaceKey === stickerSurfaceComposeKey && stickerBaseSurfaceResultRef.current) return;
+    if (stickerBaseSurfaceRef.current?.key === stickerSurfaceComposeKey) return;
 
     discardCurrentBase();
     setStickerSurfaceUrl(null);
@@ -647,11 +600,11 @@ export function useStickerEditor({
         compositor.releaseResult(result);
         return;
       }
-      stickerBaseSurfaceResultRef.current = result;
+      stickerBaseSurfaceRef.current = { key: stickerSurfaceComposeKey, result };
       setStickerSurfaceUrl(compositor.toPreviewDataUrl(result.target));
       setStickerBaseSurfaceKey(stickerSurfaceComposeKey);
-    }).catch(() => {
-      if (!cancelled) setStickerBaseSurfaceKey(null);
+    }).catch((cause: unknown) => {
+      if (!cancelled) console.warn('The sticker editor base could not be composed.', cause);
     });
     return () => { cancelled = true; };
   }, [
@@ -663,7 +616,6 @@ export function useStickerEditor({
     state.seed,
     state.weaponKey,
     selectedGroupStickerContext,
-    stickerBaseSurfaceKey,
     stickerSurfaceComposeKey,
     stickerSurfaceNode,
     viewerRef,
@@ -675,30 +627,16 @@ export function useStickerEditor({
     const compositor = compositorRef.current;
     const viewer = viewerRef.current;
     const preparation = groupStickerPreparationRef.current;
-    const release = (resources: typeof groupStickerResourcesRef.current) => {
-      if (!resources || !compositor) return;
-      compositor.releaseResult(resources.selectorBase);
-      compositor.releaseResult(resources.endpointZero);
-      compositor.releaseResult(resources.endpointOne);
-    };
-    const previous = groupStickerResourcesRef.current;
-    if (previous?.key === groupStickerComposeKey) {
-      setGroupStickerResources(previous);
-      return;
-    }
-    if (previous) {
-      viewer?.clearStickerPreview();
-      groupStickerResourcesRef.current = null;
-      release(previous);
-    }
-    setGroupStickerResources(null);
-
     if (!engineReady || editorTool !== 'sticker' || !data || !compositor
       || !preparation || !groupStickerComposeKey) return;
     const weapon = data.manifest.weapons.find((entry) => entry.key === state.weaponKey);
     if (!weapon) return;
     let cancelled = false;
+    let installed = false;
     const produced: ComposeResult[] = [];
+    const release = () => {
+      for (const result of produced) compositor.releaseResult(result);
+    };
     const dimensions = {
       width: weapon.compositeWidth ?? 1024,
       height: weapon.compositeHeight ?? 1024,
@@ -734,12 +672,11 @@ export function useStickerEditor({
         destBl: context.sticker.destBl,
       });
       if (cancelled) {
-        for (const result of produced) compositor.releaseResult(result);
+        release();
         return;
       }
       const resources: GroupStickerResources = {
         key: groupStickerComposeKey,
-        targetId,
         maskUrl,
         selectorBase,
         selectorBaseUrl,
@@ -747,28 +684,25 @@ export function useStickerEditor({
         endpointZeroUrl,
         endpointOne,
         endpointOneUrl,
-        artworkUrl,
         levels,
       };
-      groupStickerResourcesRef.current = resources;
+      installed = true;
       setGroupStickerArtwork((current) => ({
         ...current,
         [targetId]: { key: groupStickerComposeKey, url: artworkUrl },
       }));
       setGroupStickerResources(resources);
-    })().catch(() => {
-      for (const result of produced) compositor.releaseResult(result);
-      if (!cancelled) setGroupStickerResources(null);
+    })().catch((cause: unknown) => {
+      release();
+      if (!cancelled) console.warn('A group sticker could not be prepared.', cause);
     });
 
     return () => {
       cancelled = true;
-      const current = groupStickerResourcesRef.current;
-      if (current?.key === groupStickerComposeKey) {
-        viewer?.clearStickerPreview();
-        groupStickerResourcesRef.current = null;
-        release(current);
-      }
+      if (!installed) return;
+      viewer?.clearStickerPreview();
+      setGroupStickerResources(null);
+      release();
     };
   }, [
     activeTextureOverrides,
@@ -784,36 +718,28 @@ export function useStickerEditor({
 
   // The editor owns the composed base while Viewer uses it. Release it only when abandoned or unmounted, not on ordinary renders.
   useEffect(() => () => {
-    const result = stickerBaseSurfaceResultRef.current;
-    stickerBaseSurfaceResultRef.current = null;
+    const surface = stickerBaseSurfaceRef.current;
+    stickerBaseSurfaceRef.current = null;
     viewerRef.current?.setStickerEditorBaseMap(null);
-    if (result) compositorRef.current?.releaseResult(result);
+    if (surface) compositorRef.current?.releaseResult(surface.result);
   }, [compositorRef, viewerRef]);
 
   useEffect(() => {
+    if (!stickerTextureUrl) return;
     let cancelled = false;
-    const measure = (url: string | null, fallback: number, install: (value: number) => void) => {
-      if (!url) {
-        install(fallback);
-        return;
+    const image = new Image();
+    image.onload = () => {
+      if (!cancelled && image.naturalWidth > 0 && image.naturalHeight > 0) {
+        setStickerAspect(image.naturalWidth / image.naturalHeight);
       }
-      const image = new Image();
-      image.onload = () => {
-        if (!cancelled && image.naturalWidth > 0 && image.naturalHeight > 0) {
-          install(image.naturalWidth / image.naturalHeight);
-        }
-      };
-      image.onerror = () => { if (!cancelled) install(fallback); };
-      image.src = url;
     };
-    measure(effectiveStickerTextureUrl, 1, setStickerAspect);
-    measure(stickerSurfaceUrl, 1.6, setStickerSurfaceAspect);
+    image.onerror = () => { if (!cancelled) setStickerAspect(1); };
+    image.src = stickerTextureUrl;
     return () => { cancelled = true; };
-  }, [effectiveStickerTextureUrl, stickerSurfaceUrl]);
+  }, [stickerTextureUrl]);
   const stickerEditingActive = editorTabActive && editorTool === 'sticker';
-  const stickerEditorPreparing = editorTabActive && editorTool === 'sticker'
-    && stickerTargetEditable && !stickerEditorReady;
-  const stickerPlacementActive = editorTabActive && editorTool === 'sticker' && stickerEditorReady;
+  const stickerEditorPreparing = stickerEditingActive && authoredStickerQuad !== null && !stickerEditorReady;
+  const stickerPlacementActive = stickerEditingActive && stickerEditorReady;
   const stickerPartPickingActive = stickerEditingActive && modelPartPickingActive;
   const clearModelPartPickingInteraction = useCallback(() => {
     const gesture = modelPartPointerRef.current;
@@ -854,29 +780,22 @@ export function useStickerEditor({
     clearModelPartPickingInteraction();
   }, [clearModelPartPickingInteraction, stickerPartPickingActive]);
 
-  const beginStickerInteraction = useCallback(() => {
-    if (authoredStickerQuad) stickerDraftRef.current = authoredStickerQuad;
-  }, [authoredStickerQuad]);
+  const beginStickerInteraction = () => {
+    // A draft is newer than the authored quad until the last commit's recipe arrives.
+    stickerInteractionBaseRef.current ??= stickerDraftRef.current ?? authoredStickerQuad;
+  };
 
-  const previewStickerDraft = useCallback((quad: StickerPlacementQuad) => {
-    if (!stickerPlacementActive || !effectiveStickerTextureUrl) return;
+  const previewStickerDraft = (quad: StickerPlacementQuad) => {
+    if (!stickerPlacementActive || !stickerTextureUrl) return;
     showStickerPreview(viewerRef.current, quad, {
       groupResources: selectedStickerUsesComposedArtwork ? activeGroupStickerResources : null,
-      textureUrl: effectiveStickerTextureUrl,
+      textureUrl: stickerTextureUrl,
       specularUrl: stickerSpecularUrl,
       tool: stickerTransformTool,
     });
-  }, [
-    activeGroupStickerResources,
-    selectedStickerUsesComposedArtwork,
-    stickerPlacementActive,
-    effectiveStickerTextureUrl,
-    stickerSpecularUrl,
-    stickerTransformTool,
-    viewerRef,
-  ]);
+  };
 
-  const changeStickerPlacement = useCallback((placement: StickerPlacement) => {
+  const changeStickerPlacement = (placement: StickerPlacement) => {
     const constrained = constrainStickerPlacementToTexture(placement);
     const base = stickerDraftRef.current ?? authoredStickerQuad;
     const quad = base
@@ -887,23 +806,24 @@ export function useStickerEditor({
     // The composed base is unchanged; the destination commits at interaction end.
     previewStickerDraft(quad);
     updateStickerDraft(quad);
-  }, [authoredStickerQuad, previewStickerDraft, updateStickerDraft]);
+  };
 
-  const changeStickerQuad = useCallback((quad: StickerPlacementQuad) => {
+  const changeStickerQuad = (quad: StickerPlacementQuad) => {
     const constrained = constrainStickerQuadToTexture(quad);
     previewStickerDraft(constrained);
     updateStickerDraft(constrained);
-  }, [previewStickerDraft, updateStickerDraft]);
+  };
 
-  const finishStickerInteraction = useCallback(() => {
+  const finishStickerInteraction = () => {
     const next = stickerDraftRef.current;
-    if (next && authoredStickerQuad && !stickerQuadsEqual(next, authoredStickerQuad)
-      && selectedStickerTarget?.editable) {
+    const base = stickerInteractionBaseRef.current ?? authoredStickerQuad;
+    stickerInteractionBaseRef.current = null;
+    if (next && base && !stickerQuadsEqual(next, base) && selectedStickerTarget?.editable) {
       if (!setSessionStickerQuad(selectedStickerTarget.target, next)) updateStickerDraft(null);
-    } else {
+    } else if (!next || !authoredStickerQuad || stickerQuadsEqual(next, authoredStickerQuad)) {
       updateStickerDraft(null);
     }
-  }, [authoredStickerQuad, selectedStickerTarget, setSessionStickerQuad, updateStickerDraft]);
+  };
 
   const setModelPartPicking = useCallback((active: boolean) => {
     if (!stickerEditingActive) return;
@@ -912,10 +832,10 @@ export function useStickerEditor({
     if (active) setHintDismissed(false);
   }, [setHintDismissed, stickerEditingActive]);
 
-  const restoreHiddenModelParts = useCallback(() => {
+  const restoreHiddenModelParts = () => {
     viewerRef.current?.restoreHiddenModelParts();
     setHiddenModelPartCount(0);
-  }, [viewerRef]);
+  };
 
   const selectStickerTarget = (id: string) => {
     const nextIndex = stickerTargets.findIndex((target) => target.id === id);
@@ -924,10 +844,11 @@ export function useStickerEditor({
     setActiveStickerTarget(nextIndex);
   };
 
+  const surfaceDimensions = compositeDimensions(data, state.weaponKey);
   const stickerThumbnailByRef = new Map<string, string | null | undefined>(
     currentStickerTextureChoices.map((choice) => [choice.ref, choice.thumbnail]),
   );
-  const stickerEditorProps: StickerEditorProps | undefined = stickerTargets.length > 0 ? {
+  const stickerEditorProps: StickerEditorProps | undefined = selectedStickerTarget ? {
     targets: (() => {
       // Repeated labels get an ordinal, so stickers sharing a source stay distinguishable.
       const seen = new Map<string, number>();
@@ -949,96 +870,80 @@ export function useStickerEditor({
           sharedWith: files[index] ? files.filter((file) => file === files[index]).length - 1 : 0,
           variantCount: target.stickers.length,
           thumbnail: groupStickerArtwork[target.id]?.url
-            ?? stickerTargetThumbnails[target.id]
+            ?? stickerTargetArtwork[target.id]
             ?? null,
         };
       });
     })(),
     textureChoices: currentStickerTextureChoices,
     allTextureChoices: allStickerTextureChoices,
-    selectionTargets: stickerTargets.flatMap((target, index) => {
+    selectionTargets: stickerTargets.flatMap((target) => {
       if (!target.quad) return [];
       const read = stickerPlacementFromQuad(target.quad);
       if (!read.editable || !read.placement) return [];
-      return [{
-        id: target.id,
-        label: stickerTargetLabel(target.stickers[0]?.base.resolvedValue, index),
-        placement: read.placement,
-      }];
+      return [{ id: target.id, placement: read.placement }];
     }),
-    activeSelectionId: selectedStickerTarget?.id,
+    activeSelectionId: selectedStickerTarget.id,
     onSelectionChange: selectStickerTarget,
-    activeTargetId: selectedStickerTarget?.id ?? stickerTargets[0].id,
+    activeTargetId: selectedStickerTarget.id,
     onActiveTargetChange: selectStickerTarget,
     onAddTarget: (baseReference: string) => {
-      if (!selectedStickerTarget?.quad) return;
+      if (!selectedStickerTarget.quad) return;
       if (addSessionSticker(
         { stagePaths: selectedStickerTarget.stagePaths },
         selectedStickerTarget.quad,
         baseReference,
-      )) setPendingAddedStickerRef(baseReference);
+      )) setVariablesBeforeAdd(new Set(stickerTargets.map((target) => target.destTl.variableName)));
     },
     onSetTargetTexture: (baseReference: string) => {
-      if (!selectedStickerTarget) return;
       setSessionStickerBase({ stagePaths: selectedStickerTarget.stagePaths }, baseReference);
     },
-    variants: selectedStickerTarget
-      ? stickerVariantRows(selectedStickerTarget.stickers, selectedResolvedStickerStages[0]?.base, stickerThumbnailByRef, previewedVariantIndex)
-      : [],
+    variants: stickerVariantRows(selectedStickerTarget.stickers, selectedResolvedStickerStages?.[0]?.base, stickerThumbnailByRef, previewedVariantIndex),
     onPreviewVariant: (index: number) => {
-      if (!selectedStickerTarget) return;
       const targetId = selectedStickerTarget.id;
       setPreviewVariant((current) => (
         current?.targetId === targetId && current.index === index ? null : { targetId, index }
       ));
     },
     onSetVariantWeight: (index: number, weight: number) => {
-      if (!selectedStickerTarget) return;
       setSessionStickerVariantWeight({
         stagePaths: selectedStickerTarget.stagePaths,
         effectiveWeights: resolvedVariantWeights(selectedStickerTarget.stickers),
       }, index, weight);
     },
     onSetVariantBase: (index: number, baseReference: string) => {
-      if (!selectedStickerTarget) return;
       setSessionStickerVariantBase({ stagePaths: selectedStickerTarget.stagePaths }, index, baseReference);
     },
     onEqualizeVariantWeights: () => {
-      if (!selectedStickerTarget) return;
       equalizeSessionStickerVariantWeights({ stagePaths: selectedStickerTarget.stagePaths });
     },
     onAddVariant: (baseReference: string) => {
-      if (!selectedStickerTarget) return;
       addSessionStickerVariant({ stagePaths: selectedStickerTarget.stagePaths }, baseReference);
     },
     onRemoveVariant: (index: number) => {
-      if (!selectedStickerTarget) return;
       removeSessionStickerVariant({
         stagePaths: selectedStickerTarget.stagePaths,
         effectiveWeights: resolvedVariantWeights(selectedStickerTarget.stickers),
       }, index);
     },
     onRemoveTarget: () => {
-      if (!selectedStickerTarget) return;
       if (removeSessionSticker({ stagePaths: selectedStickerTarget.stagePaths })) {
         setActiveStickerTarget(Math.max(0, selectedStickerIndex - 1));
       }
     },
     onMoveTarget: (direction: -1 | 1) => {
-      if (!selectedStickerTarget) return;
       if (moveSessionSticker({ stagePaths: selectedStickerTarget.stagePaths }, direction)) {
         setActiveStickerTarget(selectedStickerIndex + direction);
       }
     },
     textureSrc: stickerSurfaceUrl,
-    stickerSrc: effectiveStickerTextureUrl,
+    stickerSrc: stickerTextureUrl,
     groupPreview: groupStickerUvPreview,
     renderStickerArtwork: !selectedStickerUsesComposedArtwork,
-    textureAspect: stickerSurfaceAspect,
-    onCreatePlacement: selectedStickerTarget?.editable && !stickerPlacementRead.editable
+    textureAspect: surfaceDimensions.width / surfaceDimensions.height,
+    onCreatePlacement: selectedStickerTarget.editable && !stickerPlacementRead.editable
       ? () => {
-          const quad = stickerPlacementToQuad(fitStickerPlacement(stickerAspect));
-          if (quad) setSessionStickerQuad(selectedStickerTarget.target, quad);
+          setSessionStickerQuad(selectedStickerTarget.target, stickerPlacementToQuad(fitStickerPlacement(stickerTextureUrl ? stickerAspect : 1)));
         }
       : undefined,
     placement: stickerPlacement ?? DEFAULT_STICKER_PLACEMENT,
@@ -1046,11 +951,11 @@ export function useStickerEditor({
     draftStore: stickerDraftStore,
     onPlacementChange: changeStickerPlacement,
     onQuadChange: changeStickerQuad,
-    protoVariableNames: selectedStickerTarget ? {
+    protoVariableNames: {
       tl: selectedStickerTarget.destTl.variableName,
       tr: selectedStickerTarget.destTr.variableName,
       bl: selectedStickerTarget.destBl.variableName,
-    } : undefined,
+    },
     activeTool: stickerTransformTool,
     onActiveToolChange: setStickerTransformTool,
     aspectLocked: stickerAspectLocked,
@@ -1063,8 +968,8 @@ export function useStickerEditor({
     onInteractionEnd: finishStickerInteraction,
     onInteractionCancel: () => updateStickerDraft(null),
     disabled: !stickerEditorReady,
-    notice: (!selectedStickerTarget?.editable || !stickerPlacementRead.editable)
-      ? selectedStickerTarget?.reason
+    notice: (!selectedStickerTarget.editable || !stickerPlacementRead.editable)
+      ? selectedStickerTarget.reason
         ?? stickerPlacementRead.reason
         ?? 'This sticker position cannot be changed.'
       : (!stickerEditorReady ? 'Preparing sticker editor…' : null),
@@ -1081,13 +986,12 @@ export function useStickerEditor({
     selectedStickerUsesComposedArtwork,
     authoredStickerQuad,
     activeGroupStickerResources,
-    destinationEditSettling,
     stickerBaseSurfaceKey,
     stickerDraftActive,
     stickerSpecularUrl,
     stickerSurfaceComposeKey,
-    effectiveStickerTextureUrl,
-    stickerBaseSurfaceResultRef,
+    stickerTextureUrl,
+    stickerBaseSurfaceRef,
     stickerDraftRef,
     stickerGestureRef,
     stickerGizmoGestureRef,
@@ -1099,7 +1003,6 @@ export function useStickerEditor({
     stickerEditorPreparing,
     stickerPlacementActive,
     stickerPartPickingActive,
-    beginStickerInteraction,
     previewStickerDraft,
     props: stickerEditorProps,
   };
