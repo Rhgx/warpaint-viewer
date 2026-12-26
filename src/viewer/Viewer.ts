@@ -35,7 +35,7 @@ import {
   type StickerGizmoDragResult,
   type StickerPreviewOptions,
 } from './overlays/stickerOverlay';
-import { GroupOverlays, GROUP_LAYER_OVERLAY_COLORS, type GroupLayerOverlayMap } from './overlays/groupOverlays';
+import { GroupOverlays, type GroupLayerOverlayMap } from './overlays/groupOverlays';
 import { ModelPartPicking, type ModelPartPick } from './modelPartPicking';
 import { TransformIsolation } from './transformIsolation';
 import { SheenOverlay } from './overlays/sheenOverlay';
@@ -62,7 +62,7 @@ export class Viewer {
 
   get firstPersonHasSpinningBarrel(): boolean { return this.firstPersonStage.hasSpinningBarrel; }
 
-  configureFirstPerson(fov: number, minimized: boolean, animation: readonly string[], paused = false, fishPhysics = false, showHands = true, spinBarrel = false, speed = 1, looping = true): void {
+  configureFirstPerson(fov: number, minimized: boolean, animation: readonly string[], paused: boolean, fishPhysics: boolean, showHands: boolean, spinBarrel: boolean, speed: number, looping: boolean): void {
     this.firstPersonStage.configureFirstPerson(fov, minimized, animation, paused, fishPhysics, showHands, spinBarrel, speed, looping);
   }
 
@@ -145,13 +145,12 @@ export class Viewer {
   private framedFixedDistance: number | null = null;
   private framedAuthoredPan: THREE.Vector2 | null = null;
   private perspectiveCenterNdc = new THREE.Vector2();
-  private defaultPerspectiveCenterNdc = new THREE.Vector2();
   // Model bounding-box center in geometry space (uncentered), cached so every
   // rebuildUnusualEffect call can use it as a fallback control point.
   private framedCenter = new THREE.Vector3();
   private framedBounds = new THREE.Box3();
 
-  private resizeObserver: ResizeObserver | null = null;
+  private resizeObserver: ResizeObserver;
   private resizeTimer = 0;
   // Mobile browsers drop the WebGL context on backgrounding and memory
   // pressure. No frames are scheduled until it is restored.
@@ -159,7 +158,6 @@ export class Viewer {
 
   private turntableCapturing = false;
   private sheenWakeTimer = 0;
-  private meshIsLens: boolean[] = [];
 
   // The normal compositor map stays current while the Sticker editor shows the
   // pre-sticker base (see setStickerEditorBaseMap). Keeping them separate stops a
@@ -213,13 +211,15 @@ export class Viewer {
       this.modelGroup,
       canvas,
       () => this.invalidate(),
-      (mode) => this.emitCameraModeChange(mode),
+      (mode) => {
+        for (const listener of this.cameraModeListeners) listener(mode);
+      },
     );
     // The SVG gizmo is pointer-transparent; only its true handle hits are reserved
     // here. React owns the transform gesture itself.
     this.controls.setPointerDownExclusion((event) => (
       this.stickers.shouldExcludeCameraPointer(event)
-      || this.lightEditor?.shouldExcludeCameraPointer(event) === true
+      || this.lightEditor.shouldExcludeCameraPointer(event)
     ));
     this.stickers = new StickerOverlay({
       canvas,
@@ -292,8 +292,7 @@ export class Viewer {
     });
     this.sheenOverlay = new SheenOverlay({
       centerGroup: this.centerGroup,
-      getMeshes: () => this.meshes,
-      getMeshIsLens: () => this.meshIsLens,
+      getPaintableMeshes: () => this.paintableMeshes,
       getMaterialSide: () => this.material.side,
       getFirstPerson: () => this.firstPersonStage.preview,
       isDisposed: () => this.disposed,
@@ -303,8 +302,7 @@ export class Viewer {
       centerGroup: this.centerGroup,
       renderer: this.renderer,
       texLoader: this.texLoader,
-      getMeshes: () => this.meshes,
-      getMeshIsLens: () => this.meshIsLens,
+      getPaintableMeshes: () => this.paintableMeshes,
       getMaterialSide: () => this.material.side,
       getMaterialLoadToken: () => this.materialLoadToken,
       getFirstPerson: () => this.firstPersonStage.preview,
@@ -399,9 +397,8 @@ export class Viewer {
     this.envReady = new Promise<void>((resolve) => {
       loadEditorEnvCube((texture) => {
         if (this.disposed) { texture.dispose(); resolve(); return; }
-        const previous = this.editorEnvMap;
+        this.editorEnvMap.dispose();
         this.editorEnvMap = texture;
-        if (previous !== texture && previous !== this.mapEnvMap && previous !== this.materialTextures.customEnvMap) previous.dispose();
         if (!this.mapEnvMap) this.setDefaultEnvMap(texture);
         resolve();
       }, () => {
@@ -442,19 +439,14 @@ export class Viewer {
   private onContextLost = (event: Event) => {
     event.preventDefault();
     this.contextLost = true;
-    cancelAnimationFrame(this.raf);
-    this.raf = 0;
-    window.clearTimeout(this.sheenWakeTimer);
-    this.sheenWakeTimer = 0;
+    this.pauseFrames();
   };
 
   // three.js recreates programs and render targets lazily. Viewer-owned textures
   // keep their source data, but composed paints come back blank until recomposed.
   private onContextRestored = () => {
     this.contextLost = false;
-    this.lastTime = performance.now();
-    this.sheenOverlay.resetClock(this.lastTime);
-    this.invalidate();
+    this.resumeFrames();
   };
 
   private onResize = () => {
@@ -480,7 +472,6 @@ export class Viewer {
     const visibleHeight = Math.min(1, imageAspect / canvasAspect);
     texture.repeat.set(visibleWidth, visibleHeight);
     texture.offset.set((1 - visibleWidth) * 0.5, (1 - visibleHeight) * 0.5);
-    texture.updateMatrix();
   }
 
   // Match the projection to the CSS box during panel transitions, so the existing
@@ -503,17 +494,22 @@ export class Viewer {
     this.raf = requestAnimationFrame(this.renderFrame);
   }
 
-  private onVisibilityChange = () => {
+  private pauseFrames() {
+    window.clearTimeout(this.sheenWakeTimer);
+    this.sheenWakeTimer = 0;
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  private resumeFrames() {
     this.lastTime = performance.now();
     this.sheenOverlay.resetClock(this.lastTime);
-    if (document.hidden) {
-      window.clearTimeout(this.sheenWakeTimer);
-      this.sheenWakeTimer = 0;
-      cancelAnimationFrame(this.raf);
-      this.raf = 0;
-      return;
-    }
     this.invalidate();
+  }
+
+  private onVisibilityChange = () => {
+    if (document.hidden) this.pauseFrames();
+    else this.resumeFrames();
   };
 
   private renderFrame = () => {
@@ -570,14 +566,9 @@ export class Viewer {
     }
     this.applyViewInset(this.viewInset.right, this.viewInset.bottom);
     if (!this.shadersReady()) return;
-    if (this.projectionMode === 'orthographic') {
-      this.syncOrthoCamera();
-      this.stickers.updateStickerGizmoOverlay();
-      this.renderer.render(this.scene, this.orthoCamera);
-    } else {
-      this.stickers.updateStickerGizmoOverlay();
-      this.renderer.render(this.scene, this.camera);
-    }
+    const camera = this.getActiveProjectionCamera();
+    this.stickers.updateStickerGizmoOverlay();
+    this.renderer.render(this.scene, camera);
     this.scheduleNextFrame(!!controlsAnimating || emissiveAnimating || attachmentsAnimating || clockAnimating || !!this.activeUnusual, this.sheenOverlay.meshes);
   };
 
@@ -611,17 +602,11 @@ export class Viewer {
       window.clearTimeout(this.sheenWakeTimer);
       // The clock was sampled before this frame rendered, so the render time counts against the wait.
       const sinceSample = performance.now() - this.sheenOverlay.sampledAt;
-      this.sheenWakeTimer = window.setTimeout(() => {
-        this.sheenWakeTimer = 0;
-        this.invalidate();
-      }, Math.max(0, msUntilNextSheenFrame(this.sheenOverlay.elapsed) - sinceSample));
+      this.sheenWakeTimer = window.setTimeout(() => this.invalidate(), Math.max(0, msUntilNextSheenFrame(this.sheenOverlay.elapsed) - sinceSample));
     } else if (animated || sheenAnimating) this.invalidate();
     else if (sheenActive) {
       const cycle = SHEEN_SWEEP_SECONDS + SHEEN_PAUSE_SECONDS;
-      this.sheenWakeTimer = window.setTimeout(() => {
-        this.sheenWakeTimer = 0;
-        this.invalidate();
-      }, (cycle - this.sheenOverlay.elapsed % cycle) * 1000);
+      this.sheenWakeTimer = window.setTimeout(() => this.invalidate(), (cycle - this.sheenOverlay.elapsed % cycle) * 1000);
     }
   }
 
@@ -674,16 +659,8 @@ export class Viewer {
   setSuspended(suspended: boolean): void {
     if (this.suspended === suspended) return;
     this.suspended = suspended;
-    if (suspended) {
-      window.clearTimeout(this.sheenWakeTimer);
-      this.sheenWakeTimer = 0;
-      cancelAnimationFrame(this.raf);
-      this.raf = 0;
-      return;
-    }
-    this.lastTime = performance.now();
-    this.sheenOverlay.resetClock(this.lastTime);
-    this.invalidate();
+    if (suspended) this.pauseFrames();
+    else this.resumeFrames();
   }
 
   /** TF2-style inspect auto-spin taking `secondsPerTurn` per revolution, or null to stop. */
@@ -748,15 +725,10 @@ export class Viewer {
     this.controls.setPrimaryDragMode(active ? 'disabled' : 'rotate');
   }
 
-  /** Subscribe UI to keyboard-initiated and button-initiated mode changes. */
   onCameraModeChange(listener: (mode: CameraMode) => void): () => void {
     this.cameraModeListeners.add(listener);
     listener(this.controls.getCameraMode());
     return () => this.cameraModeListeners.delete(listener);
-  }
-
-  private emitCameraModeChange(mode: CameraMode) {
-    for (const listener of this.cameraModeListeners) listener(mode);
   }
 
   ready(): Promise<void> {
@@ -764,11 +736,6 @@ export class Viewer {
   }
 
   setLighting(presetId: string) {
-    if (presetId === CUSTOM_LIGHTING_ID) {
-      this.activeLightingPresetId = CUSTOM_LIGHTING_ID;
-      this.applyCustomLighting();
-      return;
-    }
     const preset = getPreset(presetId);
     this.activeLightingPresetId = preset.id;
     this.loadPresetEnvMap(preset.environmentMap);
@@ -777,24 +744,10 @@ export class Viewer {
     this.syncMaterialRimLight();
     this.lightGroup.position.set(0, 0, 0);
     this.lightGroup.quaternion.identity();
-    // Map-lighting transforms are relative to the inspect composition, not to the
-    // free-fly camera's current facing.
-    const lightingCamera = this.camera.clone();
-    lightingCamera.quaternion.copy(this.controls.getInspectQuaternion());
-    lightingCamera.updateMatrixWorld();
     this.renderer.toneMappingExposure = preset.exposure ?? 1;
     this.tf2Uniforms.uTf2SpotFalloff.value = preset.spotFalloff ?? 0;
-    this.lightGroup.clear();
-    for (const l of preset.build(lightingCamera, this.framedDims ? {
-      center: this.framedCenter,
-      dimensions: this.framedDims,
-      bounds: this.framedBounds,
-    } : undefined)) {
-      this.lightGroup.add(l);
-      if (l instanceof THREE.DirectionalLight || l instanceof THREE.SpotLight) this.lightGroup.add(l.target);
-    }
+    this.placePresetLights();
     preset.ambientCube.forEach((color, i) => this.tf2Uniforms.uTf2AmbientCube.value[i].copy(color));
-    this.tf2Uniforms.uTf2AmbientBasis.value.copy(preset.ambientBasis?.(lightingCamera) ?? new THREE.Matrix3());
     const host = this.canvas.parentElement;
     host?.classList.toggle('has-backplate', Boolean(preset.backplate));
     host?.style.setProperty('--backplate-image', preset.backplate ? `url("${preset.backplate}")` : 'none');
@@ -823,6 +776,27 @@ export class Viewer {
       this.scene.backgroundIntensity = 1;
     }
     this.invalidate();
+  }
+
+  /** Presets can aim at the model's bounds or the inspect view, so this runs again when either changes. */
+  private placePresetLights(): void {
+    if (this.activeLightingPresetId === CUSTOM_LIGHTING_ID) return;
+    const preset = getPreset(this.activeLightingPresetId);
+    // Map-lighting transforms are relative to the inspect composition, not to the
+    // free-fly camera's current facing.
+    const lightingCamera = this.camera.clone();
+    lightingCamera.quaternion.copy(this.controls.getInspectQuaternion());
+    lightingCamera.updateMatrixWorld();
+    this.lightGroup.clear();
+    for (const l of preset.build(lightingCamera, this.framedDims ? {
+      center: this.framedCenter,
+      dimensions: this.framedDims,
+      bounds: this.framedBounds,
+    } : undefined)) {
+      this.lightGroup.add(l);
+      if (l instanceof THREE.DirectionalLight || l instanceof THREE.SpotLight) this.lightGroup.add(l.target);
+    }
+    this.tf2Uniforms.uTf2AmbientBasis.value.copy(preset.ambientBasis?.(lightingCamera) ?? new THREE.Matrix3());
   }
 
   /** The theme's stage colour. Lighting with a background of its own keeps that. */
@@ -881,9 +855,7 @@ export class Viewer {
       this.setDefaultEnvMap(texture);
     }).catch(() => {
       if (this.disposed || token !== this.environmentLoadToken) return;
-      this.mapEnvMap?.dispose();
-      this.mapEnvMap = null;
-      this.setDefaultEnvMap(this.editorEnvMap);
+      this.loadPresetEnvMap(undefined);
       console.warn('[warpaint-viewer] Map cubemap unavailable; using the editor cubemap');
     });
   }
@@ -908,7 +880,6 @@ export class Viewer {
     this.tf2Uniforms.uTf2RimLight.value = enabled ? this.materialRimLight : 0;
   }
 
-  // The compositor result is stored as sRGB, matching Source's output target.
   setMap(texture: THREE.Texture | null) {
     this.composedMap = texture;
     this.applyVisibleMap();
@@ -942,7 +913,6 @@ export class Viewer {
     this.transformIsolation.setTransformIsolation(texture, pixels, width, height, buckets);
   }
 
-  /** Restore the normal opaque paint after transform isolation. */
   clearTransformIsolation(): void {
     this.transformIsolation.clearTransformIsolation();
   }
@@ -977,30 +947,14 @@ export class Viewer {
 
   setViewAngle(preset: ViewAnglePreset) {
     this.activeUnusual?.notifyTeleport();
-    this.controls.setInteractionLocked(Boolean(preset.lockedCamera));
-    this.framedScale = preset.framingScale ?? 1;
-    if (preset.cameraAttachment && this.framedDims) {
-      const { distance, pan } = this.applyAuthoredCamera(preset.cameraAttachment, Boolean(preset.lockedCamera));
-      this.framedFixedDistance = distance;
-      this.framedAuthoredPan = pan;
-      this.perspectiveCenterNdc.set(0, 0);
-      this.controls.setFraming(distance, this.framedRadius, pan);
-    } else {
-      this.framedFixedDistance = null;
-      this.framedAuthoredPan = null;
-      this.perspectiveCenterNdc.copy(this.defaultPerspectiveCenterNdc);
-      this.controls.setViewDirection(preset.dir ? new THREE.Vector3(...preset.dir) : null);
-      this.updateInspectFraming();
-    }
+    this.frameView(preset);
+    this.placePresetLights();
     this.rebuildUnusualEffect();
   }
 
   setProjection(mode: 'perspective' | 'orthographic') {
     this.projectionMode = mode;
-    const inspectDistance = this.controls.getInspectDistance();
-    this.controls.setDefaultPan(mode === 'perspective'
-      ? this.framedAuthoredPan?.clone() ?? this.computePerspectivePan(inspectDistance)
-      : new THREE.Vector2());
+    this.updateInspectFraming();
     this.invalidate();
   }
 
@@ -1066,24 +1020,20 @@ export class Viewer {
     drag: StickerGizmoDrag,
     clientX: number,
     clientY: number,
-    preserveAspect?: boolean,
+    preserveAspect: boolean,
   ): StickerGizmoDragResult | null {
     return this.stickers.updateStickerGizmoDrag(drag, clientX, clientY, preserveAspect);
   }
 
-  setStickerPreview(
-    textureUrl: string | null,
-    quad: StickerPlacementQuad | null,
-    options?: StickerPreviewOptions,
-  ): void {
+  setStickerPreview(textureUrl: string, quad: StickerPlacementQuad, options: StickerPreviewOptions): void {
     this.stickers.setStickerPreview(textureUrl, quad, options);
   }
 
   setGroupStickerPreview(
-    maskUrl: string | null,
-    resources: GroupStickerPreviewResources | null,
-    quad: StickerPlacementQuad | null,
-    options?: StickerPreviewOptions,
+    maskUrl: string,
+    resources: GroupStickerPreviewResources,
+    quad: StickerPlacementQuad,
+    options: StickerPreviewOptions,
   ): void {
     this.stickers.setGroupStickerPreview(maskUrl, resources, quad, options);
   }
@@ -1104,30 +1054,28 @@ export class Viewer {
    * Shows a faint color key for every assigned editor layer. Focused hover and
    * selection feedback is a separate, stronger pass drawn above it.
    */
-  setGroupLayerOverlay(maps: readonly GroupLayerOverlayMap[] | null): void {
+  setGroupLayerOverlay(maps: readonly GroupLayerOverlayMap[]): void {
     this.groupOverlays.setGroupLayerOverlay(maps);
   }
 
-  /** Remove the editor's all-layer surface cue without changing the weapon. */
   clearGroupLayerOverlay(): void {
     this.groupOverlays.clearGroupLayerOverlay();
   }
 
   /**
-   * Overlays one compositor group bucket on the paintable surfaces; `null` pixels
-   * or bucket clears it. Pixels are unflipped RGBA; buckets are round(red / 16).
+   * Overlays one compositor group bucket on the paintable surfaces.
+   * Pixels are unflipped RGBA; buckets are round(red / 16).
    */
   setGroupHighlight(
-    pixels: Uint8Array | Uint8ClampedArray | null,
+    pixels: Uint8Array | Uint8ClampedArray,
     width: number,
     height: number,
-    bucket: number | null,
-    color: readonly [number, number, number] = GROUP_LAYER_OVERLAY_COLORS[0],
+    bucket: number,
+    color: readonly [number, number, number],
   ): void {
     this.groupOverlays.setGroupHighlight(pixels, width, height, bucket, color);
   }
 
-  /** Remove the editor-only group cue without changing the loaded weapon. */
   clearGroupHighlight(): void {
     this.groupOverlays.clearGroupHighlight();
   }
@@ -1144,7 +1092,7 @@ export class Viewer {
 
   private applyAuthoredCamera(
     cameraAttachment: NonNullable<ViewAnglePreset['cameraAttachment']>,
-    preserveAuthoredRoll = false,
+    preserveAuthoredRoll: boolean,
   ) {
     const cameraPosition = new THREE.Vector3(...cameraAttachment.position);
     const forward = new THREE.Vector3(...cameraAttachment.forward).normalize();
@@ -1168,7 +1116,7 @@ export class Viewer {
     };
   }
 
-  captureScreenshot(size: number | ScreenshotSize = 2): Promise<Blob> {
+  captureScreenshot(size: number | ScreenshotSize): Promise<Blob> {
     return this.viewerCapture.captureScreenshot(size);
   }
 
@@ -1200,7 +1148,7 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
 
   applyMaterialParams(
     mat: WeaponMaterial,
-    resolveTexture: (ref: string) => string | Promise<string> = (ref) => ref,
+    resolveTexture: (ref: string) => string | Promise<string>,
     resolveCubemap: (ref: string) => Promise<string[] | null> = async () => null,
     cancelled: () => boolean = () => false,
   ): Promise<void> {
@@ -1240,17 +1188,17 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
       this.centerGroup.remove(mesh);
     }
     for (const cullable of this.cullableGeometries) cullable.dispose();
-    this.meshIsLens = parts.map(({ materialName }) => /(?:^|_)lens(?:$|_)/i.test(materialName));
+    const meshIsLens = parts.map(({ materialName }) => /(?:^|_)lens(?:$|_)/i.test(materialName));
     this.cullableGeometries = parts.map(({ geometry }) => new CullableGeometry(geometry));
     this.meshes = this.cullableGeometries.map(({ geometry }, i) => (
-      new THREE.Mesh(geometry, this.meshIsLens[i] ? this.lensMaterial : this.material)
+      new THREE.Mesh(geometry, meshIsLens[i] ? this.lensMaterial : this.material)
     ));
     // Lens submeshes use a separate, non-warpaint material. Letting editor
     // picking hit them would sample an unrelated point in the group map.
-    this.paintableMeshes = this.meshes.filter((_, i) => !this.meshIsLens[i]);
+    this.paintableMeshes = this.meshes.filter((_, i) => !meshIsLens[i]);
     this.stickers.resetStickerUvTopology();
     this.centerGroup.add(...this.meshes);
-    this.frameCamera(this.cullableGeometries.map(({ geometry }) => geometry), initialView);
+    this.frameCamera(initialView);
     if (this.sheenOverlay.active) this.sheenOverlay.rebuildSheenMeshes();
     if (this.emissiveOverlay.enabled) this.emissiveOverlay.rebuildEmissiveMeshes();
     this.groupOverlays.rebuildMeshes();
@@ -1282,14 +1230,13 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
     this.statClockWeaponKey = null;
     this.placeStatClock();
     this.stickers.resetStickerUvTopology();
-    this.meshIsLens = [];
     this.currentModelUrl = null;
     this.invalidate();
   }
 
   /** Warm parsed geometry without changing meshes, materials, or camera state. */
   async preloadModel(url: string | null): Promise<void> {
-    if (url && !this.disposed) await this.modelLoader.load(url, this.currentModelUrl);
+    if (url && !this.disposed) await this.modelLoader.load(url);
   }
 
   // Load a weapon GLB. Concurrent calls resolve in call order via a token so a
@@ -1322,38 +1269,13 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
     }
   }
 
-  private frameCamera(geometries: THREE.BufferGeometry[], initialView?: ViewAnglePreset) {
-    const { box, center, radius, dimensions: dims } = computeModelBounds(
-      geometries.map((geometry) => ({ geometry, materialName: '' })),
-    );
-    // The inspect pose keeps the longest axis mostly horizontal: fit it against the
-    // horizontal fov and the next-largest axis against the vertical one. Fitting
-    // everything to the vertical fov frames long weapons too small on wide canvases.
-    const framingScale = initialView?.framingScale ?? 1;
-    this.framedDims = dims;
+  private frameCamera(initialView?: ViewAnglePreset) {
+    const { box, center, radius, dimensions } = computeModelBounds(this.cullableGeometries);
+    this.framedDims = dimensions;
     this.framedRadius = radius;
-    this.framedScale = framingScale;
     this.framedCenter.copy(center);
     this.framedBounds.copy(box);
-    this.lightEditor.setFrame({ dimensions: dims });
-    let dist = this.computeFramingDistance(dims, radius) * framingScale;
-    let authoredPan: THREE.Vector2 | null = null;
-    this.controls.setInteractionLocked(Boolean(initialView?.lockedCamera));
-
-    if (initialView?.cameraAttachment) {
-      const authored = this.applyAuthoredCamera(
-        initialView.cameraAttachment,
-        Boolean(initialView.lockedCamera),
-      );
-      dist = authored.distance;
-      authoredPan = authored.pan;
-      this.framedFixedDistance = dist;
-      this.framedAuthoredPan = authoredPan;
-    } else {
-      this.controls.setViewDirection(initialView?.dir ? new THREE.Vector3(...initialView.dir) : null);
-      this.framedFixedDistance = null;
-      this.framedAuthoredPan = null;
-    }
+    this.lightEditor.setFrame({ dimensions });
 
     // Sheen mask placement (CProxyAnimatedWeaponSheen::InitParams) uses the
     // model's raw, uncentered local-space bounding box.
@@ -1361,31 +1283,46 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
 
     // Center the mesh at the origin; the controls own modelGroup's transform.
     this.centerGroup.position.set(-center.x, -center.y, -center.z);
+    this.frameView(initialView);
+    const dist = this.controls.getDistance().framed;
     this.camera.near = dist / 100;
     this.camera.far = dist * 100;
     this.camera.updateProjectionMatrix();
-    this.controls.setFraming(dist, radius, authoredPan ?? new THREE.Vector2());
+    this.placePresetLights();
+    this.rebuildUnusualEffect();
+  }
 
-    if (authoredPan) {
-      this.perspectiveCenterNdc.set(0, 0);
-      this.defaultPerspectiveCenterNdc.set(0, 0);
-      this.rebuildUnusualEffect();
+  private frameView(view?: ViewAnglePreset) {
+    this.controls.setInteractionLocked(Boolean(view?.lockedCamera));
+    this.framedScale = view?.framingScale ?? 1;
+    this.framedFixedDistance = null;
+    this.framedAuthoredPan = null;
+    this.perspectiveCenterNdc.set(0, 0);
+    this.controls.setViewDirection(view?.dir ? new THREE.Vector3(...view.dir) : null);
+    if (!this.framedDims) return;
+    if (view?.cameraAttachment) {
+      const { distance, pan } = this.applyAuthoredCamera(view.cameraAttachment, Boolean(view.lockedCamera));
+      this.framedFixedDistance = distance;
+      this.framedAuthoredPan = pan;
+      this.controls.setFraming(distance, this.framedRadius, pan);
       return;
     }
+    const dist = this.computeFramingDistance(this.framedDims, this.framedRadius) * this.framedScale;
+    this.controls.setFraming(dist, this.framedRadius);
 
     // A centered bounding box can still look off-center after perspective (long,
     // deep weapons such as the rocket launcher). Measure the projected vertices and
-    // use that visual center as the controls' reset position.
+    // use that visual center as the controls' reset position. Each view angle has its own.
     const projectedMin = new THREE.Vector2(Infinity, Infinity);
     const projectedMax = new THREE.Vector2(-Infinity, -Infinity);
     const point = new THREE.Vector3();
     // Measure in the full canvas; the view inset would otherwise turn into pan.
     this.applyViewInset(0, 0);
-    for (const geometry of geometries) {
+    for (const { geometry } of this.cullableGeometries) {
       const positions = geometry.getAttribute('position');
       if (!positions) continue;
       for (let i = 0; i < positions.count; i++) {
-        point.fromBufferAttribute(positions, i).sub(center).project(this.camera);
+        point.fromBufferAttribute(positions, i).sub(this.framedCenter).project(this.camera);
         projectedMin.x = Math.min(projectedMin.x, point.x);
         projectedMin.y = Math.min(projectedMin.y, point.y);
         projectedMax.x = Math.max(projectedMax.x, point.x);
@@ -1395,14 +1332,11 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
     this.applyViewInset(this.viewInset.right, this.viewInset.bottom);
     if (Number.isFinite(projectedMin.x)) {
       this.perspectiveCenterNdc.copy(projectedMin.add(projectedMax).multiplyScalar(0.5));
-      this.defaultPerspectiveCenterNdc.copy(this.perspectiveCenterNdc);
-      const defaultPan = this.projectionMode === 'perspective' ? this.computePerspectivePan(dist) : new THREE.Vector2();
-      this.controls.setFraming(dist, radius, defaultPan);
     }
-    this.rebuildUnusualEffect();
+    this.updateInspectFraming();
   }
 
-  private computePerspectivePan(distance = this.camera.position.length()): THREE.Vector2 {
+  private computePerspectivePan(distance: number): THREE.Vector2 {
     const vHalf = (this.camera.fov * Math.PI) / 360;
     return new THREE.Vector2(
       -this.perspectiveCenterNdc.x * distance * Math.tan(vHalf) * this.camera.aspect,
@@ -1410,6 +1344,9 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
     );
   }
 
+  // The inspect pose keeps the longest axis mostly horizontal: fit it against the
+  // horizontal fov and the next-largest axis against the vertical one. Fitting
+  // everything to the vertical fov frames long weapons too small on wide canvases.
   private computeFramingDistance(dims: [number, number, number], radius: number): number {
     const vHalf = (this.camera.fov * Math.PI) / 360;
     const hHalf = Math.atan(Math.tan(vHalf) * Math.max(1, this.camera.aspect));
@@ -1424,15 +1361,13 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
   dispose() {
     this.disposed = true;
     this.clearFirstPerson();
-    window.clearTimeout(this.sheenWakeTimer);
-    cancelAnimationFrame(this.raf);
+    this.pauseFrames();
     window.removeEventListener('resize', this.onResize);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     window.clearTimeout(this.resizeTimer);
-    this.resizeObserver?.disconnect();
-    this.resizeObserver = null;
+    this.resizeObserver.disconnect();
     this.canvas.parentElement?.classList.remove('has-backplate');
     this.canvas.parentElement?.style.removeProperty('--backplate-image');
     this.controls.dispose();
@@ -1440,18 +1375,10 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
     this.cameraModeListeners.clear();
     this.customLightingListeners.clear();
     this.lightSelectionListeners.clear();
-    if (this.activeUnusual) {
-      this.scene.remove(this.activeUnusual.object);
-      this.activeUnusual.dispose();
-      this.activeUnusual = null;
-    }
-    this.sheenOverlay.teardownSheenMeshes();
+    this.activeUnusual?.dispose();
+    this.activeUnusual = null;
+    this.clearModel();
     this.stickers.dispose();
-    this.clearGroupLayerOverlay();
-    this.clearGroupHighlight();
-    this.clearModelPartHover();
-    this.modelPartPicking.teardownModelPartOutlines();
-    this.clearTransformIsolation();
     this.groupOverlays.disposeHighlightMaterial();
     this.sheenOverlay.dispose();
     this.unpaintedMap.dispose();
@@ -1466,11 +1393,8 @@ gl_FragColor.a = uTf2LegacyInspectOpacity > 0.5
     this.emissiveOverlay.dispose();
     this.environmentLoadToken++;
     this.materialTextures.customEnvMap?.dispose();
-    if (this.mapEnvMap && this.mapEnvMap !== this.defaultEnvMap) this.mapEnvMap.dispose();
-    if (this.editorEnvMap !== this.defaultEnvMap && this.editorEnvMap !== this.mapEnvMap) this.editorEnvMap.dispose();
-    this.defaultEnvMap.dispose();
-    for (const cullable of this.cullableGeometries) cullable.dispose();
-    this.cullableGeometries = [];
+    this.mapEnvMap?.dispose();
+    this.editorEnvMap.dispose();
     this.weaponAttachments.dispose();
     this.statClock.dispose();
     this.modelLoader.dispose();

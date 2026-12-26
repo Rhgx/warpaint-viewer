@@ -14,9 +14,8 @@ import type { SheenAssets, SheenFrameData } from './sheen';
 /** What the killstreak sheen reads from the Viewer that owns it. */
 export interface SheenOverlayHost {
   readonly centerGroup: THREE.Group;
-  /** The arrays are replaced on every model load, so read them on each use. */
-  readonly getMeshes: () => THREE.Mesh[];
-  readonly getMeshIsLens: () => boolean[];
+  /** The array is replaced on every model load, so read it on each use. */
+  readonly getPaintableMeshes: () => THREE.Mesh[];
   readonly getMaterialSide: () => THREE.Side;
   readonly getFirstPerson: () => FirstPersonPreview | null;
   readonly isDisposed: () => boolean;
@@ -31,7 +30,7 @@ export class SheenOverlay {
   private sheenId = 'none';
   private sheenTeam: 'red' | 'blu' = 'red';
   private sheenAssets: SheenAssets | null = null;
-  private sheenAssetsPromise: Promise<SheenAssets> | null = null;
+  private sheenReady: Promise<void> | null = null;
   private sheenMaterial: THREE.ShaderMaterial | null = null;
   private sheenMeshes: THREE.Mesh[] = [];
   private sheenElapsed = 0;
@@ -102,21 +101,15 @@ export class SheenOverlay {
   }
 
   private ensureSheenReady(): Promise<void> {
-    if (this.sheenAssets) return Promise.resolve();
-    if (!this.sheenAssetsPromise) {
-      this.sheenAssetsPromise = loadSheenAssets().catch((err) => {
-        console.warn('[warpaint-viewer] killstreak sheen assets unavailable; sheen disabled:', err);
-        this.sheenAssetsPromise = null;
-        throw err;
-      });
-    }
-    return this.sheenAssetsPromise
-      .then((assets) => {
-        if (this.host.isDisposed()) return;
-        this.sheenAssets = assets;
-        this.sheenMaterial = createSheenMaterial(assets, this.host.getMaterialSide());
-      })
-      .catch(() => undefined);
+    this.sheenReady ??= loadSheenAssets().then((assets) => {
+      if (this.host.isDisposed()) return;
+      this.sheenAssets = assets;
+      this.sheenMaterial = createSheenMaterial(assets, this.host.getMaterialSide());
+    }).catch((err) => {
+      console.warn('[warpaint-viewer] killstreak sheen assets unavailable; sheen disabled:', err);
+      this.sheenReady = null;
+    });
+    return this.sheenReady;
   }
 
   teardownSheenMeshes() {
@@ -129,9 +122,8 @@ export class SheenOverlay {
     this.teardownSheenMeshes();
     if (this.sheenId === 'none' || !this.sheenMaterial) return;
     this.host.getFirstPerson()?.setOverlay('sheen', this.sheenMaterial);
-    for (let i = 0; i < this.host.getMeshes().length; i++) {
-      if (this.host.getMeshIsLens()[i]) continue;
-      const mesh = new THREE.Mesh(this.host.getMeshes()[i].geometry, this.sheenMaterial);
+    for (const { geometry } of this.host.getPaintableMeshes()) {
+      const mesh = new THREE.Mesh(geometry, this.sheenMaterial);
       mesh.renderOrder = 1;
       this.host.centerGroup.add(mesh);
       this.sheenMeshes.push(mesh);
@@ -156,8 +148,6 @@ export class SheenOverlay {
     this.sheenMaterial.uniforms.uTint.value.set(rgb[0], rgb[1], rgb[2], 1);
   }
 
-  // Sweep timing (CProxyAnimatedWeaponSheen): 60 mask frames at 25 fps, then
-  // invisible for 5s with no killstreak owner (the inspect case), then loop.
   // `dt` overrides wall-clock time for deterministic captures.
   updateSheenAnimation(dt?: number) {
     if (this.sheenId === 'none' || !this.sheenMaterial) return;

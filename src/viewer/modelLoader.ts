@@ -16,7 +16,7 @@ export class ModelLoader {
   readonly #loader = new GLTFLoader();
   readonly #cache = new Map<string, Promise<ModelPart[]>>();
 
-  load(url: string, protectedUrl?: string | null): Promise<ModelPart[]> {
+  load(url: string): Promise<ModelPart[]> {
     let pending = this.#cache.get(url);
     if (pending) {
       this.#cache.delete(url);
@@ -29,8 +29,8 @@ export class ModelLoader {
           const mesh = object as THREE.Mesh;
           const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
           parts.push({
-            geometry: mesh.geometry as THREE.BufferGeometry,
-            materialName: material?.name ?? '',
+            geometry: mesh.geometry,
+            materialName: material.name,
           });
         });
         if (!parts.length) throw new Error('no mesh in GLB');
@@ -40,14 +40,11 @@ export class ModelLoader {
         throw error;
       });
       this.#cache.set(url, pending);
-      while (this.#cache.size > MODEL_CACHE_LIMIT) {
-        // Hover warmups must not evict geometry still displayed by the viewer.
-        const oldestUrl = [...this.#cache.keys()].find((candidate) => candidate !== protectedUrl && candidate !== url);
-        if (oldestUrl === undefined) break;
-        const oldestPending = this.#cache.get(oldestUrl);
+      // The weapon on screen is a clone, so its source can go too.
+      for (const [oldestUrl, oldest] of this.#cache) {
+        if (this.#cache.size <= MODEL_CACHE_LIMIT) break;
         this.#cache.delete(oldestUrl);
-        if (!oldestPending) continue;
-        oldestPending.then((parts) => {
+        oldest.then((parts) => {
           for (const part of parts) part.geometry.dispose();
         }).catch(() => undefined);
       }
@@ -72,7 +69,7 @@ export interface ModelBounds {
   dimensions: [number, number, number];
 }
 
-export function computeModelBounds(parts: readonly ModelPart[]): ModelBounds {
+export function computeModelBounds(parts: readonly { readonly geometry: THREE.BufferGeometry }[]): ModelBounds {
   const box = new THREE.Box3();
   for (const { geometry } of parts) {
     geometry.computeBoundingBox();

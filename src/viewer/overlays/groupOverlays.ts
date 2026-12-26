@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { EDITOR_LAYER_MAP_COLORS } from '../../editor/layers/layerMap';
 
 /** A single, subtle tint assigned to one compositor group bucket. */
 interface GroupLayerOverlayLayer {
@@ -30,9 +29,6 @@ const GROUP_OVERLAY_VERTEX_SHADER = `
   }
 `;
 
-/** Muted default tints for editor layers. The UI passes its chosen value explicitly to Viewer. */
-export const GROUP_LAYER_OVERLAY_COLORS = EDITOR_LAYER_MAP_COLORS;
-
 interface GroupLayerOverlayPass {
   texture: THREE.DataTexture;
   material: THREE.ShaderMaterial;
@@ -52,44 +48,28 @@ export interface GroupOverlayHost {
 // The Viewer owns the scene; this class adds and removes only its own overlay meshes.
 export class GroupOverlays {
   private readonly host: GroupOverlayHost;
-  // Editor surface cue: a transparent pass over the CPU-decoded groups texture.
-  // It uses the compositor's exact bucket comparison, so highlights match selectors.
+  // The shader compares buckets exactly as the compositor does, so highlights match selectors.
   private groupHighlightTexture: THREE.DataTexture | null = null;
   private groupHighlightMaterial: THREE.ShaderMaterial | null = null;
   private groupHighlightMeshes: THREE.Mesh[] = [];
 
-  // All-layer editor cue, kept as its own pass so it never changes the composed
-  // paint texture. Unlike the focused highlight, it may show every assigned layer.
   private groupLayerOverlayPasses: GroupLayerOverlayPass[] = [];
 
   constructor(host: GroupOverlayHost) {
     this.host = host;
   }
 
-  setGroupLayerOverlay(maps: readonly GroupLayerOverlayMap[] | null): void {
+  setGroupLayerOverlay(maps: readonly GroupLayerOverlayMap[]): void {
     this.teardownGroupLayerOverlayPasses();
-    if (maps === null) {
-      this.host.invalidate();
-      return;
-    }
-
     for (const source of maps) {
-      if (!Number.isSafeInteger(source.width) || source.width <= 0
-        || !Number.isSafeInteger(source.height) || source.height <= 0
-        || source.pixels.length < source.width * source.height * 4) continue;
-
       // One color per bucket; the last entry wins, so callers need not de-duplicate
       // buckets reassigned in the same state update.
       const colors = Array.from({ length: 16 }, () => new THREE.Vector3());
       const active = Array.from({ length: 16 }, () => 0);
       for (const layer of source.layers) {
-        if (!Number.isInteger(layer.bucket) || layer.bucket < 1 || layer.bucket > 16) continue;
-        const [r, g, b] = layer.color;
-        if (![r, g, b].every((channel) => Number.isFinite(channel) && channel >= 0 && channel <= 1)) continue;
-        colors[layer.bucket - 1].set(r, g, b);
+        colors[layer.bucket - 1].set(...layer.color);
         active[layer.bucket - 1] = 1;
       }
-      if (!active.some(Boolean)) continue;
 
       const texture = this.createGroupMapTexture(source.pixels, source.width, source.height);
       const material = this.createGroupLayerOverlayMaterial(texture, colors, active);
@@ -192,22 +172,12 @@ export class GroupOverlays {
   }
 
   setGroupHighlight(
-    pixels: Uint8Array | Uint8ClampedArray | null,
+    pixels: Uint8Array | Uint8ClampedArray,
     width: number,
     height: number,
-    bucket: number | null,
+    bucket: number,
     color: readonly [number, number, number],
   ): void {
-    if (pixels === null
-      || !Number.isSafeInteger(width) || width <= 0
-      || !Number.isSafeInteger(height) || height <= 0
-      || pixels.length < width * height * 4
-      || bucket === null || !Number.isInteger(bucket) || bucket < 0 || bucket > 16
-      || !color.every((channel) => Number.isFinite(channel) && channel >= 0 && channel <= 1)) {
-      this.clearGroupHighlight();
-      return;
-    }
-
     const texture = this.createGroupMapTexture(pixels, width, height);
 
     this.groupHighlightTexture?.dispose();
@@ -215,7 +185,7 @@ export class GroupOverlays {
     const material = this.ensureGroupHighlightMaterial();
     material.uniforms.uGroupMap.value = texture;
     material.uniforms.uBucket.value = bucket;
-    material.uniforms.uColor.value.set(color[0], color[1], color[2]);
+    material.uniforms.uColor.value.set(...color);
     this.rebuildGroupHighlightMeshes();
     this.host.invalidate();
   }
@@ -234,7 +204,7 @@ export class GroupOverlays {
       uniforms: {
         uGroupMap: { value: null as THREE.Texture | null },
         uBucket: { value: -1 },
-        uColor: { value: new THREE.Vector3(...GROUP_LAYER_OVERLAY_COLORS[0]) },
+        uColor: { value: new THREE.Vector3() },
       },
       vertexShader: GROUP_OVERLAY_VERTEX_SHADER,
       fragmentShader: `
@@ -287,7 +257,7 @@ export class GroupOverlays {
 
   rebuildMeshes(): void {
     for (const pass of this.groupLayerOverlayPasses) this.rebuildGroupLayerOverlayMeshes(pass);
-    if (this.groupHighlightTexture && this.groupHighlightMaterial) this.rebuildGroupHighlightMeshes();
+    this.rebuildGroupHighlightMeshes();
   }
 
   disposeHighlightMaterial(): void {

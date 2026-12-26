@@ -23,18 +23,13 @@ export function msUntilNextSheenFrame(elapsedSeconds: number): number {
 export interface SheenAssets {
   maskTexture: THREE.Texture;
   cubeTexture: THREE.CubeTexture;
-  maskFrames: number;
 }
 
 // Loaded lazily per Viewer and kept for its lifetime. Not a module-level cache,
 // because each Viewer disposes its own copy.
 export async function loadSheenAssets(): Promise<SheenAssets> {
   const base = import.meta.env.BASE_URL;
-  const [json, maskTexture, cubeTexture] = await Promise.all([
-    fetch(`${base}data/effects/sheen/sheen.json`).then((r) => {
-      if (!r.ok) throw new Error(`sheen.json fetch failed: ${r.status}`);
-      return r.json() as Promise<{ maskFrames: number; maskWidth: number; maskHeight: number }>;
-    }),
+  const [maskTexture, cubeTexture] = await Promise.all([
     new THREE.TextureLoader().loadAsync(`${base}data/effects/sheen/mask_strip.png`),
     new THREE.CubeTextureLoader().setPath(`${base}data/effects/sheen/cubemap/`).loadAsync([
       'px.png', 'nx.png', 'py.png', 'ny.png', 'pz.png', 'nz.png',
@@ -43,12 +38,8 @@ export async function loadSheenAssets(): Promise<SheenAssets> {
   // TF2 samples these raw (sRGB reads only apply to HDR_TYPE_NONE). Decoding here
   // quarters the mask contribution and makes the sweep nearly invisible.
   maskTexture.colorSpace = THREE.NoColorSpace;
-  maskTexture.wrapS = THREE.ClampToEdgeWrapping;
-  maskTexture.wrapT = THREE.ClampToEdgeWrapping;
-  maskTexture.needsUpdate = true;
   cubeTexture.colorSpace = THREE.NoColorSpace;
-  cubeTexture.needsUpdate = true;
-  return { maskTexture, cubeTexture, maskFrames: json.maskFrames };
+  return { maskTexture, cubeTexture };
 }
 
 // gl_Position uses three's chunks: the pass sits exactly on the weapon, and a
@@ -127,7 +118,7 @@ export function createSheenMaterial(assets: SheenAssets, side: THREE.Side): THRE
       uSheenModelTransform: { value: new THREE.Matrix4() },
       uSheenMap: { value: assets.cubeTexture },
       uSheenMaskFrame: { value: assets.maskTexture },
-      uMaskFrames: { value: assets.maskFrames },
+      uMaskFrames: { value: SHEEN_MASK_FRAMES },
       uFrame: { value: 0 },
       uTint: { value: new THREE.Vector4(0, 0, 0, 1) },
       uMaskScale: { value: new THREE.Vector2(1, 1) },

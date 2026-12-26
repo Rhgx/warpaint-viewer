@@ -1,20 +1,20 @@
-// Shader for the sticker preview decal. It maps each mesh UV back to the sticker's local UV.
+// Shader for the group sticker preview. It maps each mesh UV back to the sticker's local UV.
 import * as THREE from 'three';
+import type { Tf2Uniforms } from '../materialConfig';
 
-export function createStickerPreviewMaterial(side: THREE.Side): THREE.ShaderMaterial {
+/** The placement uniforms are the weapon material's own, so both previews move together. */
+export function createStickerPreviewMaterial(side: THREE.Side, tf2Uniforms: Tf2Uniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uStickerMap: { value: null as THREE.Texture | null },
-      uSelectorBase: { value: null as THREE.Texture | null },
-      uEndpointZero: { value: null as THREE.Texture | null },
-      uEndpointOne: { value: null as THREE.Texture | null },
-      uPreviewMode: { value: 0 },
+      uStickerMap: { value: null },
+      uSelectorBase: { value: null },
+      uEndpointZero: { value: null },
+      uEndpointOne: { value: null },
       uGroupLevels: { value: new THREE.Vector3(0, 1, 1) },
-      uStickerTl: { value: new THREE.Vector2() },
-      uStickerTr: { value: new THREE.Vector2(1, 0) },
-      uStickerBl: { value: new THREE.Vector2(0, 1) },
-      uStickerCenter: { value: new THREE.Vector2(0.5, 0.5) },
-      uStickerOpacity: { value: 1 },
+      uStickerTl: tf2Uniforms.uTf2StickerTl,
+      uStickerTr: tf2Uniforms.uTf2StickerTr,
+      uStickerBl: tf2Uniforms.uTf2StickerBl,
+      uStickerCenter: tf2Uniforms.uTf2StickerCenter,
     },
     vertexShader: `
       varying vec2 vStickerUv;
@@ -30,13 +30,11 @@ export function createStickerPreviewMaterial(side: THREE.Side): THREE.ShaderMate
       uniform sampler2D uSelectorBase;
       uniform sampler2D uEndpointZero;
       uniform sampler2D uEndpointOne;
-      uniform float uPreviewMode;
       uniform vec3 uGroupLevels;
       uniform vec2 uStickerTl;
       uniform vec2 uStickerTr;
       uniform vec2 uStickerBl;
       uniform vec2 uStickerCenter;
-      uniform float uStickerOpacity;
       varying vec2 vStickerUv;
 
       vec4 adjustGroupMask(vec4 source) {
@@ -65,22 +63,13 @@ export function createStickerPreviewMaterial(side: THREE.Side): THREE.ShaderMate
           (axisX.x * local.y - axisX.y * local.x) / determinant
         );
         if (stickerUv.x < 0.0 || stickerUv.x > 1.0 || stickerUv.y < 0.0 || stickerUv.y > 1.0) discard;
-        vec4 sticker = texture2D(uStickerMap, stickerUv);
-        if (uPreviewMode > 0.5) {
-          vec4 mask = adjustGroupMask(sticker);
-          if (mask.a <= 0.001) discard;
-          float selectorBase = sRGBTransferEOTF(texture2D(uSelectorBase, vStickerUv)).r;
-          float selector = mix(selectorBase, mask.r, mask.a);
-          vec4 endpointZero = sRGBTransferEOTF(texture2D(uEndpointZero, vStickerUv));
-          vec4 endpointOne = sRGBTransferEOTF(texture2D(uEndpointOne, vStickerUv));
-          vec3 desired = mix(endpointZero.rgb, endpointOne.rgb, selector);
-          gl_FragColor = vec4(desired, uStickerOpacity);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-          return;
-        }
-        if (sticker.a <= 0.001) discard;
-        gl_FragColor = vec4(sRGBTransferEOTF(sticker).rgb, sticker.a * uStickerOpacity);
+        vec4 mask = adjustGroupMask(texture2D(uStickerMap, stickerUv));
+        if (mask.a <= 0.001) discard;
+        float selectorBase = sRGBTransferEOTF(texture2D(uSelectorBase, vStickerUv)).r;
+        float selector = mix(selectorBase, mask.r, mask.a);
+        vec4 endpointZero = sRGBTransferEOTF(texture2D(uEndpointZero, vStickerUv));
+        vec4 endpointOne = sRGBTransferEOTF(texture2D(uEndpointOne, vStickerUv));
+        gl_FragColor = vec4(mix(endpointZero.rgb, endpointOne.rgb, selector), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

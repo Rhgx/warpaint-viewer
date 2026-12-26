@@ -40,7 +40,7 @@ uniform sampler2D uEmissiveMap;
 uniform vec3 uEmissiveTint;
 uniform vec2 uEmissiveScroll;
 uniform float uEmissiveStrength;
-uniform float uEmissiveTime;
+uniform vec2 uEmissiveTime;
 uniform float uEmissiveCoverage;
 varying vec2 vEmissiveUv;
 void main() {
@@ -63,7 +63,7 @@ void main() {
 
 /** The pass material, with textures and constants swapped in per applied material. */
 export function createEmissiveMaterial(side: THREE.Side): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     uniforms: {
       uEmissiveBaseMap: { value: null },
       uEmissiveFlowMap: { value: null },
@@ -71,7 +71,7 @@ export function createEmissiveMaterial(side: THREE.Side): THREE.ShaderMaterial {
       uEmissiveTint: { value: new THREE.Color(1, 1, 1) },
       uEmissiveScroll: { value: new THREE.Vector2(...EMISSIVE_DEFAULT_SCROLL) },
       uEmissiveStrength: { value: 0 },
-      uEmissiveTime: { value: 0 },
+      uEmissiveTime: { value: new THREE.Vector2() },
       uEmissiveCoverage: { value: 0 },
     },
     vertexShader: EMISSIVE_VERTEX,
@@ -88,6 +88,10 @@ export function createEmissiveMaterial(side: THREE.Side): THREE.ShaderMaterial {
     depthWrite: false,
     side,
   });
+  // Every renderer that drew the shared white texture stays reachable from it until it is disposed.
+  // One still in use is just uploaded again.
+  material.addEventListener('dispose', () => whiteFallback?.dispose());
+  return material;
 }
 
 let whiteFallback: THREE.DataTexture | null = null;
@@ -102,16 +106,4 @@ export function whiteTexture(): THREE.DataTexture {
     whiteFallback.needsUpdate = true;
   }
   return whiteFallback;
-}
-
-/**
- * Sampler setup for the pass's textures. The base and emissive maps are decoded in
- * the shader; the flow map carries UVs, not color, so it is sampled raw.
- */
-export function configureEmissiveTexture(texture: THREE.Texture): THREE.Texture {
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.flipY = false; // glTF UV convention, same as the composited map
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  return texture;
 }

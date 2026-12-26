@@ -8,7 +8,7 @@ import { ModelLoader } from '../../../src/viewer/modelLoader';
 
 afterEach(() => vi.restoreAllMocks());
 
-test('hover loads reuse promises and keep the displayed model in the bounded cache', async () => {
+test('repeated loads share a promise and the oldest model leaves the full cache', async () => {
   vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async () => {
     const gltf = await new GLTFLoader().parseAsync(JSON.stringify({
       asset: { version: '2.0' }, scenes: [{ nodes: [] }], scene: 0,
@@ -18,16 +18,14 @@ test('hover loads reuse promises and keep the displayed model in the bounded cac
   });
   const loader = new ModelLoader();
   try {
-    const selected = await loader.load('selected');
-    const disposeSelected = vi.spyOn(selected[0].geometry, 'dispose');
-    const pending = loader.load('warm-0', 'selected');
-    expect(loader.load('warm-0', 'selected')).toBe(pending);
-    const first = await pending;
-    const disposeFirst = vi.spyOn(first[0].geometry, 'dispose');
-    for (let i = 1; i <= 8; i++) await loader.load(`warm-${i}`, 'selected');
-    expect(disposeSelected).not.toHaveBeenCalled();
-    expect(disposeFirst).toHaveBeenCalledOnce();
-    expect(await loader.load('selected')).toBe(selected);
+    const oldest = await loader.load('model-0');
+    const disposeOldest = vi.spyOn(oldest[0].geometry, 'dispose');
+    const pending = loader.load('model-1');
+    expect(loader.load('model-1')).toBe(pending);
+    const disposeNext = vi.spyOn((await pending)[0].geometry, 'dispose');
+    for (let i = 2; i <= 8; i++) await loader.load(`model-${i}`);
+    expect(disposeOldest).toHaveBeenCalledOnce();
+    expect(disposeNext).not.toHaveBeenCalled();
   } finally { loader.dispose(); }
 });
 

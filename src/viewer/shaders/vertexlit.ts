@@ -2,14 +2,14 @@ import * as THREE from 'three';
 
 // TF2's VertexLitGeneric/Skin controls, layered onto three's MeshPhongMaterial.
 // Not a standalone shader: three compiles its phong program and this module rewrites
-// pieces of it at the `#include <...>` markers. Two chunks patch lines inside three's
-// own text, so the marker-to-source mapping lives here with the GLSL, not in the Viewer.
+// pieces of it at the `#include <...>` markers. Three chunks patch lines inside three's
+// own text, so the marker-to-source mapping lives here with the GLSL.
 //
-// Ports are noted against their SDK file (materialsystem/stdshaders). Uniforms are created
-// by the Viewer and must also be listed in createTf2Uniforms (materialConfig.ts).
+// Ports are noted against their SDK file (materialsystem/stdshaders). Every uniform
+// must also be listed in createTf2Uniforms (materialConfig.ts).
 
 /** Change this whenever the shader source below changes, or three reuses the stale program. */
-export const TF2_VERTEXLIT_CACHE_KEY = 'tf2-vertexlit-v10-live-sticker-spec';
+export const TF2_VERTEXLIT_CACHE_KEY = 'tf2-vertexlit-v13';
 
 const PARAMETERS = /* glsl */ `#include <common>
 uniform float uTf2PhongEnabled, uTf2BaseAlphaPhongMask, uTf2NormalAlphaEnvMask;
@@ -21,7 +21,7 @@ uniform float uTf2AlphaTestRef;
 uniform float uTf2Unlit, uTf2UnlitTwoTexture, uTf2Time;
 uniform float uTf2Detail, uTf2DetailMode, uTf2DetailScale, uTf2DetailFactor;
 uniform float uTf2SpotFalloff;
-uniform float uTf2StickerPreview, uTf2StickerHasSpec, uTf2StickerOpacity;
+uniform float uTf2StickerPreview, uTf2StickerHasSpec;
 uniform sampler2D uTf2ExponentMap, uTf2LightwarpMap, uTf2SelfIllumMaskMap, uTf2DetailMap;
 uniform sampler2D uTf2StickerMap, uTf2StickerSpecMap;
 uniform vec3 uTf2PhongTint, uTf2Fresnel, uTf2SelfIllumTint, uTf2EnvTint, uTf2DetailTint;
@@ -104,7 +104,7 @@ const BASE_AND_DETAIL = /* glsl */ `#ifdef USE_MAP
       float inside = step( 0.0, stickerUv.x ) * step( stickerUv.x, 1.0 )
         * step( 0.0, stickerUv.y ) * step( stickerUv.y, 1.0 );
       vec4 sticker = texture2D( uTf2StickerMap, stickerUv );
-      float alpha = sticker.a * inside * uTf2StickerOpacity;
+      float alpha = sticker.a * inside;
       vec3 stickerColor = sRGBTransferEOTF( vec4( sticker.rgb, 1.0 ) ).rgb;
       float stickerSpec = mix( 0.0, texture2D( uTf2StickerSpecMap, stickerUv ).r, uTf2StickerHasSpec );
       sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, stickerColor, alpha );
@@ -200,15 +200,11 @@ vec3 outgoingLight = tf2LitDiffuse + reflectedLight.directSpecular
   + reflectedLight.indirectSpecular + tf2AmbientRim + totalEmissiveRadiance;`;
 
 const ENVIRONMENT_MAP = /* glsl */ `#ifdef USE_ENVMAP
-  #ifdef ENV_WORLDPOS
-    vec3 tf2CameraToFrag = isOrthographic
-      ? normalize( vec3( -viewMatrix[0][2], -viewMatrix[1][2], -viewMatrix[2][2] ) )
-      : normalize( vWorldPosition - cameraPosition );
-    vec3 tf2WorldNormal = transformNormalByInverseViewMatrix( normal, viewMatrix );
-    vec3 tf2ReflectVec = reflect( tf2CameraToFrag, tf2WorldNormal );
-  #else
-    vec3 tf2ReflectVec = vReflect;
-  #endif
+  vec3 tf2CameraToFrag = isOrthographic
+    ? normalize( vec3( -viewMatrix[0][2], -viewMatrix[1][2], -viewMatrix[2][2] ) )
+    : normalize( vWorldPosition - cameraPosition );
+  vec3 tf2WorldNormal = transformNormalByInverseViewMatrix( normal, viewMatrix );
+  vec3 tf2ReflectVec = reflect( tf2CameraToFrag, tf2WorldNormal );
   vec3 tf2Env = textureCube( envMap, envMapRotation * tf2ReflectVec ).rgb;
   outgoingLight += tf2Env * uTf2EnvTint * tf2EnvMask;
 #endif`;
@@ -265,11 +261,19 @@ function lightsPhongPars(): string {
 \tvec3 tf2Rim = directLight.color * dotNL * pow( tf2LdotR, max( uTf2RimExponent, 0.001 ) )
 \t\t* material.specularColor * tf2RimFacing * material.tf2RimMask * uTf2RimLight;
 \treflectedLight.directSpecular += max( tf2Specular, tf2Rim );`,
-    )
-    .replace(
-      'reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
-      'reflectedLight.indirectDiffuse += irradiance * material.diffuseColor;',
     );
+}
+
+/** common_vs_fxc.h VertexAttenInternal: the linear cone term raised to the light's falloff exponent. */
+function lightsParsBegin(): string {
+  return THREE.ShaderChunk.lights_pars_begin.replace(
+    'return smoothstep( coneCosine, penumbraCosine, angleCosine );',
+    `if ( uTf2SpotFalloff > 0.0 ) {
+\t\tfloat tf2Cone = saturate( ( angleCosine - coneCosine ) / max( penumbraCosine - coneCosine, 1e-6 ) );
+\t\treturn pow( tf2Cone, uTf2SpotFalloff );
+\t}
+\treturn smoothstep( coneCosine, penumbraCosine, angleCosine );`,
+  );
 }
 
 /** Rewrites a freshly generated phong fragment shader into the TF2 one. */
@@ -279,14 +283,5 @@ export function installTf2VertexLit(shader: THREE.WebGLProgramParametersWithUnif
   }
   shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', normalFragmentMaps());
   shader.fragmentShader = shader.fragmentShader.replace('#include <lights_phong_pars_fragment>', lightsPhongPars());
-  shader.fragmentShader = shader.fragmentShader.replace(
-    'return smoothstep( coneCosine, penumbraCosine, angleCosine );',
-    `if ( uTf2SpotFalloff > 0.0 ) {
-      // Source LightDesc_t uses the normalized linear cone term, then applies
-      // its angular falloff exponent. Three's smoothstep is not equivalent.
-      float tf2Cone = saturate( ( angleCosine - coneCosine ) / max( penumbraCosine - coneCosine, 1e-6 ) );
-      return pow( tf2Cone, uTf2SpotFalloff );
-    }
-    return smoothstep( coneCosine, penumbraCosine, angleCosine );`,
-  );
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_pars_begin>', lightsParsBegin());
 }

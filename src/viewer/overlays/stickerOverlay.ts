@@ -5,7 +5,7 @@ import {
   stickerQuadCenter,
   type StickerPlacementQuad,
 } from '../../editor/sticker/viewerStickerPlacement';
-import { stickerCoverageQuad } from '../../editor/sticker/stickerGeometry';
+import { applyStickerPlacementToQuad, stickerCoverageQuad, stickerPlacementFromQuad } from '../../editor/sticker/stickerGeometry';
 import {
   deriveStickerGizmoScreenCentre,
   hasUsableStickerGizmoScaleDirection,
@@ -27,12 +27,10 @@ import { StickerGizmoChartResolver } from './stickerGizmoChart';
 
 /** Controls the temporary UV-space sticker shown during an editor gesture. */
 export interface StickerPreviewOptions {
-  /** Opacity of the decal preview. Defaults to the authored sticker alpha. */
-  readonly opacity?: number;
   /** Optional linear specular mask paired with an ordinary sticker. */
   readonly specularUrl?: string | null;
   /** Active direct-manipulation affordance shown on the model. */
-  readonly tool?: StickerGizmoTool;
+  readonly tool: StickerGizmoTool;
 }
 
 /** Cached compositor inputs used to move a selector-writing group sticker. */
@@ -51,12 +49,9 @@ interface StickerGizmoHandle {
 }
 
 /** Last projected gizmo controls, used for hit-testing and starting a drag. */
-export interface StickerGizmoState {
-  readonly tool: StickerGizmoTool;
+interface StickerGizmoState {
   readonly handles: readonly StickerGizmoHandle[];
-  /** Full projected decal outline, present only when all four corners are visible. */
-  readonly outline: readonly StickerGizmoHandle[];
-  readonly centre: StickerGizmoHandle | null;
+  readonly centre: StickerGizmoScreenPoint;
 }
 
 export interface StickerGizmoDrag {
@@ -77,6 +72,22 @@ export interface StickerGizmoDrag {
 export interface StickerGizmoDragResult {
   readonly intent: StickerGizmoIntent;
   readonly quad: StickerPlacementQuad;
+}
+
+function configureStickerTexture(texture: THREE.Texture, colorSpace: THREE.ColorSpace): void {
+  texture.colorSpace = colorSpace;
+  texture.flipY = false; // Same convention as the composited weapon texture.
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+}
+
+/** Edits the rectangle Source paints, then applies the same change to the authored corners so a skewed quad keeps its skew. */
+function editPaintedSticker(
+  quad: StickerPlacementQuad,
+  edit: (painted: StickerPlacementQuad) => StickerPlacementQuad,
+): StickerPlacementQuad {
+  const next = edit(stickerCoverageQuad(quad));
+  const { placement } = stickerPlacementFromQuad(next);
+  return (placement && applyStickerPlacementToQuad(quad, placement)) ?? next;
 }
 
 /** What the overlay reads from the Viewer that owns it. */
@@ -139,7 +150,7 @@ export class StickerOverlay {
       this.host.canvas.style.cursor = '';
       return;
     }
-    const handle = this.hitTestStickerGizmo(event.clientX, event.clientY);
+    const handle = this.hitTestStickerGizmo(event.clientX, event.clientY)?.kind;
     if (!handle) {
       if (this.stickerGizmoPointerId === null) this.host.canvas.style.cursor = '';
       return;
@@ -182,7 +193,7 @@ export class StickerOverlay {
    * Weapon textures upload with `flipY = false`, so V increases downward in the image data.
    */
   pickWeaponUv(clientX: number, clientY: number): { uv: [number, number]; chartId: number | null } | null {
-    if (this.host.isDisposed() || this.host.getPaintableMeshes().length === 0 || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+    if (this.host.isDisposed() || this.host.getPaintableMeshes().length === 0) return null;
     const rect = this.host.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0
       || clientX < rect.left || clientX > rect.right
@@ -213,7 +224,7 @@ export class StickerOverlay {
   ): StickerPlacementQuad | null {
     const hit = this.pickWeaponUv(clientX, clientY);
     if (hit) this.setStickerGizmoAnchorChart(hit.chartId);
-    return hit ? moveStickerQuadToUv(quad, hit.uv) : null;
+    return hit ? editPaintedSticker(quad, (painted) => moveStickerQuadToUv(painted, hit.uv)) : null;
   }
 
   /**
@@ -244,17 +255,14 @@ export class StickerOverlay {
   }
 
   /** Hit-test a viewport pointer against the compact, screen-space handles. */
-  hitTestStickerGizmo(clientX: number, clientY: number): StickerGizmoHandleKind | null {
+  private hitTestStickerGizmo(clientX: number, clientY: number): StickerGizmoHandle | null {
     // Runs on pointer down, before InspectControls claims the gesture. Use only the last rendered
     // projection: a pointer down must not trigger a DOM read or a full UV-triangle walk.
-    const state = this.stickerGizmoState;
-    if (!state || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
     // Check only the active tool's precise controls, leaving empty canvas to InspectControls and
     // stopping inactive affordances from taking a drag.
-    const ordered = state.handles;
-    for (const handle of ordered) {
+    for (const handle of this.stickerGizmoState?.handles ?? []) {
       const radius = handle.kind === 'move' ? 11 : handle.kind === 'rotate' ? 12 : 10;
-      if (Math.hypot(clientX - handle.clientX, clientY - handle.clientY) <= radius) return handle.kind;
+      if (Math.hypot(clientX - handle.clientX, clientY - handle.clientY) <= radius) return handle;
     }
     // The outline is visual context, not a drag target. Only the attached center grip is reserved,
     // so a click on an occluded body still goes to InspectControls.
@@ -272,56 +280,52 @@ export class StickerOverlay {
   ): StickerGizmoDrag | null {
     if (!this.isUsableStickerQuad(quad)) return null;
     const handle = this.hitTestStickerGizmo(clientX, clientY);
-    const state = this.stickerGizmoState;
-    if (!handle || !state) return null;
-    const centre = state.centre;
-    if (!centre) return null;
-    const activeHandle = state.handles.find((candidate) => candidate.kind === handle);
-    if (!activeHandle) return null;
-    const startHit = handle === 'move' ? this.pickWeaponUv(clientX, clientY) : null;
+    const centre = this.stickerGizmoState?.centre;
+    if (!handle || !centre) return null;
+    const startHit = handle.kind === 'move' ? this.pickWeaponUv(clientX, clientY) : null;
     if (startHit) this.setStickerGizmoAnchorChart(startHit.chartId);
     const startUv = startHit?.uv;
     // Only movement needs an initial UV hit. Screen-space scale and turn stay
     // active when their pointer leaves the weapon silhouette.
-    if (handle === 'move' && !startUv) return null;
+    if (handle.kind === 'move' && !startUv) return null;
     return {
-      handle,
-      intent: stickerGizmoIntentForHandle(handle),
+      handle: handle.kind,
+      intent: stickerGizmoIntentForHandle(handle.kind),
       baseQuad: quad,
       startClientX: clientX,
       startClientY: clientY,
       startUv,
-      centreClientX: centre.clientX,
-      centreClientY: centre.clientY,
-      handleClientX: activeHandle.clientX,
-      handleClientY: activeHandle.clientY,
-      startAngleRadians: Math.atan2(clientY - centre.clientY, clientX - centre.clientX),
+      centreClientX: centre.x,
+      centreClientY: centre.y,
+      handleClientX: handle.clientX,
+      handleClientY: handle.clientY,
+      startAngleRadians: Math.atan2(clientY - centre.y, clientX - centre.x),
     };
   }
 
   /**
-   * Applies a live gizmo drag and returns UV-space destination points. It has no side effects:
-   * callers preview with setStickerPreview and commit one undoable edit on release.
+   * Applies a live gizmo drag and returns UV-space destination points.
+   * Callers preview with setStickerPreview and commit one undoable edit on release.
    */
   updateStickerGizmoDrag(
     drag: StickerGizmoDrag,
     clientX: number,
     clientY: number,
-    preserveAspect = false,
+    preserveAspect: boolean,
   ): StickerGizmoDragResult | null {
-    if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || !this.isUsableStickerQuad(drag.baseQuad)) return null;
     if (drag.intent === 'rotate') {
       const nextAngle = Math.atan2(clientY - drag.centreClientY, clientX - drag.centreClientX);
       const delta = THREE.MathUtils.radToDeg(nextAngle - drag.startAngleRadians);
-      return { intent: 'rotate', quad: rotateStickerQuadByDegrees(drag.baseQuad, delta) };
+      return { intent: 'rotate', quad: editPaintedSticker(drag.baseQuad, (painted) => rotateStickerQuadByDegrees(painted, delta)) };
     }
     if (drag.intent === 'move') {
       const hit = this.pickWeaponUv(clientX, clientY);
-      if (!hit || !drag.startUv) return null;
+      const { startUv } = drag;
+      if (!hit || !startUv) return null;
       // A direct 3D move explicitly picks a physical surface. Carry that into the controls so they
       // follow across disconnected UV charts rather than staying on the starting island.
       this.setStickerGizmoAnchorChart(hit.chartId);
-      return { intent: 'move', quad: moveStickerQuadByUvDelta(drag.baseQuad, drag.startUv, hit.uv) };
+      return { intent: 'move', quad: editPaintedSticker(drag.baseQuad, (painted) => moveStickerQuadByUvDelta(painted, startUv, hit.uv)) };
     }
     const ratio = stickerGizmoScreenAxisRatio(
       { x: drag.centreClientX, y: drag.centreClientY },
@@ -329,16 +333,15 @@ export class StickerOverlay {
       { x: drag.startClientX, y: drag.startClientY },
       { x: clientX, y: clientY },
     );
-    if (preserveAspect) {
-      return { intent: 'scale', quad: scaleStickerQuadAroundCentre(drag.baseQuad, ratio) };
-    }
-    if (drag.handle === 'scale-left' || drag.handle === 'scale-right') {
-      return { intent: 'scale', quad: scaleStickerQuadAxisAroundCentre(drag.baseQuad, 'x', ratio) };
-    }
-    if (drag.handle === 'scale-top' || drag.handle === 'scale-bottom') {
-      return { intent: 'scale', quad: scaleStickerQuadAxisAroundCentre(drag.baseQuad, 'y', ratio) };
-    }
-    return { intent: 'scale', quad: scaleStickerQuadAroundCentre(drag.baseQuad, ratio) };
+    const axis = preserveAspect ? null
+      : drag.handle === 'scale-left' || drag.handle === 'scale-right' ? 'x'
+        : drag.handle === 'scale-top' || drag.handle === 'scale-bottom' ? 'y' : null;
+    return {
+      intent: 'scale',
+      quad: editPaintedSticker(drag.baseQuad, (painted) => axis
+        ? scaleStickerQuadAxisAroundCentre(painted, axis, ratio)
+        : scaleStickerQuadAroundCentre(painted, ratio)),
+    };
   }
 
   /**
@@ -347,17 +350,12 @@ export class StickerOverlay {
    * Overlapping UV islands cannot be disambiguated by raycast, since Source draws the same
    * sticker on every face sharing those UVs.
    */
-  setStickerPreview(
-    textureUrl: string | null,
-    quad: StickerPlacementQuad | null,
-    options: StickerPreviewOptions = {},
-  ): void {
-    if (this.host.isDisposed() || !textureUrl || !this.setStickerPreviewQuad(quad, options.opacity)) {
+  setStickerPreview(textureUrl: string, quad: StickerPlacementQuad, options: StickerPreviewOptions): void {
+    if (this.host.isDisposed() || !this.setStickerPreviewQuad(quad)) {
       this.clearStickerPreview();
       return;
     }
-    this.setStickerGizmo(quad, options.tool ?? this.stickerGizmoTool);
-
+    this.setStickerGizmo(quad, options.tool);
     this.loadLitStickerPreviewTextures(textureUrl, options.specularUrl ?? null);
   }
 
@@ -366,23 +364,22 @@ export class StickerOverlay {
    * changes only destination uniforms, so nearby stickers are not baked in.
    */
   setGroupStickerPreview(
-    maskUrl: string | null,
-    resources: GroupStickerPreviewResources | null,
-    quad: StickerPlacementQuad | null,
-    options: StickerPreviewOptions = {},
+    maskUrl: string,
+    resources: GroupStickerPreviewResources,
+    quad: StickerPlacementQuad,
+    options: StickerPreviewOptions,
   ): void {
-    if (this.host.isDisposed() || !maskUrl || !resources || !this.setStickerPreviewQuad(quad, options.opacity)) {
+    if (this.host.isDisposed() || !this.setStickerPreviewQuad(quad)) {
       this.clearStickerPreview();
       return;
     }
-    this.setStickerGizmo(quad, options.tool ?? this.stickerGizmoTool);
-    const material = this.ensureStickerPreviewMaterial();
-    material.uniforms.uPreviewMode.value = 1;
-    material.uniforms.uSelectorBase.value = resources.selectorBase;
-    material.uniforms.uEndpointZero.value = resources.endpointZero;
-    material.uniforms.uEndpointOne.value = resources.endpointOne;
-    (material.uniforms.uGroupLevels.value as THREE.Vector3).fromArray(resources.levels);
-    this.loadStickerPreviewTexture(maskUrl, 'group');
+    this.setStickerGizmo(quad, options.tool);
+    const { uniforms } = this.stickerPreviewMaterial ??= createStickerPreviewMaterial(this.host.getMaterialSide(), this.host.tf2Uniforms);
+    uniforms.uSelectorBase.value = resources.selectorBase;
+    uniforms.uEndpointZero.value = resources.endpointZero;
+    uniforms.uEndpointOne.value = resources.endpointOne;
+    (uniforms.uGroupLevels.value as THREE.Vector3).fromArray(resources.levels);
+    this.loadGroupStickerPreviewTexture(maskUrl, uniforms.uStickerMap);
   }
 
   /** Detach any decal preview from the model's shared material uniforms. */
@@ -393,14 +390,18 @@ export class StickerOverlay {
     this.host.tf2Uniforms.uTf2StickerHasSpec.value = 0;
   }
 
-  private loadStickerPreviewTexture(textureUrl: string, mode: 'decal' | 'group'): void {
-    const material = this.ensureStickerPreviewMaterial();
-    this.resetStickerUniforms();
+  /** Drops the loaded preview textures and whatever still draws them. */
+  private releaseStickerPreviewTextures(): void {
+    this.teardownStickerPreviewMeshes();
+    this.stickerPreviewTexture?.dispose();
     this.stickerPreviewSpecTexture?.dispose();
+    this.stickerPreviewTexture = null;
     this.stickerPreviewSpecTexture = null;
-    this.stickerPreviewSpecUrl = null;
+    this.resetStickerUniforms();
+  }
 
-    if (textureUrl === this.stickerPreviewUrl && mode === this.stickerPreviewMode && this.stickerPreviewTexture) {
+  private loadGroupStickerPreviewTexture(maskUrl: string, uStickerMap: THREE.IUniform<THREE.Texture | null>): void {
+    if (maskUrl === this.stickerPreviewUrl && this.stickerPreviewMode === 'group' && this.stickerPreviewTexture) {
       // Position lives in shader uniforms, so a drag must not recreate every overlay mesh per pointer
       // event. Rebuild only if a model replacement removed them.
       if (this.stickerPreviewMeshes.length === 0) this.rebuildStickerPreviewMeshes();
@@ -409,31 +410,25 @@ export class StickerOverlay {
     }
 
     const token = ++this.stickerPreviewLoadToken;
-    this.stickerPreviewUrl = textureUrl;
-    this.stickerPreviewMode = mode;
-    this.teardownStickerPreviewMeshes();
-    this.stickerPreviewTexture?.dispose();
-    this.stickerPreviewTexture = null;
-    material.uniforms.uStickerMap.value = null;
-    this.texLoader.loadAsync(textureUrl).then((texture) => {
-      if (token !== this.stickerPreviewLoadToken || this.host.isDisposed() || textureUrl !== this.stickerPreviewUrl
-        || mode !== this.stickerPreviewMode) {
+    this.stickerPreviewUrl = maskUrl;
+    this.stickerPreviewSpecUrl = null;
+    this.stickerPreviewMode = 'group';
+    this.releaseStickerPreviewTextures();
+    uStickerMap.value = null;
+    this.texLoader.loadAsync(maskUrl).then((texture) => {
+      if (token !== this.stickerPreviewLoadToken) {
         texture.dispose();
         return;
       }
-      texture.colorSpace = mode === 'group' ? THREE.NoColorSpace : THREE.SRGBColorSpace;
-      texture.flipY = false; // Same convention as the composited weapon texture.
-      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      configureStickerTexture(texture, THREE.NoColorSpace);
       this.stickerPreviewTexture = texture;
-      const material = this.ensureStickerPreviewMaterial();
-      material.uniforms.uStickerMap.value = texture;
+      uStickerMap.value = texture;
       this.rebuildStickerPreviewMeshes();
       this.host.invalidate();
     }).catch(() => {
       // A broken optional preview source must not leave stale artwork attached
       // to the model. The editor still retains its authored values.
       if (token !== this.stickerPreviewLoadToken) return;
-      this.stickerPreviewUrl = null;
       this.clearStickerPreview();
     });
   }
@@ -456,31 +451,18 @@ export class StickerOverlay {
     this.stickerPreviewUrl = textureUrl;
     this.stickerPreviewSpecUrl = specularUrl;
     this.stickerPreviewMode = 'decal';
-    this.teardownStickerPreviewMeshes();
-    this.stickerPreviewTexture?.dispose();
-    this.stickerPreviewSpecTexture?.dispose();
-    this.stickerPreviewTexture = null;
-    this.stickerPreviewSpecTexture = null;
-    this.resetStickerUniforms();
+    this.releaseStickerPreviewTextures();
 
     const base = this.texLoader.loadAsync(textureUrl);
     const spec = specularUrl ? this.texLoader.loadAsync(specularUrl).catch(() => null) : Promise.resolve(null);
     void Promise.all([base, spec]).then(([texture, specular]) => {
-      if (token !== this.stickerPreviewLoadToken || this.host.isDisposed()
-        || textureUrl !== this.stickerPreviewUrl || specularUrl !== this.stickerPreviewSpecUrl
-        || this.stickerPreviewMode !== 'decal') {
+      if (token !== this.stickerPreviewLoadToken) {
         texture.dispose();
         specular?.dispose();
         return;
       }
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.flipY = false;
-      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-      if (specular) {
-        specular.colorSpace = THREE.NoColorSpace;
-        specular.flipY = false;
-        specular.wrapS = specular.wrapT = THREE.RepeatWrapping;
-      }
+      configureStickerTexture(texture, THREE.SRGBColorSpace);
+      if (specular) configureStickerTexture(specular, THREE.NoColorSpace);
       this.stickerPreviewTexture = texture;
       this.stickerPreviewSpecTexture = specular;
       this.host.tf2Uniforms.uTf2StickerMap.value = texture;
@@ -500,12 +482,7 @@ export class StickerOverlay {
     this.stickerPreviewUrl = null;
     this.stickerPreviewSpecUrl = null;
     this.stickerPreviewMode = null;
-    this.teardownStickerPreviewMeshes();
-    this.stickerPreviewTexture?.dispose();
-    this.stickerPreviewSpecTexture?.dispose();
-    this.stickerPreviewTexture = null;
-    this.stickerPreviewSpecTexture = null;
-    this.resetStickerUniforms();
+    this.releaseStickerPreviewTextures();
     if (this.stickerPreviewMaterial) {
       this.stickerPreviewMaterial.uniforms.uStickerMap.value = null;
       this.stickerPreviewMaterial.uniforms.uSelectorBase.value = null;
@@ -516,35 +493,15 @@ export class StickerOverlay {
     this.setStickerGizmo(null);
   }
 
-  private setStickerPreviewQuad(authored: StickerPlacementQuad | null, opacity: number | undefined): boolean {
-    if (!authored || ![authored.tl, authored.tr, authored.bl].every((uv) => Number.isFinite(uv[0]) && Number.isFinite(uv[1]))) return false;
+  private setStickerPreviewQuad(authored: StickerPlacementQuad): boolean {
     const quad = stickerCoverageQuad(authored);
-    const x0 = quad.tr[0] - quad.tl[0];
-    const y0 = quad.tr[1] - quad.tl[1];
-    const x1 = quad.bl[0] - quad.tl[0];
-    const y1 = quad.bl[1] - quad.tl[1];
-    if (Math.abs(x0 * y1 - y0 * x1) < 1e-8) return false;
-    const material = this.ensureStickerPreviewMaterial();
-    material.uniforms.uStickerTl.value.set(quad.tl[0], quad.tl[1]);
-    material.uniforms.uStickerTr.value.set(quad.tr[0], quad.tr[1]);
-    material.uniforms.uStickerBl.value.set(quad.bl[0], quad.bl[1]);
-    material.uniforms.uStickerCenter.value.set(
-      quad.tl[0] + (x0 + x1) * 0.5,
-      quad.tl[1] + (y0 + y1) * 0.5,
-    );
-    material.uniforms.uStickerOpacity.value = THREE.MathUtils.clamp(opacity ?? 1, 0, 1);
-    this.host.tf2Uniforms.uTf2StickerTl.value.copy(material.uniforms.uStickerTl.value);
-    this.host.tf2Uniforms.uTf2StickerTr.value.copy(material.uniforms.uStickerTr.value);
-    this.host.tf2Uniforms.uTf2StickerBl.value.copy(material.uniforms.uStickerBl.value);
-    this.host.tf2Uniforms.uTf2StickerCenter.value.copy(material.uniforms.uStickerCenter.value);
-    this.host.tf2Uniforms.uTf2StickerOpacity.value = material.uniforms.uStickerOpacity.value;
+    if (!this.isUsableStickerQuad(quad)) return false;
+    const { uTf2StickerTl, uTf2StickerTr, uTf2StickerBl, uTf2StickerCenter } = this.host.tf2Uniforms;
+    uTf2StickerTl.value.set(...quad.tl);
+    uTf2StickerTr.value.set(...quad.tr);
+    uTf2StickerBl.value.set(...quad.bl);
+    uTf2StickerCenter.value.set(...stickerQuadCenter(quad));
     return true;
-  }
-
-  private ensureStickerPreviewMaterial(): THREE.ShaderMaterial {
-    if (this.stickerPreviewMaterial) return this.stickerPreviewMaterial;
-    this.stickerPreviewMaterial = createStickerPreviewMaterial(this.host.getMaterialSide());
-    return this.stickerPreviewMaterial;
   }
 
   teardownStickerPreviewMeshes() {
@@ -619,7 +576,7 @@ export class StickerOverlay {
 
   updateStickerGizmoOverlay() {
     const authored = this.stickerGizmoQuad;
-    if (this.host.isDisposed() || !authored || !this.isUsableStickerQuad(authored)) {
+    if (this.host.isDisposed() || !authored) {
       this.hideStickerGizmoOverlay();
       return;
     }
@@ -681,14 +638,13 @@ export class StickerOverlay {
     const visibleBoundary = boundarySamples.map((sample, index) => ({ ...sample, point: projectedBoundary[index] ?? null }));
     // Direct manipulation must stay on the actual UV-space center. A boundary-derived substitute
     // looks plausible but puts the transform origin off the authored decal's center.
-    const centrePoint = projectedCentre;
     // If another weapon detail covers the exact center, attach to the nearest visible sample on the
     // same chart. Scale and turn use it only as a screen-space origin; their UV math stays on the center.
-    const moveGripPoint = centrePoint ?? deriveStickerGizmoScreenCentre(
-      null,
-      centreUv,
-      visibleBoundary.map((sample) => ({ uv: sample.uv, point: sample.point })),
-    );
+    const gripPoint = deriveStickerGizmoScreenCentre(projectedCentre, centreUv, visibleBoundary);
+    if (!gripPoint) {
+      this.hideStickerGizmoOverlay();
+      return;
+    }
     const boundaryByKind = new Map(visibleBoundary.flatMap((sample) => sample.point ? [[sample.kind, sample.point] as const] : []));
     // A partial convex hull can join unrelated edge samples into a false triangle. Draw the outline
     // only when this chart supplies all four decal corners in authored order.
@@ -702,51 +658,35 @@ export class StickerOverlay {
       clientX: point.x,
       clientY: point.y,
     });
-    const fallbackHandles = moveGripPoint ? stickerGizmoFallbackHandles(moveGripPoint) : null;
-    if (fallbackHandles) {
-      // These grips all start at a visible sample on the selected chart, so they recover without
-      // pretending an occluded boundary was projected onscreen.
-      if (!hasUsableStickerGizmoScaleDirection(moveGripPoint, boundaryByKind.get('scale-right'))) {
-        boundaryByKind.set('scale-right', fallbackHandles.x);
-      }
-      if (!hasUsableStickerGizmoScaleDirection(moveGripPoint, boundaryByKind.get('scale-bottom'))) {
-        boundaryByKind.set('scale-bottom', fallbackHandles.y);
-      }
-      if (!hasUsableStickerGizmoScaleDirection(moveGripPoint, boundaryByKind.get('scale-bottom-right'))) {
-        boundaryByKind.set('scale-bottom-right', fallbackHandles.uniform);
-      }
+    const fallbackHandles = stickerGizmoFallbackHandles(gripPoint);
+    // These grips all start at a visible sample on the selected chart, so they recover without
+    // pretending an occluded boundary was projected onscreen.
+    if (!hasUsableStickerGizmoScaleDirection(gripPoint, boundaryByKind.get('scale-right'))) {
+      boundaryByKind.set('scale-right', fallbackHandles.x);
+    }
+    if (!hasUsableStickerGizmoScaleDirection(gripPoint, boundaryByKind.get('scale-bottom'))) {
+      boundaryByKind.set('scale-bottom', fallbackHandles.y);
+    }
+    if (!hasUsableStickerGizmoScaleDirection(gripPoint, boundaryByKind.get('scale-bottom-right'))) {
+      boundaryByKind.set('scale-bottom-right', fallbackHandles.uniform);
     }
     const activeHandleKinds: readonly StickerGizmoHandleKind[] = this.stickerGizmoTool === 'move'
       ? ['move']
       : this.stickerGizmoTool === 'scale'
         ? ['scale-top-left', 'scale-top', 'scale-top-right', 'scale-right', 'scale-bottom-right', 'scale-bottom', 'scale-bottom-left', 'scale-left']
         : ['rotate'];
-    const transformOrigin = centrePoint ?? moveGripPoint;
-    const rotatePoint = transformOrigin
-      ? (boundaryByKind.get('scale-top')
-        ? stickerGizmoTurnHandle(transformOrigin, boundaryByKind.get('scale-top'))
-        : fallbackHandles?.turn ?? stickerGizmoTurnHandle(transformOrigin, null))
-      : null;
+    const topPoint = boundaryByKind.get('scale-top');
+    const rotatePoint = topPoint ? stickerGizmoTurnHandle(gripPoint, topPoint) : fallbackHandles.turn;
     const activeHandles = activeHandleKinds.flatMap((kind) => {
-      if (kind === 'move') return moveGripPoint ? [handle(kind, moveGripPoint)] : [];
-      if (kind === 'rotate') return rotatePoint ? [handle(kind, rotatePoint)] : [];
+      if (kind === 'move') return [handle(kind, gripPoint)];
+      if (kind === 'rotate') return [handle(kind, rotatePoint)];
       const point = boundaryByKind.get(kind);
       // A center fallback can coincide with the only visible boundary point. That scale handle has no
       // screen direction and would always yield a ratio of one, so leave it out.
-      if (!point || !hasUsableStickerGizmoScaleDirection(transformOrigin, point)) return [];
+      if (!point || !hasUsableStickerGizmoScaleDirection(gripPoint, point)) return [];
       return [handle(kind, point)];
     });
-    if (activeHandles.length === 0) {
-      this.hideStickerGizmoOverlay();
-      return;
-    }
-    const interactionCentre = transformOrigin;
-    this.stickerGizmoState = {
-      tool: this.stickerGizmoTool,
-      handles: activeHandles,
-      outline: fullOutline.map((point) => handle('scale-top-left', point)),
-      centre: interactionCentre ? handle('move', interactionCentre) : null,
-    };
+    this.stickerGizmoState = { handles: activeHandles, centre: gripPoint };
     const overlay = this.ensureStickerGizmoOverlay();
     if (!overlay) return;
     overlay.style.display = '';
@@ -763,8 +703,7 @@ export class StickerOverlay {
       });
     }
     if (this.stickerGizmoTool === 'turn') {
-      if (!interactionCentre || !rotatePoint) return;
-      const localCentre = local(interactionCentre);
+      const localCentre = local(gripPoint);
       const localRotate = local(rotatePoint);
       this.appendStickerGizmoElement(overlay, 'line', {
         x1: `${localCentre.x}`, y1: `${localCentre.y}`,
@@ -776,9 +715,7 @@ export class StickerOverlay {
       });
     } else if (this.stickerGizmoTool === 'scale') {
       const activeScaleHandles = new Map(
-        activeHandles
-          .filter((handle) => handle.kind.startsWith('scale-'))
-          .map((handle) => [handle.kind, { x: handle.clientX, y: handle.clientY }] as const),
+        activeHandles.map((handle) => [handle.kind, { x: handle.clientX, y: handle.clientY }] as const),
       );
       for (const kind of ['scale-top-left', 'scale-top-right', 'scale-bottom-right', 'scale-bottom-left'] as const) {
         const point = activeScaleHandles.get(kind);
@@ -797,8 +734,7 @@ export class StickerOverlay {
         });
       }
     } else {
-      if (!moveGripPoint) return;
-      const move = local(moveGripPoint);
+      const move = local(gripPoint);
       this.appendStickerGizmoElement(overlay, 'circle', { cx: `${move.x}`, cy: `${move.y}`, r: '6', fill: '#2f6fdb', stroke: '#d9e7ff', 'stroke-width': '1.5' });
       this.appendStickerGizmoElement(overlay, 'path', {
         d: `M ${move.x - 9} ${move.y} H ${move.x + 9} M ${move.x} ${move.y - 9} V ${move.y + 9}`,
