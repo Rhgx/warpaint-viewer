@@ -484,6 +484,8 @@ export class ShowcaseBoard {
   #layout: AppliedLayout | null = null;
   #committedLayout: AppliedLayout | null = null;
   #restoring = false;
+  /** True while a saved board, an undo or a redo is putting its items back. */
+  get restoring(): boolean { return this.#restoring; }
   #lastPointer = { x: 0, y: 0 };
 
   #cancelExternalDrag(): void {
@@ -856,7 +858,8 @@ export class ShowcaseBoard {
     const image = await this.importImage(file);
     const runtime = await this.#createImageRuntime(image, name);
     if (!runtime) throw new Error('could not load the image');
-    if (clears !== this.#clears) {
+    // #restore replaces the item list when it ends, so a picture added during it would stay in the scene unlisted.
+    if (clears !== this.#clears || this.#restoring) {
       this.#disposeRuntime(runtime);
       return;
     }

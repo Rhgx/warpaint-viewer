@@ -98,11 +98,14 @@ export function readSavedBoard(): ShowcaseItem[] {
 /** The version and items checked by `parseSavedBoard`, for a save that carries more alongside them. */
 export const boardSaveFields = (items: readonly ShowcaseItem[]) => ({ version: BOARD_VERSION, items });
 
-export function writeSavedBoard(items: readonly ShowcaseItem[]): void {
+/** False when the browser refused the save. */
+export function writeSavedBoard(items: readonly ShowcaseItem[]): boolean {
   try {
     if (items.length) localStorage.setItem(BOARD_STORAGE_KEY, JSON.stringify(boardSaveFields(items)));
     else localStorage.removeItem(BOARD_STORAGE_KEY);
+    return true;
   } catch {
     // Private browsing or a full quota: the board lasts for the session.
+    return false;
   }
 }

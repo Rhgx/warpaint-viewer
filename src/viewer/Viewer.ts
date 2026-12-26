@@ -328,6 +328,7 @@ export class Viewer {
       centerGroup: this.centerGroup,
       texLoader: this.texLoader,
       modelLoader: this.modelLoader,
+      lighting: this.tf2Uniforms,
       invalidate: () => this.invalidate(),
     });
     this.statClock = new StatClock({
@@ -372,6 +373,7 @@ export class Viewer {
       getViewInset: () => this.viewInset,
       applyViewInset: (right, bottom) => this.applyViewInset(right, bottom),
       syncOrthoCamera: () => this.syncOrthoCamera(),
+      placeLightGroup: () => this.placeLightGroup(),
       isContextLost: () => this.contextLost,
       isDisposed: () => this.disposed,
       isTurntableCapturing: () => this.turntableCapturing,
@@ -540,21 +542,7 @@ export class Viewer {
       this.scheduleNextFrame(this.firstPersonStage.preview.animationPlaying || !!this.activeUnusual || emissiveAnimating, this.firstPersonStage.preview.overlays.sheen);
       return;
     }
-    // Inspect lights are authored in camera-local space, so they follow the active
-    // camera. Other presets follow model pan but never rotation.
-    if (this.activeLightingPresetId === 'inspect') {
-      this.lightGroup.position.copy(this.camera.position);
-      this.lightGroup.quaternion.copy(this.camera.quaternion);
-    } else {
-      this.lightGroup.position.copy(this.modelGroup.position);
-      // While the rig is being edited it turns with the model, so a drag orbits the
-      // whole set. Outside the editor it snaps back to its authored world orientation.
-      if (this.activeLightingPresetId === CUSTOM_LIGHTING_ID && this.lightingEditorActive) {
-        this.lightGroup.quaternion.copy(this.modelGroup.quaternion);
-      } else {
-        this.lightGroup.quaternion.identity();
-      }
-    }
+    this.placeLightGroup();
     this.lightEditor.update();
     this.sheenOverlay.updateSheenAnimation();
     if (this.activeUnusual) {
@@ -571,6 +559,24 @@ export class Viewer {
     this.renderer.render(this.scene, camera);
     this.scheduleNextFrame(!!controlsAnimating || emissiveAnimating || attachmentsAnimating || clockAnimating || !!this.activeUnusual, this.sheenOverlay.meshes);
   };
+
+  private placeLightGroup(): void {
+    // Inspect lights are authored in camera-local space, so they follow the active
+    // camera. Other presets follow model pan but never rotation.
+    if (this.activeLightingPresetId === 'inspect') {
+      this.lightGroup.position.copy(this.camera.position);
+      this.lightGroup.quaternion.copy(this.camera.quaternion);
+    } else {
+      this.lightGroup.position.copy(this.modelGroup.position);
+      // While the rig is being edited it turns with the model, so a drag orbits the
+      // whole set. Outside the editor it snaps back to its authored world orientation.
+      if (this.activeLightingPresetId === CUSTOM_LIGHTING_ID && this.lightingEditorActive) {
+        this.lightGroup.quaternion.copy(this.modelGroup.quaternion);
+      } else {
+        this.lightGroup.quaternion.identity();
+      }
+    }
+  }
 
   /**
    * Drawing with a new shader blocks the page until it compiles, the longest stall of a paint's first

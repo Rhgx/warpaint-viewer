@@ -27,7 +27,11 @@ vi.mock('three/examples/jsm/loaders/GLTFLoader.js', () => ({
   GLTFLoader: class { loadAsync(url: string) { return loads.model(url); } },
 }));
 vi.mock('../../../src/viewer/env', () => ({ makeEnvCube: () => new THREE.CubeTexture(), loadEditorEnvCube: () => undefined }));
-vi.mock('../../../src/showcase/boardImages', () => ({ pruneBoardImages: async () => undefined }));
+vi.mock('../../../src/showcase/boardImages', () => ({
+  prepareBoardImage: async (blob: Blob) => ({ blob, aspect: 1 }),
+  pruneBoardImages: async () => undefined,
+  saveBoardImage: async () => undefined,
+}));
 vi.mock('../../../src/compositor/compositor', () => ({ Compositor: class { dispose() {} } }));
 
 const MATERIAL: WeaponMaterial = {
@@ -118,6 +122,25 @@ test('undo during a layout load cancels the layout', async () => {
   await board.undo();
   finishWrench(model());
   await layout;
+  expect(placed()).toEqual(['c_pistol']);
+});
+
+test('a picture that finishes loading during an undo stays off the board', async () => {
+  await board.addAt('c_pistol', PAINT, 0, 0);
+  const saved = board.getSnapshot().items;
+  board.dispose();
+  loads.model = async () => { throw new Error('offline'); };
+  board = createBoard();
+  await board.load(saved, new Set());
+  board.removeMany([saved[0].id]);
+
+  let finishModel: (gltf: GLTF) => void = () => undefined;
+  loads.model = () => new Promise<GLTF>((resolve) => { finishModel = resolve; });
+  const undone = board.undo();
+  await board.addImage(new Blob(), 'Logo');
+  expect(board.getSnapshot().items).toEqual([]);
+  finishModel(model());
+  await undone;
   expect(placed()).toEqual(['c_pistol']);
 });
 

@@ -66,6 +66,7 @@ test('an animated turntable capture leaves the model at the yaw it started from'
     statClock: { step: () => false },
     getActiveUnusual: () => null,
     getProjectionMode: () => 'perspective',
+    placeLightGroup: () => undefined,
     isContextLost: () => false,
     isDisposed: () => false,
     isTurntableCapturing: () => false,

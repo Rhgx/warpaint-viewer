@@ -3,7 +3,6 @@ export const BSP_MAP_LIGHTING = {
   "daylight": {
     "label": "Badlands",
     "map": "cp_badlands",
-    "skybox": "sky_badlands_01",
     "sampleOrigin": [
       0,
       0,
@@ -69,12 +68,6 @@ export const BSP_MAP_LIGHTING = {
       ]
     },
     "environment": {
-      "classname": "light_environment",
-      "origin": [
-        -88,
-        396,
-        880
-      ],
       "angles": [
         0,
         210,
@@ -86,17 +79,7 @@ export const BSP_MAP_LIGHTING = {
         201,
         155,
         250
-      ],
-      "ambient": [
-        153,
-        159,
-        187,
-        170
-      ],
-      "cone": 45,
-      "innerCone": 30,
-      "fiftyPercentDistance": 0,
-      "zeroPercentDistance": 0
+      ]
     },
     "localLights": [],
     "fog": {
@@ -104,20 +87,12 @@ export const BSP_MAP_LIGHTING = {
         113,
         115,
         142
-      ],
-      "color2": [
-        255,
-        255,
-        255
-      ],
-      "start": 100,
-      "end": 7000
+      ]
     }
   },
   "overcast": {
     "label": "Sawmill",
     "map": "koth_sawmill",
-    "skybox": "sky_alpinestorm_01",
     "sampleOrigin": [
       511.677,
       -4.29442,
@@ -183,12 +158,6 @@ export const BSP_MAP_LIGHTING = {
       ]
     },
     "environment": {
-      "classname": "light_environment",
-      "origin": [
-        112,
-        -32,
-        872
-      ],
       "angles": [
         0,
         300,
@@ -200,17 +169,7 @@ export const BSP_MAP_LIGHTING = {
         188,
         193,
         600
-      ],
-      "ambient": [
-        92,
-        107,
-        114,
-        500
-      ],
-      "cone": 45,
-      "innerCone": 30,
-      "fiftyPercentDistance": 0,
-      "zeroPercentDistance": 0
+      ]
     },
     "localLights": [],
     "fog": {
@@ -218,20 +177,12 @@ export const BSP_MAP_LIGHTING = {
         143,
         151,
         152
-      ],
-      "color2": [
-        53,
-        60,
-        56
-      ],
-      "start": 0,
-      "end": 6200
+      ]
     }
   },
   "indoors": {
     "label": "2Fort",
     "map": "ctf_2fort",
-    "skybox": "sky_tf2_04",
     "sampleOrigin": [
       -592,
       3328,
@@ -297,12 +248,6 @@ export const BSP_MAP_LIGHTING = {
       ]
     },
     "environment": {
-      "classname": "light_environment",
-      "origin": [
-        -48,
-        32,
-        592
-      ],
       "angles": [
         0,
         145,
@@ -314,17 +259,7 @@ export const BSP_MAP_LIGHTING = {
         207,
         194,
         700
-      ],
-      "ambient": [
-        200,
-        202,
-        230,
-        60
-      ],
-      "cone": 45,
-      "innerCone": 30,
-      "fiftyPercentDistance": 0,
-      "zeroPercentDistance": 0
+      ]
     },
     "localLights": [
       {
@@ -372,20 +307,12 @@ export const BSP_MAP_LIGHTING = {
         130,
         139,
         170
-      ],
-      "color2": [
-        255,
-        255,
-        255
-      ],
-      "start": 100,
-      "end": 8000
+      ]
     }
   },
   "night": {
     "label": "Harvest Event",
     "map": "koth_harvest_event",
-    "skybox": "sky_harvest_night_01",
     "sampleOrigin": [
       0,
       0,
@@ -451,12 +378,6 @@ export const BSP_MAP_LIGHTING = {
       ]
     },
     "environment": {
-      "classname": "light_environment",
-      "origin": [
-        552,
-        -72,
-        328.154
-      ],
       "angles": [
         0,
         285,
@@ -468,17 +389,7 @@ export const BSP_MAP_LIGHTING = {
         101,
         158,
         275
-      ],
-      "ambient": [
-        114,
-        100,
-        151,
-        75
-      ],
-      "cone": 45,
-      "innerCone": 30,
-      "fiftyPercentDistance": 0,
-      "zeroPercentDistance": 0
+      ]
     },
     "localLights": [],
     "fog": {
@@ -486,14 +397,7 @@ export const BSP_MAP_LIGHTING = {
         96,
         66,
         94
-      ],
-      "color2": [
-        255,
-        255,
-        255
-      ],
-      "start": 100,
-      "end": 15000
+      ]
     }
   }
 } as const;

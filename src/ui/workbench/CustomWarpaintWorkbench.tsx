@@ -369,6 +369,7 @@ export function CustomWarpaintWorkbench({
 
         <Tabs.Panel value="files" className={PANEL}>
           <AssetFilesPanel
+            paintSelected={Boolean(paintName)}
             slots={slots}
             assets={assets}
             errors={errors}

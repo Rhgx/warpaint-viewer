@@ -86,6 +86,7 @@ export interface ViewerCaptureHost {
   readonly getViewInset: () => { readonly right: number; readonly bottom: number };
   readonly applyViewInset: (right: number, bottom: number) => void;
   readonly syncOrthoCamera: () => void;
+  readonly placeLightGroup: () => void;
   readonly isContextLost: () => boolean;
   readonly isDisposed: () => boolean;
   /** The Viewer keeps this flag because its render loop yields to a running capture. */
@@ -184,6 +185,8 @@ export class ViewerCapture {
     const viewH = this.host.canvas.clientHeight || 1;
     const distance = this.host.controls.getDistance();
     this.host.controls.setDistance(Math.max(distance.current, distance.framed));
+    // The live loop, which moves the Inspect lights with the camera, stops during the capture.
+    this.host.placeLightGroup();
     const camera = this.host.getProjectionMode() === 'orthographic' ? this.host.orthoCamera : this.host.camera;
     if (camera === this.host.orthoCamera) this.host.syncOrthoCamera();
     const cameraMode = this.host.controls.getCameraMode();

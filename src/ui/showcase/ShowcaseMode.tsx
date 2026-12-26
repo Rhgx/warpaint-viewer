@@ -107,9 +107,11 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
   }, [manifest]);
 
   const unsavedItems = useRef<readonly ShowcaseItem[] | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const saveNow = useCallback(() => {
-    if (unsavedItems.current) writeSavedBoard(unsavedItems.current);
+    const saved = !unsavedItems.current || writeSavedBoard(unsavedItems.current);
     unsavedItems.current = null;
+    return saved;
   }, []);
 
   // One effect per setting, so changing one never re-measures for the others.
@@ -129,7 +131,7 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
   useEffect(() => {
     if (!board) return;
     unsavedItems.current = snapshot.items;
-    const timer = window.setTimeout(saveNow, 400);
+    const timer = window.setTimeout(() => setSaveFailed(!saveNow()), 400);
     return () => window.clearTimeout(timer);
   }, [board, snapshot.items, saveNow]);
   useEffect(() => {
@@ -254,11 +256,9 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
     return () => window.clearTimeout(timer);
   }, [imageError]);
   const warning = snapshot.pending?.problem ? describeProblem(snapshot.pending.problem) : imageError;
-  // A slot can take seconds to load its models, and nothing may land on the board until it has.
-  // `inert` does not stop a drop on the window or a file picker already open, so addImage checks this itself.
-  const [restoring, setRestoring] = useState(false);
+  // `inert` does not stop a drop on the window or a file picker already open, so this checks for a loading board itself.
   const addImage = useCallback(async (file: File) => {
-    if (!board || restoring) {
+    if (!board || board.restoring) {
       setImageError(`Could not add ${file.name} while a board is loading. Try again once it has loaded.`);
       return;
     }
@@ -269,7 +269,7 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
       console.error('[showcase] could not add the image', cause);
       setImageError(`Could not open ${file.name}`);
     }
-  }, [board, restoring]);
+  }, [board]);
   const exportPng = async () => {
     if (!board) return;
     setImageError(null);
@@ -292,6 +292,8 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
     }
   };
   const changeSettings = useCallback((patch: Partial<ShowcaseSettings>) => setSettings((current) => ({ ...current, ...patch })), []);
+  // A slot can take seconds to load its models, and nothing may land on the board until it has.
+  const [restoring, setRestoring] = useState(false);
   const restoreBoard = async (items: readonly ShowcaseItem[], layout: AppliedLayout | null, sideEffect: BoardEditSideEffect) => {
     if (!board) return false;
     setRestoring(true);
@@ -376,7 +378,7 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
       <ShowcaseTray board={board} paint={trayPaint} weapons={trayWeapons} placedCounts={placedCounts} />
       {inspectorEl && createPortal(
         <ShowcasePanel board={board} manifest={manifest} paintkits={props.paintkits} snapshot={snapshot} selected={selected}
-          kit={selectedKit} paint={trayPaint} hasReplacedTextures={props.hasReplacedTextures} restoring={restoring} onRestore={restoreBoard} onReplaceSettings={setSettings}
+          kit={selectedKit} paint={trayPaint} hasReplacedTextures={props.hasReplacedTextures} saveFailed={saveFailed} restoring={restoring} onRestore={restoreBoard} onReplaceSettings={setSettings}
           onRegisterImport={(importFile) => { importDropped.current = importFile; }}
           settings={settings} onSettingsChange={changeSettings} rotationStep={rotationStep} />,
         inspectorEl,
@@ -388,7 +390,7 @@ export default function ShowcaseMode(props: ShowcaseModeProps) {
 const noopSubscribe = () => () => undefined;
 const emptySnapshot = () => EMPTY_SNAPSHOT;
 
-function ShowcasePanel({ board, manifest, paintkits, kit, paint, hasReplacedTextures, snapshot, selected, restoring, onRestore, onReplaceSettings, onRegisterImport, settings, onSettingsChange, rotationStep }: {
+function ShowcasePanel({ board, manifest, paintkits, kit, paint, hasReplacedTextures, snapshot, selected, saveFailed, restoring, onRestore, onReplaceSettings, onRegisterImport, settings, onSettingsChange, rotationStep }: {
   board: ShowcaseBoard | null;
   manifest: Manifest;
   paintkits: readonly PaintkitEntry[];
@@ -397,6 +399,7 @@ function ShowcasePanel({ board, manifest, paintkits, kit, paint, hasReplacedText
   hasReplacedTextures: (kitId: number) => boolean;
   snapshot: ShowcaseSnapshot;
   selected: ShowcaseItem | null;
+  saveFailed: boolean;
   restoring: boolean;
   onRestore: (items: readonly ShowcaseItem[], layout: AppliedLayout | null, sideEffect: BoardEditSideEffect) => Promise<boolean>;
   onReplaceSettings: (settings: ShowcaseSettings) => void;
@@ -482,7 +485,7 @@ function ShowcasePanel({ board, manifest, paintkits, kit, paint, hasReplacedText
         <>
           {board && layouts.length > 0 && <LayoutsSection board={board} layouts={layouts} featureOptions={featureOptions} onFeature={feature} onApply={layoutApplied}
             weaponSize={settings.weaponSize} onWeaponSizeChange={setWeaponSize} pickerReset={pickerReset} />}
-          {board && <SavedLayoutsSection saved={saved} hasItems={snapshot.items.length > 0} open={savedOpen} onOpenChange={setSavedOpen} />}
+          {board && <SavedLayoutsSection saved={saved} saveFailed={saveFailed} hasItems={snapshot.items.length > 0} open={savedOpen} onOpenChange={setSavedOpen} />}
           <PlacementSection settings={settings} onChange={onSettingsChange} />
           <LookSection settings={settings} onChange={onSettingsChange} />
           <ExportSection settings={settings} onChange={onSettingsChange} />

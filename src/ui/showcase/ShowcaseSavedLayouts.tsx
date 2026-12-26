@@ -10,7 +10,7 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../primit
 import { Tooltip, TooltipPopup, TooltipTrigger } from '../primitives/Tooltip';
 import { Section } from './ShowcaseControls';
 import { SLOT_NAME_LIMIT, type LayoutSlot } from './layoutSlots';
-import type { SavedLayouts } from './useSavedLayouts';
+import { SAVE_FAILED, type SavedLayouts } from './useSavedLayouts';
 
 // The user's own saved boards, and sharing them as files. Nothing here asks "are you sure":
 // every change can be taken back from the slot it happened to.
@@ -25,8 +25,10 @@ const LINE_TEXT = 'min-w-0 flex-auto wrap-anywhere';
 const LINE_ACTION = '-my-1 -mr-1.5 ml-auto flex-none';
 const ROW_ACTION = 'h-auto w-7 min-w-7 flex-1';
 
-export function SavedLayoutsSection({ saved, hasItems, open, onOpenChange }: {
+export function SavedLayoutsSection({ saved, saveFailed, hasItems, open, onOpenChange }: {
   saved: SavedLayouts;
+  /** The browser refused the last autosave of the board. */
+  saveFailed: boolean;
   hasItems: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -143,6 +145,12 @@ export function SavedLayoutsSection({ saved, hasItems, open, onOpenChange }: {
                 : <AlertCircle className="mt-0.5 flex-none self-start text-fail" size={13} aria-hidden="true" />}
               <span className={LINE_TEXT}>{alert.message}</span>
               <Button variant="ghost" size="icon-sm" data-slot="slot-dismiss" className="-my-0.75 -mr-1.5 ml-0 flex-none self-start" aria-label="Dismiss this message" title="Dismiss" onClick={saved.dismissAlert}><X size={12} /></Button>
+            </p>
+          )}
+          {saveFailed && hasItems && !alert && (
+            <p data-slot="slot-line" className={cn(LINE, 'text-text')} data-kind="error">
+              <AlertCircle className="mt-0.5 flex-none self-start text-fail" size={13} aria-hidden="true" />
+              <span className={LINE_TEXT}>{SAVE_FAILED}</span>
             </p>
           )}
         </div>

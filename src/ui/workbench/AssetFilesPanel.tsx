@@ -147,6 +147,7 @@ function TexturePreview({
 
 
 export function AssetFilesPanel({
+  paintSelected,
   slots,
   assets,
   errors,
@@ -168,6 +169,7 @@ export function AssetFilesPanel({
   onRemoveAlpha,
   onResetSlot,
 }: {
+  paintSelected: boolean;
   slots: AssetSlot[];
   assets: Record<string, WarpaintAssetState>;
   errors: Record<string, string>;
@@ -258,7 +260,7 @@ export function AssetFilesPanel({
           </div>
         ) : slots.length === 0 ? (
           <div className={EMPTY}>
-            <FileImage size={22} /> Select a warpaint to use as the editable recipe template.
+            <FileImage size={22} /> {paintSelected ? 'No texture inputs could be loaded for this warpaint.' : 'Select a warpaint to use as the editable recipe template.'}
           </div>
         ) : groups.length === 0 ? (
           <div className={EMPTY}>

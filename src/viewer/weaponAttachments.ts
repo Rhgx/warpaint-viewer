@@ -22,6 +22,7 @@ export interface WeaponAttachmentsHost {
   readonly centerGroup: THREE.Group;
   readonly texLoader: THREE.TextureLoader;
   readonly modelLoader: ModelLoader;
+  readonly lighting: Pick<Tf2Uniforms, 'uTf2SpotFalloff'>;
   readonly invalidate: () => void;
 }
 
@@ -66,7 +67,7 @@ export class WeaponAttachments {
       console.warn('[warpaint-viewer] attached model failed to load:', model);
       return null;
     }
-    const uniforms = createTf2Uniforms();
+    const uniforms: Tf2Uniforms = { ...createTf2Uniforms(), uTf2SpotFalloff: this.host.lighting.uTf2SpotFalloff };
     const material = new THREE.MeshPhongMaterial({ color: 0xffffff, map: map.value });
     configureTf2Material(params, material, uniforms);
     uniforms.uTf2DetailMap.value = detail.value;
