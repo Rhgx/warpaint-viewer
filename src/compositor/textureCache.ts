@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import type { TextureResolver } from './types';
 import type { TextureMetadata } from '../data/types';
 import { TOUCH_ONLY_DEVICE } from '../device';
+import { solidTexture } from './constantTextures';
 import { unpackGameTexture } from './gameTextures';
 import { partsSampled, type TextureRepeat } from './mipRange';
 
 export interface LoadOpts {
-  nearest?: boolean; // select group maps must not interpolate region indices
   /** Parts of the game's own compressed texture to use (see partsFor); the shipped image stands in where they fail. */
   parts?: string;
 }
@@ -14,11 +14,6 @@ export interface LoadOpts {
 interface Entry {
   /** The full texture, ready on the GPU; set when the full texture is first requested. */
   promise?: Promise<THREE.Texture>;
-  /**
-   * Whether the full texture was asked for. Smaller copies decode from the file
-   * alone, so a caller that never wants the full texture never pays for it.
-   */
-  fullStarted: boolean;
   bytes: number; // 0 until the image is decoded
   settled: boolean;
   failed: boolean;
@@ -88,10 +83,6 @@ function queueUpload(work: () => void, priority: number): Promise<void> {
 /** Smaller textures upload first, as they finish soonest. */
 const uploadPriority = (image: { width: number; height: number }) => Math.max(image.width, image.height);
 
-function isBitmap(image: unknown): image is ImageBitmap {
-  return typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap;
-}
-
 /**
  * Upload a decoded texture strip by strip into storage allocated up front,
  * with the same sampling, generating mipmaps once the last strip lands.
@@ -99,9 +90,6 @@ function isBitmap(image: unknown): image is ImageBitmap {
 async function streamTexture(renderer: THREE.WebGLRenderer, source: THREE.Texture, image: ImageBitmap): Promise<THREE.Texture> {
   const target = new THREE.DataTexture(null, image.width, image.height, THREE.RGBAFormat, THREE.UnsignedByteType);
   target.colorSpace = source.colorSpace;
-  target.flipY = false;
-  target.premultiplyAlpha = false;
-  target.unpackAlignment = 4;
   target.wrapS = source.wrapS;
   target.wrapT = source.wrapT;
   target.magFilter = source.magFilter;
@@ -130,17 +118,6 @@ async function streamTexture(renderer: THREE.WebGLRenderer, source: THREE.Textur
   return target;
 }
 
-/**
- * The browser only exposes these as soft hints, so keep this deliberately
- * small and tolerate their absence (notably in Safari and test runners).
- */
-export interface TextureCacheBudgetHints {
-  deviceMemory?: number;
-  hardwareConcurrency?: number;
-  maxTextureSize?: number;
-  touchOnly?: boolean;
-}
-
 const MIB = 1024 * 1024;
 const TEXTURE_RETRY_DELAYS_MS = [250, 750] as const;
 
@@ -154,34 +131,18 @@ class TextureFetchError extends Error {
 
 async function fetchTextureBlob(url: string, retryDelays: readonly number[] = TEXTURE_RETRY_DELAYS_MS): Promise<Blob> {
   const inline = url.startsWith('data:') || url.startsWith('blob:');
-  const delays = inline ? [] : retryDelays;
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
+    let error: TextureFetchError;
     try {
       const response = await fetch(url);
-      if (response.ok === false) {
-        const status = response.status ?? 0;
-        const transient = status === 0 || status >= 500 || status === 429;
-        const err = new TextureFetchError(`HTTP ${status}`, transient);
-        if (!transient) throw err;
-        lastError = err;
-      } else {
-        return await response.blob();
-      }
+      if (response.ok) return await response.blob();
+      error = new TextureFetchError(`HTTP ${response.status}`, response.status >= 500 || response.status === 429);
     } catch (cause) {
-      if (cause instanceof TextureFetchError && !cause.transient) throw cause;
-      lastError = cause instanceof TextureFetchError
-        ? cause
-        : new TextureFetchError(cause instanceof Error ? cause.message : String(cause), !inline);
+      error = new TextureFetchError(cause instanceof Error ? cause.message : String(cause), !inline);
     }
-    const delay = delays[attempt];
-    if (delay !== undefined) {
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
+    if (!error.transient || attempt >= retryDelays.length) throw error;
+    await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
   }
-  throw lastError instanceof TextureFetchError
-    ? lastError
-    : new TextureFetchError(String(lastError), !inline);
 }
 
 // One console warning per ref for the whole session, not one per composite.
@@ -194,11 +155,11 @@ const reportedMissing = new Set<string>();
  * and their browsers drop WebGL once a tab grows too large, so touch-only devices
  * are capped at 128 MiB.
  */
-export function textureCacheBudgetBytes(hints: TextureCacheBudgetHints = {}): number {
+export function textureCacheBudgetBytes({ maxTextureSize }: { maxTextureSize?: number } = {}): number {
+  // Only soft hints: Safari and test runners leave some of them out.
   const nav = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
-  const memory = hints.deviceMemory ?? nav?.deviceMemory;
-  const cores = hints.hardwareConcurrency ?? nav?.hardwareConcurrency;
-  const touchOnly = hints.touchOnly ?? TOUCH_ONLY_DEVICE;
+  const memory = nav?.deviceMemory;
+  const cores = nav?.hardwareConcurrency;
   let budgetMiB = 256;
 
   if (Number.isFinite(memory)) {
@@ -217,12 +178,12 @@ export function textureCacheBudgetBytes(hints: TextureCacheBudgetHints = {}): nu
 
   // maxTextureSize is not VRAM, but 2048/4096 limits are a useful guardrail
   // for integrated and mobile adapters. Do not reduce 8192+ desktop GPUs.
-  if (Number.isFinite(hints.maxTextureSize)) {
-    if (hints.maxTextureSize! <= 2048) budgetMiB = Math.min(budgetMiB, 96);
-    else if (hints.maxTextureSize! <= 4096) budgetMiB = Math.min(budgetMiB, 160);
+  if (Number.isFinite(maxTextureSize)) {
+    if (maxTextureSize! <= 2048) budgetMiB = Math.min(budgetMiB, 96);
+    else if (maxTextureSize! <= 4096) budgetMiB = Math.min(budgetMiB, 160);
   }
 
-  if (touchOnly) budgetMiB = Math.min(budgetMiB, 128);
+  if (TOUCH_ONLY_DEVICE) budgetMiB = Math.min(budgetMiB, 128);
 
   return budgetMiB * MIB;
 }
@@ -263,7 +224,7 @@ export class TextureCache {
   private smallUrl: ((url: string, size: number) => string | null) | undefined;
   private gameUrl: ((url: string) => string | null) | undefined;
 
-  constructor(resolve: TextureResolver, budgetBytes = textureCacheBudgetBytes(), metadata: Record<string, TextureMetadata> = {}, metadataResolver?: (ref: string) => Partial<TextureMetadata> | undefined, maxAnisotropy = 1, renderer: THREE.WebGLRenderer | null = null, onTransientError?: (ref: string, cause: unknown) => void, smallUrl?: (url: string, size: number) => string | null, gameUrl?: (url: string) => string | null) {
+  constructor(resolve: TextureResolver, budgetBytes: number, metadata: Record<string, TextureMetadata> = {}, metadataResolver?: (ref: string) => Partial<TextureMetadata> | undefined, maxAnisotropy = 1, renderer: THREE.WebGLRenderer | null = null, onTransientError?: (ref: string, cause: unknown) => void, smallUrl?: (url: string, size: number) => string | null, gameUrl?: (url: string) => string | null) {
     this.renderer = renderer;
     this.resolve = resolve;
     this.budget = budgetBytes;
@@ -278,7 +239,7 @@ export class TextureCache {
   }
 
   keyFor(ref: string, opts: LoadOpts = {}): string {
-    return `${opts.nearest ? 'n:' : ''}${ref}${opts.parts ? `@${opts.parts}` : ''}`;
+    return `${ref}${opts.parts ? `@${opts.parts}` : ''}`;
   }
 
   /**
@@ -321,7 +282,7 @@ export class TextureCache {
     for (const [k, entry] of this.cache) {
       if (total <= this.budget) break;
       // Skip entries still loading a full texture, and ones with nothing decoded yet to free.
-      if (this.pinned.has(k) || !entry.bytes || (entry.fullStarted && !entry.settled) || (entry.failed && !entry.transientFailure)) continue;
+      if (this.pinned.has(k) || !entry.bytes || (entry.promise && !entry.settled) || (entry.failed && !entry.transientFailure)) continue;
       this.cache.delete(k);
       total -= entry.bytes;
       this.discard(entry, true);
@@ -351,10 +312,10 @@ export class TextureCache {
    * ready-made small file where there is one, else straight from the full file. It
    * does not start the full texture; once that is up, it is returned instead.
    */
-  loadTier(ref: string, size: number, opts: LoadOpts = {}): Promise<THREE.Texture> {
-    const entry = this.entryFor(ref, opts);
+  loadTier(ref: string, size: number): Promise<THREE.Texture> {
+    const entry = this.entryFor(ref);
     const renderer = this.renderer;
-    if (!renderer || !ref || !this.decodesBitmaps || entry.settled) return this.load(ref, opts);
+    if (!renderer || !ref || !this.decodesBitmaps || entry.settled) return this.load(ref);
     const existing = entry.tiers.get(size);
     if (existing) return existing;
     const tier = (async () => {
@@ -363,61 +324,52 @@ export class TextureCache {
       const decode = (file: Blob) => createImageBitmap(file, {
         resizeWidth: size,
         resizeHeight: size,
-        // Group maps hold region ids, which must not blend into each other.
-        resizeQuality: opts.nearest ? 'pixelated' : 'medium',
+        resizeQuality: 'medium',
         imageOrientation: 'none',
         premultiplyAlpha: 'none',
         colorSpaceConversion: 'none',
       });
-      // The small file decodes to the same pixels as shrinking the full one here (see
-      // tools/build/small-textures.mjs). Region ids are picked, not averaged, so they need the full file.
-      const smallUrl = entry.file || opts.nearest ? null : this.smallUrl?.(await this.resolve(ref), size);
+      // The small file decodes to the same pixels as shrinking the full one here (see tools/build/small-textures.mjs).
+      const url = await this.resolve(ref);
+      const smallUrl = entry.file ? null : this.smallUrl?.(url, size);
       const small = await (smallUrl
-        ? fetchTextureBlob(smallUrl).then(decode).catch(() => this.fileFor(entry, ref).then(decode))
-        : this.fileFor(entry, ref).then(decode));
+        ? fetchTextureBlob(smallUrl).then(decode).catch(() => this.fileFor(entry, url).then(decode))
+        : this.fileFor(entry, url).then(decode));
       entry.tierBitmaps.push(small);
       const texture = new THREE.Texture(small);
-      this.configure(texture, ref, opts);
+      this.configure(texture, ref);
       entry.bytes += textureBytes(texture);
       if (Math.max(small.width, small.height) > STREAM_MIN_SIZE) return streamTexture(renderer, texture, small);
       // Small copies upload at once; queueing them behind other work costs far more.
       renderer.initTexture(texture);
       return texture;
-    })().catch(() => this.load(ref, opts));
+    })().catch(() => this.load(ref));
     entry.tiers.set(size, tier);
     return tier;
   }
 
   // Sampling state for a decoded source. All textures are sampled RAW; see load().
-  private configure(tex: THREE.Texture, ref: string, opts: LoadOpts) {
+  private configure(tex: THREE.Texture, ref: string) {
     tex.colorSpace = THREE.NoColorSpace;
     // CRITICAL orientation contract: composites are sampled by glTF UVs, with v=0 at
     // the image top. TextureLoader's default flipY=true would mirror the whole
     // composite on the weapon, so every source uploads unflipped.
     tex.flipY = false;
     const meta = { ...this.metadata[ref], ...this.metadataResolver?.(ref) };
-    tex.wrapS = meta?.clampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-    tex.wrapT = meta?.clampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-    if (opts.nearest) {
-      tex.magFilter = THREE.NearestFilter;
-      tex.minFilter = THREE.NearestFilter;
-      tex.generateMipmaps = false;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-    } else {
-      tex.magFilter = meta?.pointSample ? THREE.NearestFilter : THREE.LinearFilter;
-      tex.generateMipmaps = !(meta?.noMip || meta?.noLod);
-      tex.minFilter = !tex.generateMipmaps
-        ? tex.magFilter
-        : meta?.pointSample ? THREE.NearestMipmapNearestFilter
-          : meta?.trilinear || meta?.anisotropic ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter;
-      if (meta?.anisotropic) tex.anisotropy = this.maxAnisotropy;
-    }
+    tex.wrapS = meta.clampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    tex.wrapT = meta.clampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    tex.magFilter = meta.pointSample ? THREE.NearestFilter : THREE.LinearFilter;
+    tex.generateMipmaps = !(meta.noMip || meta.noLod);
+    tex.minFilter = !tex.generateMipmaps
+      ? tex.magFilter
+      : meta.pointSample ? THREE.NearestMipmapNearestFilter
+        : meta.trilinear || meta.anisotropic ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter;
+    if (meta.anisotropic) tex.anisotropy = this.maxAnisotropy;
     tex.needsUpdate = true;
   }
 
   /** The cache entry for a source; LRU-touched. */
-  private entryFor(ref: string, opts: LoadOpts): Entry {
+  private entryFor(ref: string, opts: LoadOpts = {}): Entry {
     const key = this.keyFor(ref, opts);
     this.dropTransientFailure(key);
     const existing = this.cache.get(key);
@@ -428,7 +380,6 @@ export class TextureCache {
       return existing;
     }
     const entry: Entry = {
-      fullStarted: false,
       bytes: 0,
       settled: false,
       failed: false,
@@ -440,26 +391,24 @@ export class TextureCache {
     return entry;
   }
 
-  private fileFor(entry: Entry, ref: string): Promise<Blob> {
-    entry.file ??= Promise.resolve(this.resolve(ref)).then((url) => fetchTextureBlob(url));
-    return entry.file;
+  private fileFor(entry: Entry, url: string): Promise<Blob> {
+    return entry.file ??= fetchTextureBlob(url);
   }
 
   load(ref: string, opts: LoadOpts = {}): Promise<THREE.Texture> {
     const entry = this.entryFor(ref, opts);
     if (entry.promise) return entry.promise;
-    entry.fullStarted = true;
     entry.promise = opts.parts
-      ? this.loadGameTexture(entry, ref, opts, opts.parts).catch((cause) => {
+      ? this.loadGameTexture(entry, ref, opts.parts).catch((cause) => {
         // Expected for a few textures that are not DXT in the game, and for imported ones that replace the game's.
         if (!(cause instanceof TextureFetchError)) console.warn(`[warpaint-viewer] could not use the game texture for ${ref}`, cause);
-        return this.loadImage(entry, ref, opts);
+        return this.loadImage(entry, ref);
       })
-      : this.loadImage(entry, ref, opts);
+      : this.loadImage(entry, ref);
     return entry.promise;
   }
 
-  private async loadGameTexture(entry: Entry, ref: string, opts: LoadOpts, parts: string): Promise<THREE.Texture> {
+  private async loadGameTexture(entry: Entry, ref: string, parts: string): Promise<THREE.Texture> {
     const renderer = this.renderer;
     const base = this.gameUrl?.(await this.resolve(ref));
     if (!renderer || !base) throw new TextureFetchError('No game texture.', false);
@@ -468,7 +417,7 @@ export class TextureCache {
     const { dxt, levels } = await unpackGameTexture(files);
     const [{ width, height }] = levels;
     const texture = new THREE.CompressedTexture(levels, width, height, dxt === 5 ? THREE.RGBA_S3TC_DXT5_Format : THREE.RGB_S3TC_DXT1_Format);
-    this.configure(texture, ref, opts);
+    this.configure(texture, ref);
     texture.generateMipmaps = false;
     await queueUpload(() => renderer.initTexture(texture), Math.max(width, height));
     entry.settled = true;
@@ -477,66 +426,58 @@ export class TextureCache {
     return texture;
   }
 
-  private loadImage(entry: Entry, ref: string, opts: LoadOpts): Promise<THREE.Texture> {
-    const resolvedUrl = Promise.resolve(ref ? this.resolve(ref) : '');
-    // An empty ref is a stage with no texture picked yet: it stays white, with no fetch or warning.
-    const file = ref && this.decodesBitmaps ? this.fileFor(entry, ref) : undefined;
-    const decoded = resolvedUrl.then((url) => new Promise<THREE.Texture>((resolve) => {
-      const onLoad = (tex: THREE.Texture) => {
-        this.configure(tex, ref, opts);
-        entry.bytes += textureBytes(tex);
-        resolve(tex);
-      };
-      const onError = (cause?: unknown) => {
-        const isTransient = cause instanceof TextureFetchError && cause.transient;
-        entry.settled = true;
-        entry.failed = true;
-        entry.transientFailure = isTransient;
-        // A texture the import names but never shipped must not sink the composite. Stand
-        // in white, the neutral element of multiply chains, so the rest of the paint draws.
-        if (isTransient) {
-          console.warn(`[warpaint-viewer] failed to load texture, substituting white: ${ref} (${url})`, cause);
-          this.onTransientError?.(ref, cause);
-        } else if (ref && !reportedMissing.has(ref)) {
-          reportedMissing.add(ref);
-          console.warn(`[warpaint-viewer] missing texture, substituting white: ${ref} (${url})`);
-        }
-        const placeholder = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
-        placeholder.colorSpace = THREE.NoColorSpace;
-        placeholder.needsUpdate = true;
-        entry.bytes += 4;
-        resolve(placeholder);
-      };
-      if (!ref) {
-        onError();
-      } else if (file) {
-        // Decoded off the main thread, raw.
-        file
-          .then((blob) => createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
-          .then((bitmap) => {
-            entry.bitmap = bitmap;
-            onLoad(new THREE.Texture(bitmap));
-          }, onError);
-      } else {
-        this.fallbackLoader.load(url, onLoad, undefined, (err) => onError(new TextureFetchError(String(err), true)));
-      }
-    }));
-    return decoded.then((tex) => {
-      const image = tex.image;
+  private async loadImage(entry: Entry, ref: string): Promise<THREE.Texture> {
+    try {
+      const source = await this.decodeImage(entry, ref);
+      entry.bytes += textureBytes(source);
+      const { bitmap } = entry;
       // Large bitmaps stream up in strips; small ones upload whole on first use.
-      return this.renderer && isBitmap(image) && Math.max(image.width, image.height) > STREAM_MIN_SIZE
-        ? streamTexture(this.renderer, tex, image)
-        : tex;
-    }).then((tex) => {
+      const texture = this.renderer && bitmap && Math.max(bitmap.width, bitmap.height) > STREAM_MIN_SIZE
+        ? await streamTexture(this.renderer, source, bitmap)
+        : source;
       entry.settled = true;
       entry.file = undefined;
       this.evictIfNeeded();
-      return tex;
-    }, (cause: unknown) => {
+      return texture;
+    } catch (cause) {
       entry.settled = true;
       entry.failed = true;
       throw cause;
-    });
+    }
+  }
+
+  /**
+   * The shipped image, or white where there is none: a texture the import names but never shipped must not
+   * sink the composite, and white is the neutral element of multiply chains, so the rest of the paint draws.
+   */
+  private async decodeImage(entry: Entry, ref: string): Promise<THREE.Texture> {
+    // An empty ref is a stage with no texture picked yet: it stays white, with no fetch or warning.
+    if (ref) {
+      const url = await this.resolve(ref);
+      try {
+        let texture: THREE.Texture;
+        if (this.decodesBitmaps) {
+          const file = await this.fileFor(entry, url);
+          entry.bitmap = await createImageBitmap(file, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+          texture = new THREE.Texture(entry.bitmap);
+        } else {
+          texture = await this.fallbackLoader.loadAsync(url);
+        }
+        this.configure(texture, ref);
+        return texture;
+      } catch (cause) {
+        if (cause instanceof TextureFetchError && cause.transient) {
+          entry.transientFailure = true;
+          console.warn(`[warpaint-viewer] failed to load texture, substituting white: ${ref} (${url})`, cause);
+          this.onTransientError?.(ref, cause);
+        } else if (!reportedMissing.has(ref)) {
+          reportedMissing.add(ref);
+          console.warn(`[warpaint-viewer] missing texture, substituting white: ${ref} (${url})`);
+        }
+      }
+    }
+    entry.failed = true;
+    return solidTexture(255, 255, 255, 255);
   }
 
   dispose() {

@@ -81,10 +81,4 @@ cycleButton.onclick = () => {
   };
   cycleTimer = window.setTimeout(advance, 350);
 };
-const onVisibilityChange = () => { if (document.hidden) stop(); };
-document.addEventListener('visibilitychange', onVisibilityChange);
-import.meta.hot?.dispose(() => {
-  stop();
-  document.removeEventListener('visibilitychange', onVisibilityChange);
-  panel.remove();
-});
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });

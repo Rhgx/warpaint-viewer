@@ -132,7 +132,7 @@ export function invertAffine3x4(m) {
 }
 
 // Apply a row-major 3x4 affine matrix to a point.
-export function applyMat3x4(m, v) {
+function applyMat3x4(m, v) {
   return [
     m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + m[3],
     m[4] * v[0] + m[5] * v[1] + m[6] * v[2] + m[7],

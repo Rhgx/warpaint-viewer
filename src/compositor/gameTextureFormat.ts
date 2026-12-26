@@ -10,16 +10,7 @@ export interface GameTexture {
 }
 
 const HEADER_BYTES = 8;
-let decoder: Promise<ZSTDDecoder> | null = null;
-
-function loadDecoder(): Promise<ZSTDDecoder> {
-  decoder ??= (async () => {
-    const zstd = new ZSTDDecoder();
-    await zstd.init();
-    return zstd;
-  })();
-  return decoder;
-}
+const zstd = new ZSTDDecoder();
 
 function joinBlocks(planes: Uint32Array, blocks: number, dxt: 1 | 5): Uint8Array<ArrayBuffer> {
   const out = new Uint32Array(planes.length);
@@ -39,7 +30,7 @@ function joinBlocks(planes: Uint32Array, blocks: number, dxt: 1 | 5): Uint8Array
 }
 
 export async function decodeGameTextureParts(parts: readonly ArrayBuffer[]): Promise<GameTexture> {
-  const zstd = await loadDecoder();
+  await zstd.init();
   const texture: GameTexture = { dxt: 1, levels: [] };
   for (const part of parts) {
     const bytes = zstd.decode(new Uint8Array(part));

@@ -10,7 +10,7 @@ afterEach(() => {
 /** Decodes every URL into its own fake bitmap, the way ImageBitmapLoader does with THREE.Cache off. */
 function stubBitmapDecoding() {
   const bitmaps = new Map<string, { width: number; height: number; close: ReturnType<typeof vi.fn> }>();
-  vi.stubGlobal('fetch', async (url: string) => ({ blob: async () => new Blob([url]) }));
+  vi.stubGlobal('fetch', async (url: string) => ({ ok: true, blob: async () => new Blob([url]) }));
   vi.stubGlobal('createImageBitmap', async (blob: Blob) => {
     const bitmap = { width: 4, height: 4, close: vi.fn() };
     bitmaps.set(await blob.text(), bitmap);

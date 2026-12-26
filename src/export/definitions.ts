@@ -18,7 +18,7 @@ import type { SpliceMode } from './protoWrite';
 import type { ExportExtraFile } from './bundle';
 
 /** Where the game reads a mod's definitions from. */
-export const PACK_PROTO_DEFS_PATH = 'scripts/protodefs/proto_defs.vpd';
+const PACK_PROTO_DEFS_PATH = 'scripts/protodefs/proto_defs.vpd';
 
 export interface DefinitionsBuildOptions {
   /** A complete proto_defs container to splice into. */
