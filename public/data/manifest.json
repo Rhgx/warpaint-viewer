@@ -12017,32 +12017,32 @@
     ]
    },
    "material": {
-    "phongExponent": null,
-    "phongBoost": 1,
+    "phongExponent": 15,
+    "phongBoost": 3,
     "envmapTint": [
      0,
      0,
      0
     ],
     "normalMap": null,
-    "phong": false,
+    "phong": true,
     "phongExponentFactor": null,
     "phongExponentTexture": null,
-    "lightwarpTexture": null,
-    "baseMapAlphaPhongMask": false,
+    "lightwarpTexture": "textures/models/lightwarps/weapon_lightwarp.webp",
+    "halfLambert": true,
+    "baseMapAlphaPhongMask": true,
     "baseMapAlphaEnvmapMask": false,
-    "halfLambert": false,
     "normalMapAlphaEnvmapMask": false,
     "phongAlbedoTint": false,
     "phongTint": null,
     "phongFresnelRanges": [
-     0,
+     1.5,
      0.5,
-     1
+     3
     ],
-    "rimLight": false,
-    "rimLightExponent": 4,
-    "rimLightBoost": 1,
+    "rimLight": true,
+    "rimLightExponent": 20,
+    "rimLightBoost": 0.5,
     "rimMask": false
    }
   },
@@ -12810,8 +12810,8 @@
    "key": "c_powerjack",
    "name": "Powerjack",
    "model": "models/c_powerjack.glb",
-   "compositeWidth": 2048,
-   "compositeHeight": 2048,
+   "compositeWidth": 1024,
+   "compositeHeight": 1024,
    "icon": "icons/weapons/c_powerjack.webp",
    "iconCamera": {
     "position": [
@@ -12831,32 +12831,32 @@
     ]
    },
    "material": {
-    "phongExponent": null,
-    "phongBoost": 1,
+    "phongExponent": 15,
+    "phongBoost": 5,
     "envmapTint": [
      0,
      0,
      0
     ],
     "normalMap": null,
-    "phong": false,
+    "phong": true,
     "phongExponentFactor": null,
     "phongExponentTexture": null,
-    "lightwarpTexture": null,
-    "baseMapAlphaPhongMask": false,
+    "lightwarpTexture": "textures/models/lightwarps/weapon_lightwarp.webp",
+    "halfLambert": true,
+    "baseMapAlphaPhongMask": true,
     "baseMapAlphaEnvmapMask": false,
-    "halfLambert": false,
     "normalMapAlphaEnvmapMask": false,
     "phongAlbedoTint": false,
     "phongTint": null,
     "phongFresnelRanges": [
-     0,
+     1.5,
      0.5,
-     1
+     3
     ],
-    "rimLight": false,
-    "rimLightExponent": 4,
-    "rimLightBoost": 1,
+    "rimLight": true,
+    "rimLightExponent": 20,
+    "rimLightBoost": 0.5,
     "rimMask": false
    }
   },
