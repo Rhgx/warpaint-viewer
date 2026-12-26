@@ -30,35 +30,27 @@ export const CONTAINER_KINDS: ReadonlySet<OperationGraphNodeKind> = new Set<Oper
   'apply_sticker',
 ]);
 
-export function clone<T>(value: T): T {
-  return structuredClone(value);
-}
-
 function pathId(path: OperationGraphPath): string {
   return `operation-node:${path.map((segment) => (
     typeof segment === 'number' ? `#${segment}` : encodeURIComponent(segment)
   )).join('/')}`;
 }
 
-function stageKindOf(node: OperationNodeMsg): { kind: OperationGraphNodeKind; stageCount: number } {
-  if (node.operation_template !== undefined) return { kind: 'operation_template', stageCount: 0 };
-  const stage = node.stage;
-  if (!stage || typeof stage !== 'object') return { kind: 'invalid', stageCount: 0 };
-  const present = STAGE_KINDS.filter((kind) => stage[kind] !== undefined);
-  if (present.length === 1) return { kind: present[0], stageCount: 1 };
-  if (present.length > 1) return { kind: present[0] ?? 'invalid', stageCount: present.length };
-  return { kind: 'invalid', stageCount: 0 };
+type ContainerKind = Extract<OperationStageKind, 'combine_add' | 'combine_multiply' | 'combine_lerp' | 'apply_sticker'>;
+
+function isContainerKind(kind: OperationGraphNodeKind): kind is ContainerKind {
+  return CONTAINER_KINDS.has(kind);
 }
 
-function nestedNodesOf(node: OperationNodeMsg, kind: OperationGraphNodeKind): Many<OperationNodeMsg> | undefined {
-  if (!node.stage) return undefined;
-  switch (kind) {
-    case 'combine_add': return node.stage.combine_add?.operation_node;
-    case 'combine_multiply': return node.stage.combine_multiply?.operation_node;
-    case 'combine_lerp': return node.stage.combine_lerp?.operation_node;
-    case 'apply_sticker': return node.stage.apply_sticker?.operation_node;
-    default: return undefined;
-  }
+export function operationGraphNodeKind(node: OperationNodeMsg): OperationGraphNodeKind {
+  if (node.operation_template !== undefined) return 'operation_template';
+  const stage = node.stage;
+  if (!stage || typeof stage !== 'object') return 'invalid';
+  return STAGE_KINDS.find((kind) => stage[kind] !== undefined) ?? 'invalid';
+}
+
+function nestedNodesOf(node: OperationNodeMsg, kind: OperationGraphNodeKind): Many<OperationNodeMsg> {
+  return isContainerKind(kind) ? node.stage?.[kind]?.operation_node : undefined;
 }
 
 export function outputTypeOf(kind: OperationGraphNodeKind): OperationPortType {
@@ -75,7 +67,7 @@ export function outputTypeOf(kind: OperationGraphNodeKind): OperationPortType {
   }
 }
 
-export function operationGraphPort(id: string, label: string, index: number, type: OperationPortType, required = true, variadic = false): OperationGraphPort {
+function operationGraphPort(id: string, label: string, index: number, type: OperationPortType, required = true, variadic = false): OperationGraphPort {
   return { id, label, index, type, required, ...(variadic ? { variadic: true } : {}) };
 }
 
@@ -115,7 +107,7 @@ export function inputPortsFor(kind: OperationGraphNodeKind, childCount: number):
   }
 }
 
-function labelFor(kind: OperationGraphNodeKind, raw: OperationNodeMsg): string {
+export function labelFor(kind: OperationGraphNodeKind, raw: OperationNodeMsg): string {
   switch (kind) {
     case 'texture_lookup': return 'Texture Lookup';
     case 'select': return 'Select Groups';
@@ -132,38 +124,28 @@ function labelFor(kind: OperationGraphNodeKind, raw: OperationNodeMsg): string {
   }
 }
 
-export function edgeId(source: string, target: string, inputIndex: number): string {
-  return `operation-edge:${source}->${target}:${inputIndex}`;
+export function makeEdge(source: string, target: string, inputIndex: number, type: OperationPortType): OperationGraphEdge {
+  return {
+    id: `operation-edge:${source}->${target}:${inputIndex}`,
+    source,
+    target,
+    sourceHandle: 'output',
+    targetHandle: `input-${inputIndex}`,
+    inputIndex,
+    type,
+  };
 }
 
-function setNestedNodes(node: OperationNodeMsg, kind: OperationGraphNodeKind, children: Many<OperationNodeMsg>): void {
-  if (!node.stage) throw new Error(`Cannot serialize ${kind} node without an authored stage.`);
-  switch (kind) {
-    case 'combine_add':
-      if (!node.stage.combine_add) throw new Error('Cannot serialize a combine_add node without its authored stage.');
-      node.stage.combine_add.operation_node = children;
-      return;
-    case 'combine_multiply':
-      if (!node.stage.combine_multiply) throw new Error('Cannot serialize a combine_multiply node without its authored stage.');
-      node.stage.combine_multiply.operation_node = children;
-      return;
-    case 'combine_lerp':
-      if (!node.stage.combine_lerp) throw new Error('Cannot serialize a combine_lerp node without its authored stage.');
-      node.stage.combine_lerp.operation_node = children;
-      return;
-    case 'apply_sticker':
-      if (!node.stage.apply_sticker) throw new Error('Cannot serialize an apply_sticker node without its authored stage.');
-      node.stage.apply_sticker.operation_node = children;
-      return;
-    default:
-      return;
-  }
+function setNestedNodes(node: OperationNodeMsg, kind: ContainerKind, children: Many<OperationNodeMsg>): void {
+  const stage = node.stage?.[kind];
+  if (!stage) throw new Error(`Cannot serialize a ${kind} node without its authored stage.`);
+  stage.operation_node = children;
 }
 
 function childrenWithShape(children: readonly OperationNodeMsg[], shape: ManyShape): Many<OperationNodeMsg> {
   if (children.length === 0) return shape === 'array' ? [] : undefined;
-  if (children.length === 1 && shape !== 'array') return clone(children[0]);
-  return children.map((child) => clone(child));
+  if (children.length === 1 && shape !== 'array') return structuredClone(children[0]);
+  return children.map((child) => structuredClone(child));
 }
 
 function rootsFromEdges(graph: OperationGraph): readonly string[] {
@@ -182,69 +164,50 @@ export function operationNodesToGraph(
   options: OperationGraphBuildOptions = {},
 ): OperationGraph {
   const rootShape = manyShape(rootNodes);
-  const outputId = options.outputId ?? 'operation-output';
+  const outputId = 'operation-output';
   const pathPrefix = options.pathPrefix ?? [];
   const nodes: OperationGraphNode[] = [];
   const edges: OperationGraphEdge[] = [];
   const roots: string[] = [];
 
-  const visit = (rawInput: OperationNodeMsg, index: number, parentCollectionPath: OperationGraphPath): string => {
-    const raw = clone(rawInput);
+  const visit = (rawInput: OperationNodeMsg, index: number, parentCollectionPath: OperationGraphPath): OperationGraphNode => {
+    const raw = structuredClone(rawInput);
     const path: OperationGraphPath = [...parentCollectionPath, index];
     const id = pathId(path);
-    const info = stageKindOf(raw);
-    const nested = nestedNodesOf(raw, info.kind);
+    const kind = operationGraphNodeKind(raw);
+    const nested = nestedNodesOf(raw, kind);
     const nestedList = many(nested);
     const nodeIndex = nodes.length;
-    nodes.push({
+    const node: OperationGraphNode = {
       id,
-      kind: info.kind,
-      label: labelFor(info.kind, raw),
+      kind,
+      label: labelFor(kind, raw),
       raw,
       sourcePath: path,
-      outputType: outputTypeOf(info.kind),
-      inputPorts: inputPortsFor(info.kind, nestedList.length),
-      locked: info.kind === 'operation_template',
+      outputType: outputTypeOf(kind),
+      inputPorts: inputPortsFor(kind, nestedList.length),
+      locked: kind === 'operation_template',
       children: [],
-      ...(CONTAINER_KINDS.has(info.kind) ? { childrenShape: manyShape(nested) } : {}),
-      ...(info.kind === 'operation_template' ? { lockedSnapshot: clone(raw) } : {}),
-    });
+      ...(CONTAINER_KINDS.has(kind) ? { childrenShape: manyShape(nested) } : {}),
+    };
+    nodes.push(node);
 
     const childIds: string[] = [];
-    const childCollectionPath: OperationGraphPath = [...path, 'stage', info.kind, 'operation_node'];
+    const childCollectionPath: OperationGraphPath = [...path, 'stage', kind, 'operation_node'];
     nestedList.forEach((child, childIndex) => {
-      const childId = visit(child, childIndex, childCollectionPath);
-      childIds.push(childId);
-      const childNode = nodes.find((candidate) => candidate.id === childId);
-      const sourceType = childNode?.outputType ?? 'unknown';
-      edges.push({
-        id: edgeId(childId, id, childIndex),
-        source: childId,
-        target: id,
-        sourceHandle: 'output',
-        targetHandle: `input-${childIndex}`,
-        inputIndex: childIndex,
-        type: sourceType,
-      });
+      const childNode = visit(child, childIndex, childCollectionPath);
+      childIds.push(childNode.id);
+      edges.push(makeEdge(childNode.id, id, childIndex, childNode.outputType));
     });
-    nodes[nodeIndex] = { ...nodes[nodeIndex], children: childIds };
-    return id;
+    nodes[nodeIndex] = { ...node, children: childIds };
+    return node;
   };
 
   const rootCollectionPath: OperationGraphPath = [...pathPrefix, 'operation_node'];
   many(rootNodes).forEach((root, index) => {
-    const rootId = visit(root, index, rootCollectionPath);
-    roots.push(rootId);
-    const rootNode = nodes.find((candidate) => candidate.id === rootId);
-    edges.push({
-      id: edgeId(rootId, outputId, index),
-      source: rootId,
-      target: outputId,
-      sourceHandle: 'output',
-      targetHandle: `input-${index}`,
-      inputIndex: index,
-      type: rootNode?.outputType ?? 'unknown',
-    });
+    const rootNode = visit(root, index, rootCollectionPath);
+    roots.push(rootNode.id);
+    edges.push(makeEdge(rootNode.id, outputId, index, rootNode.outputType));
   });
 
   const outputRaw: OperationNodeMsg = {};
@@ -266,7 +229,7 @@ export function operationNodesToGraph(
     roots,
     outputId,
     rootShape,
-    ...(options.operationSnapshot ? { operationSnapshot: clone(options.operationSnapshot) } : {}),
+    ...(options.operationSnapshot ? { operationSnapshot: structuredClone(options.operationSnapshot) } : {}),
   };
 }
 
@@ -281,20 +244,19 @@ function nodeMap(graph: OperationGraph): Map<string, OperationGraphNode> {
 
 function incomingEdges(graph: OperationGraph, target: string): readonly OperationGraphEdge[] {
   return graph.edges
-    .filter((edge) => edge.target === target && edge.target !== graph.outputId)
+    .filter((edge) => edge.target === target)
     .sort((a, b) => a.inputIndex - b.inputIndex || a.id.localeCompare(b.id));
 }
 
 function serializeNode(graph: OperationGraph, nodes: Map<string, OperationGraphNode>, nodeId: string, active: Set<string>): OperationNodeMsg {
   const node = nodes.get(nodeId);
   if (!node || node.kind === 'output') throw new Error(`Cannot serialize missing authored node ${nodeId}.`);
-  if (!node.raw) throw new Error(`Cannot serialize authored node ${nodeId} without its raw message.`);
   if (active.has(nodeId)) throw new Error(`Cannot serialize cyclic operation graph at ${nodeId}.`);
   active.add(nodeId);
 
-  const raw = clone(node.raw);
+  const raw = structuredClone(node.raw);
   const children = incomingEdges(graph, nodeId).map((edge) => serializeNode(graph, nodes, edge.source, active));
-  if (CONTAINER_KINDS.has(node.kind)) {
+  if (isContainerKind(node.kind)) {
     setNestedNodes(raw, node.kind, childrenWithShape(children, node.childrenShape ?? 'array'));
   } else if (children.length > 0) {
     throw new Error(`Node ${nodeId} of kind ${node.kind} cannot own child nodes.`);
@@ -315,22 +277,15 @@ export function graphToOperationNodes(graph: OperationGraph): Many<OperationNode
 export function graphToOperation(graph: OperationGraph): OperationMsg {
   const source = graph.operationSnapshot;
   if (!source) throw new Error('graphToOperation requires an OperationMsg or a graph built from one.');
-  const operation = clone(source);
+  const operation = structuredClone(source);
   operation.operation_node = graphToOperationNodes(graph);
   return operation;
 }
 
-/** Find an authored node without exposing the graph's internal storage. */
 export function findOperationGraphNode(graph: OperationGraph, nodeId: string): OperationGraphNode | undefined {
   return graph.nodes.find((node) => node.id === nodeId);
 }
 
-/** Return the ordered children of one node according to its graph edges. */
 export function operationGraphChildren(graph: OperationGraph, nodeId: string): readonly string[] {
   return incomingEdges(graph, nodeId).map((edge) => edge.source);
-}
-
-/** Utility for clients creating a new authored node from a raw message. */
-export function operationGraphNodeKind(raw: OperationNodeMsg): OperationGraphNodeKind {
-  return stageKindOf(raw).kind;
 }

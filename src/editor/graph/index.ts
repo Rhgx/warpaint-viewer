@@ -6,5 +6,5 @@ export * from './editing/nodes';
 export * from './editing/connections';
 export * from './editing/subtrees';
 export * from './editing/parameters';
-export type { OperationGraphEditResult } from './editing/core';
+export { portAt, type OperationGraphEditResult } from './editing/core';
 export * from './previews';

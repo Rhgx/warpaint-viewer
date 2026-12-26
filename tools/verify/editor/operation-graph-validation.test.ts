@@ -76,19 +76,6 @@ test('still rejects malformed connection indexes and arity', () => {
   assert.ok(shortValidation.diagnostics.some((diagnostic) => diagnostic.code === 'invalid-arity'));
 });
 
-test('rejects modified opaque operation-template references', () => {
-  const graph = operationToGraph({
-    header: { defindex: 1 },
-    operation_node: { operation_template: { defindex: 77 } },
-  });
-  const template = graph.nodes.find((node) => node.kind === 'operation_template');
-  assert.ok(template?.raw?.operation_template);
-  template.raw.operation_template.defindex = 78;
-  const validation = validateOperationGraph(graph);
-  assert.equal(validation.valid, false);
-  assert.ok(validation.diagnostics.some((diagnostic) => diagnostic.code === 'locked-reference-modified'));
-});
-
 test('reports missing roots and disconnected authored nodes', () => {
   const graph = operationToGraph({
     header: { defindex: 1 },

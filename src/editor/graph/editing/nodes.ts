@@ -2,14 +2,14 @@ import type { OperationNodeMsg, OperationStageMsg } from '../../../protodefs/mes
 import type { OperationGraph, OperationGraphNode, OperationGraphPath, OperationStageKind } from '../types';
 import {
   CONTAINER_KINDS,
-  clone,
   inputPortsFor as portsFor,
+  labelFor,
   operationGraphNodeKind as rawOperationGraphNodeKind,
   outputTypeOf,
 } from '../operationGraph';
 import {
   diagnosticResult,
-  immutableGraph,
+  editSuccess,
   mutableGraph,
   uniqueId,
   type MutableGraph,
@@ -26,17 +26,6 @@ export interface CreateOperationGraphNodeOptions {
 
 export interface CreatedOperationGraphNode {
   readonly nodeId: string;
-}
-
-function labelFor(kind: OperationStageKind): string {
-  switch (kind) {
-    case 'texture_lookup': return 'Texture Lookup';
-    case 'select': return 'Select Groups';
-    case 'combine_add': return 'Add Textures';
-    case 'combine_multiply': return 'Multiply Textures';
-    case 'combine_lerp': return 'Blend Textures';
-    case 'apply_sticker': return 'Apply Sticker';
-  }
 }
 
 function defaultRaw(kind: OperationStageKind): OperationNodeMsg {
@@ -66,7 +55,7 @@ function nodeFromKind(
   if (options.nodeId !== undefined && !options.nodeId.trim()) {
     return { code: 'invalid-target', severity: 'error', message: 'A supplied node ID must not be empty.' };
   }
-  const raw = options.raw ? clone(options.raw) : defaultRaw(kind);
+  const raw = options.raw ? structuredClone(options.raw) : defaultRaw(kind);
   if (rawOperationGraphNodeKind(raw) !== kind) {
     return { code: 'unsupported-kind', severity: 'error', message: `The supplied raw node is not a ${kind} operation.` };
   }
@@ -74,7 +63,7 @@ function nodeFromKind(
   return {
     id,
     kind,
-    label: labelFor(kind),
+    label: labelFor(kind, raw),
     raw,
     sourcePath,
     outputType: outputTypeOf(kind),
@@ -95,6 +84,5 @@ export function createOperationGraphNode(
   const node = nodeFromKind(mutable, kind, options);
   if ('code' in node) return diagnosticResult(graph, node);
   mutable.nodes.push(node);
-  const next = immutableGraph(mutable);
-  return { ok: true, graph: next, value: { nodeId: node.id }, diagnostics: [] };
+  return editSuccess(mutable, { nodeId: node.id });
 }

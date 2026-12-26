@@ -1,7 +1,7 @@
 // Pure helpers that turn an OperationGraph into labels, editable parameters and React Flow connection rules.
 import type { Connection, Edge } from '@xyflow/react';
 import {
-  canConnectOperationPorts,
+  portAt,
   type OperationGraph,
   type OperationGraphNode,
   type OperationGraphNodeKind,
@@ -9,11 +9,12 @@ import {
   type OperationGraphPort,
   type OperationPortType,
 } from '../../editor/graph';
-import type {
-  CombineStageMsg,
-  StickerStageMsg,
-  TextureStageMsg,
-  VarFieldMsg,
+import {
+  many,
+  type CombineStageMsg,
+  type StickerStageMsg,
+  type TextureStageMsg,
+  type VarFieldMsg,
 } from '../../protodefs/messages';
 import {
   PARAMETER_META,
@@ -44,12 +45,7 @@ export function nodeKindLabel(kind: OperationGraphNodeKind): string {
 }
 
 export function portTypeLabel(type: OperationPortType): string {
-  switch (type) {
-    case 'texture': return 'texture';
-    case 'mask': return 'mask';
-    case 'unknown': return 'any';
-    case 'none': return 'none';
-  }
+  return type === 'unknown' ? 'any' : type;
 }
 
 export function portTypeClass(type: OperationPortType): string {
@@ -83,21 +79,8 @@ export function shortTexturePath(value: string): string {
   return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : value;
 }
 
-function adjustmentStageFor(node: OperationGraphNode): AdjustmentStage | undefined {
-  const stage = node.raw?.stage;
-  if (!stage) return undefined;
-  switch (node.kind) {
-    case 'texture_lookup': return stage.texture_lookup;
-    case 'combine_add': return stage.combine_add;
-    case 'combine_multiply': return stage.combine_multiply;
-    case 'combine_lerp': return stage.combine_lerp;
-    case 'apply_sticker': return stage.apply_sticker;
-    default: return undefined;
-  }
-}
-
 export function sourceSummary(node: OperationGraphNode): readonly { readonly label: string; readonly value: string }[] {
-  const stage = node.raw?.stage;
+  const stage = node.raw.stage;
   if (!stage) return [];
   switch (node.kind) {
     case 'texture_lookup': {
@@ -107,16 +90,14 @@ export function sourceSummary(node: OperationGraphNode): readonly { readonly lab
     }
     case 'select': {
       const groups = fieldDisplayValue(stage.select?.groups);
-      const select = stage.select?.select;
-      const count = Array.isArray(select) ? select.length : select ? 1 : 0;
+      const count = many(stage.select?.select).length;
       return [
         ...(groups ? [{ label: 'Mask', value: groups }] : []),
         { label: 'Selected', value: `${count} group${count === 1 ? '' : 's'}` },
       ];
     }
     case 'apply_sticker': {
-      const sticker = stage.apply_sticker?.sticker;
-      const count = Array.isArray(sticker) ? sticker.length : sticker ? 1 : 0;
+      const count = many(stage.apply_sticker?.sticker).length;
       return [{ label: 'Artwork', value: `${count} sticker${count === 1 ? '' : 's'}` }];
     }
     default: return [];
@@ -150,7 +131,7 @@ function commonStageParameters(stage: AdjustmentStage | undefined, includeUvTran
 }
 
 export function editableParametersFor(node: OperationGraphNode): readonly EditableParameter[] {
-  const stage = node.raw?.stage;
+  const stage = node.raw.stage;
   if (!stage) return [];
   switch (node.kind) {
     case 'texture_lookup': {
@@ -175,7 +156,6 @@ export function editableParametersFor(node: OperationGraphNode): readonly Editab
     case 'combine_multiply':
     case 'combine_lerp':
     case 'apply_sticker': {
-      const direct = adjustmentStageFor(node);
       const destination = node.kind === 'apply_sticker' && stage.apply_sticker
         ? [
           parameter('dest_tl', stage.apply_sticker.dest_tl),
@@ -183,23 +163,17 @@ export function editableParametersFor(node: OperationGraphNode): readonly Editab
           parameter('dest_bl', stage.apply_sticker.dest_bl),
         ].filter((entry) => entry.field !== undefined)
         : [];
-      return [...destination, ...commonStageParameters(direct)];
+      return [...destination, ...commonStageParameters(stage[node.kind])];
     }
     default:
       return [];
   }
 }
 
-/** Ports as the canvas offers them, including the trailing slot variadic stages grow into; must match the mutation layer's `portAt`. */
+/** Ports as the canvas offers them, including the trailing slot variadic stages grow into. */
 export function visibleInputPorts(node: OperationGraphNode): readonly OperationGraphPort[] {
-  const index = node.inputPorts.length;
-  if (node.kind === 'combine_add' || node.kind === 'combine_multiply') {
-    return [...node.inputPorts, { id: `input-${index}`, label: `Input ${index + 1}`, index, type: 'texture', required: false, variadic: true }];
-  }
-  if (node.kind === 'output') {
-    return [...node.inputPorts, { id: `input-${index}`, label: `Result ${index + 1}`, index, type: 'unknown', required: false, variadic: true }];
-  }
-  return node.inputPorts;
+  const next = portAt(node, node.inputPorts.length);
+  return next ? [...node.inputPorts, { ...next, required: false }] : node.inputPorts;
 }
 
 export function flowConnectionFromReactFlow(
@@ -225,7 +199,10 @@ export function flowConnectionFromReactFlow(
   };
 }
 
-/** Mirrors the mutation layer's guards. `ignoredEdgeId` is the edge being reconnected, which does not occupy its own slot. */
+/**
+ * A source that already has a parent and a longer cycle both pass here, so the edit can report why it refused them.
+ * `ignoredEdgeId` is the edge being reconnected, which does not occupy its own slot.
+ */
 export function connectionIsValid(
   connection: Connection | Edge,
   graph: OperationGraph,
@@ -236,15 +213,11 @@ export function connectionIsValid(
   const source = graph.nodes.find((node) => node.id === normalized.source);
   const target = graph.nodes.find((node) => node.id === normalized.target);
   if (!source || !target) return false;
-  const port = visibleInputPorts(target)[normalized.inputIndex];
-  if (!port) return false;
-  if (target.kind !== 'output' && target.locked) return false;
+  if (!visibleInputPorts(target)[normalized.inputIndex]) return false;
   if (target.kind === 'output' && source.outputType === 'mask') return false;
-  const occupied = graph.edges.some((edge) => (
+  return !graph.edges.some((edge) => (
     edge.target === target.id && edge.inputIndex === normalized.inputIndex && edge.id !== ignoredEdgeId
   ));
-  if (occupied) return false;
-  return canConnectOperationPorts(source.outputType, port.type);
 }
 
 /** Every node reachable from nodeId along edges, including nodeId itself. */

@@ -40,7 +40,7 @@ export interface OperationGraphNode {
   readonly kind: OperationGraphNodeKind;
   readonly label: string;
   /** A detached copy of the exact authored node, including unknown properties. */
-  readonly raw?: OperationNodeMsg;
+  readonly raw: OperationNodeMsg;
   readonly sourcePath: OperationGraphPath;
   readonly outputType: OperationPortType;
   readonly inputPorts: readonly OperationGraphPort[];
@@ -49,8 +49,6 @@ export interface OperationGraphNode {
   readonly children: readonly string[];
   /** Original representation of this node's nested operation_node field. */
   readonly childrenShape?: ManyShape;
-  /** Snapshot used to detect accidental edits to opaque references. */
-  readonly lockedSnapshot?: OperationNodeMsg;
 }
 
 export interface OperationGraphEdge {
@@ -77,13 +75,11 @@ export interface OperationGraph {
 export interface OperationGraphBuildOptions {
   /** Path prefix used when a graph represents a nested operation tree. */
   readonly pathPrefix?: OperationGraphPath;
-  /** A caller-supplied synthetic output ID, useful when several graphs share a canvas. */
-  readonly outputId?: string;
   /** Keep the original OperationMsg for graphToOperation. */
   readonly operationSnapshot?: OperationMsg;
 }
 
-export type OperationGraphDiagnosticSeverity = 'error' | 'warning';
+type OperationGraphDiagnosticSeverity = 'error' | 'warning';
 
 export type OperationGraphDiagnosticCode =
   | 'missing-root'
@@ -111,8 +107,6 @@ export interface OperationGraphDiagnostic {
   readonly severity: OperationGraphDiagnosticSeverity;
   readonly message: string;
   readonly nodeId?: string;
-  readonly edgeId?: string;
-  readonly path?: OperationGraphPath;
 }
 
 export interface OperationGraphValidation {
