@@ -26,11 +26,7 @@ export interface MaterialWeaponRow {
 
 export interface MaterialOverridesPanelProps {
   readonly weapons: readonly MaterialWeaponRow[];
-  readonly presets: readonly { readonly id: string; readonly label: string }[];
-  readonly activePresetId: string;
   readonly disabled?: boolean;
-  readonly onActivePresetChange: (id: string) => void;
-  readonly onToggleWeapon: (key: string, enabled: boolean) => void;
   readonly onSetWeapons: (keys: readonly string[], enabled: boolean) => void;
   readonly onApplyPreset: () => void;
   readonly onClearAll: () => void;
@@ -39,11 +35,7 @@ export interface MaterialOverridesPanelProps {
 /** Per-weapon overrides as a list, so a weapon with a warning stays visibly unchecked through Apply preset. */
 export function MaterialOverridesPanel({
   weapons,
-  presets,
-  activePresetId,
   disabled = false,
-  onActivePresetChange,
-  onToggleWeapon,
   onSetWeapons,
   onApplyPreset,
   onClearAll,
@@ -113,27 +105,19 @@ export function MaterialOverridesPanel({
           Material Overrides
         </span>
         <span className="flex-1" />
-        <Select
-          value={activePresetId}
-          disabled={disabled || presets.length === 0}
-          onValueChange={(next) => {
-            if (next !== null) onActivePresetChange(next);
-          }}
-        >
+        <Select value="macaw" disabled={disabled}>
           <SelectTrigger className="w-auto min-w-0 py-0" aria-label="Material preset">
-            <SelectValue>{() => presets.find((preset) => preset.id === activePresetId)?.label ?? ''}</SelectValue>
+            <SelectValue>Macaw Metallic</SelectValue>
           </SelectTrigger>
           <SelectPopup className="text-11">
-            {presets.map((preset) => (
-              <SelectItem key={preset.id} value={preset.id}><SelectItemText>{preset.label}</SelectItemText></SelectItem>
-            ))}
+            <SelectItem value="macaw"><SelectItemText>Macaw Metallic</SelectItemText></SelectItem>
           </SelectPopup>
         </Select>
         <Button
           variant="primary"
           size="compact"
           className="whitespace-nowrap"
-          disabled={disabled || presets.length === 0}
+          disabled={disabled}
           onClick={onApplyPreset}
         >
           Apply to {presetTargetCount} {presetTargetCount === 1 ? 'Weapon' : 'Weapons'}
@@ -220,7 +204,7 @@ export function MaterialOverridesPanel({
                 aria-label={`Override ${weapon.name}`}
                 checked={enabled}
                 disabled={disabled}
-                onChange={(event) => onToggleWeapon(weapon.key, event.target.checked)}
+                onChange={(event) => onSetWeapons([weapon.key], event.target.checked)}
               />
               <span className="grid size-7 place-items-center overflow-hidden rounded-sm border border-border bg-panel-2 text-dim" aria-hidden="true">
                 {weapon.thumbnail ? <img className="size-full object-cover" src={weapon.thumbnail} alt="" draggable={false} /> : <ImageOff size={13} aria-hidden="true" />}

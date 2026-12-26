@@ -1,13 +1,12 @@
 import type { ProtoDefKitMessages, ProtoDefValueTrace } from '../../protodefs/types';
 import {
   many,
-  type Many,
-  type OperationNodeMsg,
   type SelectStageMsg,
   type VarDefMsg,
   type VarFieldMsg,
 } from '../../protodefs/messages';
 import { manyEntryPath } from '../../protodefs/decoderShared';
+import { literalFieldValue } from '../../protodefs/values';
 import type {
   TextureTransformFieldFactMap,
   TextureTransformFieldFacts,
@@ -41,9 +40,12 @@ export interface TextureTransformRangeFieldState {
   readonly blockers: readonly TextureTransformFieldBlocker[];
 }
 
+/** `varies` leaves the flip to each seed. */
+export type TextureTransformFlip = boolean | 'varies';
+
 interface TextureTransformFlipFieldState
   extends Pick<TextureTransformRangeFieldState, 'variable' | 'headerInherits' | 'blockers'> {
-  readonly allowed: boolean;
+  readonly allowed: TextureTransformFlip;
 }
 
 type TextureTransformTargetBlocker =
@@ -76,13 +78,6 @@ export interface BaseTextureTransformTarget {
   readonly transform: TextureTransformTargetInfo;
   /** Weapon albedo is visible for assignment context but its placement is authored by the model. */
   readonly transformLocked: boolean;
-}
-
-function literalFieldValue(field: VarFieldMsg): string | undefined {
-  for (const key of ['string', 'float', 'double', 'uint32', 'uint64', 'sint32', 'sint64', 'bool'] as const) {
-    if (field[key] !== undefined) return String(field[key]);
-  }
-  return undefined;
 }
 
 /**
@@ -123,10 +118,10 @@ function parseAuthoredRange(
   return { mode: 'varies', min: numbers[0], max: numbers[1] };
 }
 
-function parseAuthoredBool(raw: string | undefined): boolean {
-  if (raw === undefined) return false;
-  const value = raw.trim().toLowerCase();
-  return value === '1' || value === 'true';
+function parseAuthoredFlip(raw: string | undefined): TextureTransformFlip {
+  const [low, high = low] = (raw ?? '').trim().toLowerCase().split(/\s+/);
+  if (low !== high) return 'varies';
+  return low === '1' || low === 'true';
 }
 
 interface ResolvedFieldValue {
@@ -209,7 +204,7 @@ function buildFlipField(
   if (field?.variable !== undefined && resolved.value === undefined) blockers.push('unresolved-value');
   return {
     state: {
-      allowed: parseAuthoredBool(resolved.value),
+      allowed: parseAuthoredFlip(resolved.value),
       variable: Boolean(field?.variable),
       headerInherits: headerInherits(field, variables),
       blockers,
@@ -321,8 +316,7 @@ export function discoverBaseTextureTransformTarget(
   const weaponOverridePath = findWeaponOverrideCollectionPath(provenance);
   const layerOneMatches: BaseTextureTransformTarget[] = [];
   const fallbackMatches: BaseTextureTransformTarget[] = [];
-  const operation = messages.operation as { operation_node?: Many<OperationNodeMsg> };
-  walkStages(operation.operation_node, ['operation', 'operation_node'], ({ texture_lookup: textureLookup }, { node, path }) => {
+  walkStages(messages.operation.operation_node, ['operation', 'operation_node'], ({ texture_lookup: textureLookup }, { node, path }) => {
     if (!textureLookup) return;
     const fields = [
       ['texture', textureLookup.texture],
@@ -362,11 +356,10 @@ export function discoverTextureTransformTargets(
   messages: ProtoDefKitMessages,
   provenance?: readonly ProtoDefValueTrace[],
 ): TextureTransformDiscovery {
-  const operation = messages.operation as { operation_node?: Many<OperationNodeMsg> };
   const variables = collectVariables(messages);
   const weaponOverridePath = findWeaponOverrideCollectionPath(provenance);
   const targets: (TextureTransformTargetInfo | null)[] = [];
-  walkStages(operation.operation_node, ['operation', 'operation_node'], ({ select }, _current, preceding) => {
+  walkStages(messages.operation.operation_node, ['operation', 'operation_node'], ({ select }, _current, preceding) => {
     if (!select) return;
     const child = preceding ? combineLayerChild(preceding, select) : null;
     targets.push(child

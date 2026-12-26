@@ -103,7 +103,7 @@ async function flushEffects(): Promise<void> {
 }
 
 const mountDraft = (enabled: boolean) => runtime.mount(() => useEditorDraft({
-  key: 'stock:250', kitId: 250, revision: 1, original: bundle, current: bundle, dirty: true, restore: () => true, enabled,
+  key: 'stock:250', kitId: 250, original: bundle, current: bundle, dirty: true, restore: () => true, enabled,
 }));
 
 beforeEach(() => {

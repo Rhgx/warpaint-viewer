@@ -3,7 +3,7 @@ import type { RecipeNode } from '../compositor/types';
 import { selectHasActiveGroup } from '../compositor/resolve';
 import {
   applyVarDefOverrides, applyVarFieldOverrides, buildVarDict,
-  parseInverseRange, parseRange, parseRangeDiv255, parseVec2, texturePublicPath,
+  parseInverseRange, parseRange, parseRangeDiv255, texturePublicPath,
   stickerWeightFromString, varFieldValue, type VarEntry,
 } from './values';
 import {
@@ -34,16 +34,16 @@ function resolveTextureRef(
 function commonTransforms(stage: TransformFieldsMsg, dict: Map<string, VarEntry>) {
   const flipRange = (field: VarFieldMsg | undefined): [number, number] => {
     const range = parseRange(varFieldValue(field, dict), [0, 0]);
-    return range && range.every(Number.isFinite) ? range : [0, 0];
+    return range.every(Number.isFinite) ? range : [0, 0];
   };
   return {
     adjustBlack: parseRangeDiv255(varFieldValue(stage.adjust_black, dict), DEFAULTS.adjustBlack),
     adjustOffset: parseRangeDiv255(varFieldValue(stage.adjust_offset, dict), DEFAULTS.adjustOffset),
     adjustGamma: parseInverseRange(varFieldValue(stage.adjust_gamma, dict), DEFAULTS.adjustGamma),
-    rotation: parseRange(varFieldValue(stage.rotation, dict), DEFAULTS.rotation) as [number, number],
-    translateU: parseRange(varFieldValue(stage.translate_u, dict), DEFAULTS.translateU) as [number, number],
-    translateV: parseRange(varFieldValue(stage.translate_v, dict), DEFAULTS.translateV) as [number, number],
-    scaleUV: parseRange(varFieldValue(stage.scale_uv, dict), DEFAULTS.scaleUV) as [number, number],
+    rotation: parseRange(varFieldValue(stage.rotation, dict), DEFAULTS.rotation),
+    translateU: parseRange(varFieldValue(stage.translate_u, dict), DEFAULTS.translateU),
+    translateV: parseRange(varFieldValue(stage.translate_v, dict), DEFAULTS.translateV),
+    scaleUV: parseRange(varFieldValue(stage.scale_uv, dict), DEFAULTS.scaleUV),
     flipU: flipRange(stage.flip_u),
     flipV: flipRange(stage.flip_v),
   };
@@ -131,9 +131,9 @@ function resolveStage(
     return {
       type: 'apply_sticker',
       stickers,
-      destTl: parseVec2(varFieldValue(s.dest_tl, dict), [0, 0]),
-      destTr: parseVec2(varFieldValue(s.dest_tr, dict), [0, 0]),
-      destBl: parseVec2(varFieldValue(s.dest_bl, dict), [0, 0]),
+      destTl: parseRange(varFieldValue(s.dest_tl, dict), [0, 0]),
+      destTr: parseRange(varFieldValue(s.dest_tr, dict), [0, 0]),
+      destBl: parseRange(varFieldValue(s.dest_bl, dict), [0, 0]),
       adjustBlack: parseRangeDiv255(varFieldValue(s.adjust_black, dict), DEFAULTS.adjustBlack),
       adjustOffset: parseRangeDiv255(varFieldValue(s.adjust_offset, dict), DEFAULTS.adjustOffset),
       adjustGamma: parseInverseRange(varFieldValue(s.adjust_gamma, dict), DEFAULTS.adjustGamma),

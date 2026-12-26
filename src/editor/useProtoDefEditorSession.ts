@@ -20,26 +20,22 @@ import {
   setStickerBaseReference,
   setStickerVariantBase,
   setStickerVariantWeight,
-  type StickerQuad,
   type StickerStructureTarget,
   type StickerTarget,
+  type StickerWeightTarget,
 } from './sticker/stickerMutations';
+import type { StickerPlacementQuad } from './sticker/viewerStickerPlacement';
 import {
   setTextureLayerTeamColors,
   setTextureLayerTeamTexture,
-  setTextureTransformFlip,
   setTextureTransformRange,
   pushTextureTransformRangeToAllWeapons,
-  type TextureTransformRangeField,
+  type TextureTransformField,
   type TextureTransformRangeValue,
   type TextureTransformTarget,
 } from './transform/transformMutations';
-import {
-  setWeaponMaterialOverride,
-  setWeaponMaterialOverrides,
-  type WeaponMaterialTarget,
-  type WeaponMaterialUpdate,
-} from './materials/materialMutations';
+import { resetTextureTransform, type TextureTransformReset } from './transform/weaponOverrides';
+import { setWeaponMaterialOverrides, type WeaponMaterialUpdate } from './materials/materialMutations';
 import { SnapshotHistory } from './history';
 import {
   serializeProtoDefKitBundle,
@@ -210,13 +206,8 @@ export function useProtoDefEditorSession({
     setError(null);
   }, []);
 
-  // Batches the writes of one transform reset into one history entry.
-  const transformGestureRef = useRef<{ baseline: ProtoDefKitBundle; recorded: boolean } | null>(null);
-
   const commitEdit = useCallback((prior: ProtoDefKitBundle, next: ProtoDefKitBundle) => {
-    const gesture = transformGestureRef.current;
-    if (!gesture?.recorded) historyRef.current.record(gesture?.baseline ?? prior);
-    if (gesture) gesture.recorded = true;
+    historyRef.current.record(prior);
     publish(next);
   }, [publish]);
 
@@ -286,34 +277,19 @@ export function useProtoDefEditorSession({
   }), [applyEdit]);
 
   // The UI commits the quad once per completed drag, keeping one undo step.
-  const setStickerQuad = useCallback((target: StickerTarget, quad: StickerQuad): boolean => (
+  const setStickerQuad = useCallback((target: StickerTarget, quad: StickerPlacementQuad): boolean => (
     applyEdit((prior) => setStickerDestQuad(prior, target, quad))
   ), [applyEdit]);
 
-  const beginTransformGesture = useCallback(() => {
-    const working = bundleRef.current;
-    if (working) transformGestureRef.current = { baseline: working, recorded: false };
-  }, []);
-
-  const endTransformGesture = useCallback(() => {
-    transformGestureRef.current = null;
-  }, []);
-
   const setTransformRange = useCallback((
     target: TextureTransformTarget,
-    field: TextureTransformRangeField,
+    field: TextureTransformField,
     value: TextureTransformRangeValue,
   ): boolean => applyEdit((prior) => setTextureTransformRange(prior, target, field, value)), [applyEdit]);
 
-  const setTransformFlip = useCallback((
-    target: TextureTransformTarget,
-    axis: 'u' | 'v',
-    allowed: boolean,
-  ): boolean => applyEdit((prior) => setTextureTransformFlip(prior, target, axis, allowed)), [applyEdit]);
-
   const pushTransformRangeToAll = useCallback((
     target: TextureTransformTarget,
-    field: TextureTransformRangeField,
+    field: TextureTransformField,
     value: TextureTransformRangeValue,
     weaponOverridePaths: readonly (readonly string[])[],
   ): boolean => applyEdit((prior) => pushTextureTransformRangeToAllWeapons(
@@ -324,9 +300,11 @@ export function useProtoDefEditorSession({
     weaponOverridePaths,
   )), [applyEdit]);
 
-  const setWeaponMaterial = useCallback((target: WeaponMaterialTarget, overridePath: string | null): boolean => (
-    applyEdit((prior) => setWeaponMaterialOverride(prior, target, overridePath))
-  ), [applyEdit]);
+  const resetTransform = useCallback((
+    target: TextureTransformTarget,
+    resets: readonly TextureTransformReset[],
+    weaponOverridePaths: readonly (readonly string[])[],
+  ): boolean => applyEdit((prior) => resetTextureTransform(prior, target, resets, weaponOverridePaths)), [applyEdit]);
 
   const setWeaponMaterials = useCallback((updates: readonly WeaponMaterialUpdate[]): boolean => (
     applyEdit((prior) => setWeaponMaterialOverrides(prior, updates))
@@ -379,7 +357,7 @@ export function useProtoDefEditorSession({
     return { ...prior, definition };
   }), [applyEdit]);
 
-  const addSticker = useCallback((target: StickerStructureTarget, quad: StickerQuad, baseReference: string) => (
+  const addSticker = useCallback((target: StickerStructureTarget, quad: StickerPlacementQuad, baseReference: string) => (
     applyEdit((prior) => addStickerStages(prior, target, quad, baseReference))
   ), [applyEdit]);
 
@@ -396,7 +374,7 @@ export function useProtoDefEditorSession({
     applyEdit((prior) => setStickerBaseReference(prior, target, baseReference))
   ), [applyEdit]);
 
-  const setVariantWeight = useCallback((target: StickerStructureTarget, index: number, weight: number) => (
+  const setVariantWeight = useCallback((target: StickerWeightTarget, index: number, weight: number) => (
     applyEdit((prior) => setStickerVariantWeight(prior, target, index, weight))
   ), [applyEdit]);
 
@@ -404,7 +382,7 @@ export function useProtoDefEditorSession({
     applyEdit((prior) => addStickerVariant(prior, target, baseReference))
   ), [applyEdit]);
 
-  const removeVariant = useCallback((target: StickerStructureTarget, index: number) => (
+  const removeVariant = useCallback((target: StickerWeightTarget, index: number) => (
     applyEdit((prior) => removeStickerVariant(prior, target, index))
   ), [applyEdit]);
 
@@ -521,12 +499,9 @@ export function useProtoDefEditorSession({
     equalizeStickerVariantWeights: equalizeVariantWeights,
     setLayerTeamColors,
     setLayerTeamTexture,
-    beginTransformGesture,
-    endTransformGesture,
     setTransformRange,
     pushTransformRangeToAll,
-    setTransformFlip,
-    setWeaponMaterial,
+    resetTransform,
     setWeaponMaterials,
     replaceOperationGraph,
     setDefinitionVariable,

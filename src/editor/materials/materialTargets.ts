@@ -32,8 +32,7 @@ export function discoverWeaponMaterialTargets(
   return targets;
 }
 
-/** Preset material paths follow models/paintkits/<preset>/<weapon-key>. */
-export function materialPresetPath(presetId: string, weaponKey: string): string {
-  const presetDirectory = presetId === 'macaw-metallic' ? 'macaw' : presetId;
-  return `models/paintkits/${presetDirectory}/${weaponKey}`;
+/** The Macaw Metallic material for one weapon. */
+export function materialPresetPath(weaponKey: string): string {
+  return `models/paintkits/macaw/${weaponKey}`;
 }

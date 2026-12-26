@@ -14,7 +14,7 @@ import {
   selectActiveScope,
   topLevelMessages,
 } from '../../../src/editor/kitBundle';
-import { setTextureTransformFlip, setTextureTransformRange } from '../../../src/editor/transform/transformMutations';
+import { setTextureTransformRange } from '../../../src/editor/transform/transformMutations';
 import { discoverLayerTransforms } from '../../../src/editor/transform/transformTargets';
 import { decodeProtoDefsFromJson } from '../../../src/protodefs/decoder';
 import { resolveKitRecipe } from '../../../src/protodefs/kitQueries';
@@ -95,7 +95,7 @@ test('a Killer Bee wear 0 edit changes and previews only that wear', () => {
   const bundle = bundleOf(KILLER_BEE);
   const index = activeOperationIndex(bundle, { weaponKey: SCATTERGUN, wear: 0 });
   const layer = firstLayer(bundle, index);
-  const edited = applyBundleEdit(bundle, index, (messages) => setTextureTransformFlip(messages, layer.target, 'u', true));
+  const edited = applyBundleEdit(bundle, index, (messages) => setTextureTransformRange(messages, layer.target, 'flip_u', { mode: 'fixed', min: 1, max: 1 }));
   for (let wear = 1; wear < bundle.operations.length; wear += 1) {
     assert.equal(edited.operations[wear], bundle.operations[wear], `wear ${wear} should be the same object`);
   }
@@ -112,7 +112,7 @@ test('writing a transform value that is already there leaves the bundle content 
   const bundle = bundleOf(KILLER_BEE);
   const index = activeOperationIndex(bundle, { weaponKey: SCATTERGUN, wear: 0 });
   const layer = firstLayer(bundle, index);
-  const flip = (from: ProtoDefKitBundle) => applyBundleEdit(from, index, (messages) => setTextureTransformFlip(messages, layer.target, 'u', true));
+  const flip = (from: ProtoDefKitBundle) => applyBundleEdit(from, index, (messages) => setTextureTransformRange(messages, layer.target, 'flip_u', { mode: 'fixed', min: 1, max: 1 }));
   const rotate = (from: ProtoDefKitBundle) => applyBundleEdit(from, index, (messages) => (
     setTextureTransformRange(messages, layer.target, 'rotation', { mode: 'fixed', min: 45, max: 45 })
   ));

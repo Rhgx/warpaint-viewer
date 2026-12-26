@@ -13,8 +13,6 @@ const ICON_RENDER_FALLBACK_DELAY_MS = 50;
 
 interface Options {
   enabled: boolean;
-  generation: number;
-  packageGeneration: number;
   kits: readonly PaintkitEntry[];
   paintTool: WeaponEntry | undefined;
   modelUrl: string | null;
@@ -27,8 +25,6 @@ interface Options {
 /** Renders imported paints on TF2's paint-tool model; the definition thumbnail shows until it lands. */
 export function useCustomWarpaintIcons({
   enabled,
-  generation,
-  packageGeneration,
   kits,
   paintTool,
   modelUrl,
@@ -194,7 +190,7 @@ export function useCustomWarpaintIcons({
       // The icons point at the URLs revoked above, so clear them too.
       setIcons({});
     };
-  }, [compositorRef, enabled, generation, getRecipe, kits, modelUrl, packageGeneration, paintTool, resolveTexture]);
+  }, [compositorRef, enabled, getRecipe, kits, modelUrl, paintTool, resolveTexture]);
 
   useEffect(() => {
     scheduleRef.current?.();

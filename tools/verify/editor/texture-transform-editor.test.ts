@@ -10,12 +10,13 @@ import {
   type TextureTransformFieldFactMap,
   type TextureTransformTarget,
 } from '../../../src/editor/transform/transformMutations';
-import { serializeProtoDefKitMessages } from '../../../src/editor/export/jsonExport';
+import { transformFlipRange } from '../../../src/editor/transform/transformFields';
+import { serializeProtoDefKitBundle } from '../../../src/editor/export/jsonExport';
 import { normalizeProtoDefFragments } from '../../../src/protodefs/jsonFragments';
 import { discoverBaseTextureTransformTarget, discoverTextureTransformTargets, transformFieldFacts } from '../../../src/editor/transform/transformTargets';
 import type { ProtoDefKitMessages } from '../../../src/protodefs/types';
 import { extractKitMessages, getKitWeaponSlots, resolveKitRecipeWithProvenance } from '../../../src/protodefs/kitQueries';
-import { dig, shippedProtoDefs } from '../fixtures';
+import { dig, selectNode, shippedProtoDefs } from '../fixtures';
 
 const stagePath = ['operation', 'operation_node', '0', 'stage', 'texture_lookup'] as const;
 
@@ -279,13 +280,27 @@ test('texture transform scope, normalization and JSON round trip', () => {
   assert.deepEqual(weaponVariables(promoted, 'rocketlauncher'), []);
   assert.deepEqual(weaponVariables(promoted, 'scattergun'), []);
 
-  const exported = serializeProtoDefKitMessages(literal);
-  const imported = normalizeProtoDefFragments([...exported.fragments]);
+  const { fragments } = serializeProtoDefKitBundle({ definition: literal.definition, operations: [literal.operation], itemDefinitions: [], scopes: [] });
+  const imported = normalizeProtoDefFragments(fragments);
   const importedOperation = imported.find((entry) => entry.kind === 'operation');
   assert.ok(importedOperation);
   const roundTrip = { definition: literal.definition, operation: importedOperation.value };
   assert.deepEqual(dig(textureStage(roundTrip), 'translate_u'), { string: '0.25' });
   assert.equal(dig(headerVariable(roundTrip), 'value'), '0 360');
+});
+
+test('a flip left to the seed reads as varies and can be put back after an edit', () => {
+  const messages = fixture();
+  messages.operation.operation_node = [
+    { stage: { texture_lookup: { texture: { string: 'patterns/example' }, flip_u: { string: '0 1' } } } },
+    selectNode(),
+  ];
+  const layer = discoverTextureTransformTargets(messages).targets[0];
+  assert.ok(layer);
+  assert.equal(layer.flipU.allowed, 'varies');
+  const flipped = setTextureTransformRange(messages, layer.target, 'flip_u', transformFlipRange(true));
+  assert.equal(discoverTextureTransformTargets(flipped).targets[0]?.flipU.allowed, true);
+  assert.deepEqual(setTextureTransformRange(flipped, layer.target, 'flip_u', transformFlipRange('varies')), messages);
 });
 
 test('a weapon in the repeated item array takes and loses its own override', () => {

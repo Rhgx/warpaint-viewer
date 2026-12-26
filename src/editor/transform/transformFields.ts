@@ -1,9 +1,9 @@
 import type { RecipeNode } from '../../compositor/types';
 import type { SeedRangeValue } from '../../ui/editor/SeedRangeField';
 import type { TextureTransformFields, TextureTransformPanelField } from '../../ui/editor/TextureTransformPanel';
-import type { TextureTransformField, TextureTransformRangeField, TextureTransformTarget } from './transformMutations';
+import type { TextureTransformField } from './transformMutations';
 import { protoTextureReference } from '../sticker/stickerTargets';
-import type { TextureTransformRangeFieldState, TextureTransformTargetInfo } from './transformTargets';
+import type { TextureTransformFlip, TextureTransformRangeFieldState, TextureTransformTargetInfo } from './transformTargets';
 
 export const TRANSFORM_LIVE_PREVIEW_MAX_SIZE = 256;
 
@@ -14,11 +14,13 @@ const TRANSFORM_FIELD_DEFAULTS: TextureTransformFields = {
   offsetV: { mode: 'fixed', min: 0, max: 0 },
 };
 
-export const TRANSFORM_FIELD_TO_PROTO: Record<keyof TextureTransformFields, TextureTransformRangeField> = {
+export const TRANSFORM_FIELD_TO_PROTO: Record<TextureTransformPanelField, TextureTransformField> = {
   rotation: 'rotation',
   scale: 'scale_uv',
   offsetU: 'translate_u',
   offsetV: 'translate_v',
+  flipU: 'flip_u',
+  flipV: 'flip_v',
 };
 
 function transformRangeFieldValue(
@@ -38,6 +40,18 @@ export function transformFieldsFromInfo(info?: TextureTransformTargetInfo | null
   };
 }
 
+export function transformFlipRange(flip: TextureTransformFlip): SeedRangeValue {
+  return flip === 'varies' ? { mode: 'varies', min: 0, max: 1 } : { mode: 'fixed', min: Number(flip), max: Number(flip) };
+}
+
+export function transformPanelValues(info: TextureTransformTargetInfo | null): Record<TextureTransformPanelField, SeedRangeValue> {
+  return {
+    ...transformFieldsFromInfo(info),
+    flipU: transformFlipRange(info?.flipU.allowed ?? false),
+    flipV: transformFlipRange(info?.flipV.allowed ?? false),
+  };
+}
+
 export function transformRangeStatesEqual(left: SeedRangeValue, right: SeedRangeValue): boolean {
   return left.mode === right.mode && left.min === right.min && left.max === right.max;
 }
@@ -52,22 +66,11 @@ export function transformInfoHasEdits(info: TextureTransformTargetInfo): boolean
     || info.flipV.allowed !== false;
 }
 
-const TRANSFORM_PANEL_FIELDS: readonly TextureTransformPanelField[] = ['rotation', 'scale', 'offsetU', 'offsetV', 'flipU', 'flipV'];
-
-const TRANSFORM_PANEL_FIELD_TO_PROTO: Record<TextureTransformPanelField, TextureTransformField> = {
-  ...TRANSFORM_FIELD_TO_PROTO,
-  flipU: 'flip_u',
-  flipV: 'flip_v',
-};
+export const TRANSFORM_PANEL_FIELDS: readonly TextureTransformPanelField[] = ['rotation', 'scale', 'offsetU', 'offsetV', 'flipU', 'flipV'];
 
 /** Panel controls whose proto field a weapon-scoped edit cannot write on this weapon. */
 export function sharedTransformPanelFields(writable: readonly TextureTransformField[]): TextureTransformPanelField[] {
-  return TRANSFORM_PANEL_FIELDS.filter((key) => !writable.includes(TRANSFORM_PANEL_FIELD_TO_PROTO[key]));
-}
-
-/** Scope 'all' always writes the shared header default; 'weapon' keeps whatever weapon-local source discovery found. */
-export function transformTargetForScope(target: TextureTransformTarget, scope: 'all' | 'weapon'): TextureTransformTarget {
-  return scope === 'all' ? { stagePath: target.stagePath } : target;
+  return TRANSFORM_PANEL_FIELDS.filter((key) => !writable.includes(TRANSFORM_FIELD_TO_PROTO[key]));
 }
 
 const TRANSFORM_FIELD_TO_RECIPE: Record<keyof TextureTransformFields, 'rotation' | 'scaleUV' | 'translateU' | 'translateV'> = {

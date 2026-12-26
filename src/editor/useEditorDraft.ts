@@ -26,7 +26,6 @@ interface UseEditorDraftOptions {
   key: string | null;
   kitId: number | null;
   paintName?: string;
-  revision: number;
   original: ProtoDefKitBundle | null;
   current: ProtoDefKitBundle | null;
   dirty: boolean;
@@ -45,7 +44,6 @@ export function useEditorDraft({
   key: requestedKey,
   kitId,
   paintName,
-  revision,
   original,
   current,
   dirty,
@@ -57,7 +55,6 @@ export function useEditorDraft({
   const [candidate, setCandidate] = useState<EditorDraftRecord | null>(null);
   const checksDraft = Boolean(key) && kitId !== null && Boolean(original);
   const [storageStatus, setStorageStatus] = useState<EditorDraftStatus>(checksDraft ? 'checking' : 'idle');
-  const [savedRevision, setSavedRevision] = useState<number | null>(null);
   const [checkedInputs, setCheckedInputs] = useState({ key, kitId, original });
   const settledKeyRef = useRef<string | null>(null);
   const operationRef = useRef(0);
@@ -85,19 +82,17 @@ export function useEditorDraft({
     };
     void enqueue(() => writeEditorDraft(record)).then(() => {
       if (operation !== operationRef.current) return;
-      setSavedRevision(revision);
       setStorageStatus('saved');
     }).catch(() => {
       if (operation === operationRef.current) setStorageStatus('error');
     });
-  }, [candidate, current, dirty, enqueue, key, kitId, paintName, revision]);
+  }, [candidate, current, dirty, enqueue, key, kitId, paintName]);
   const saveLatest = useStableCallback(save);
 
   // A new paint, kit or baseline starts its draft check over.
   if (checkedInputs.key !== key || checkedInputs.kitId !== kitId || checkedInputs.original !== original) {
     setCheckedInputs({ key, kitId, original });
     setCandidate(null);
-    setSavedRevision(null);
     setStorageStatus(checksDraft ? 'checking' : 'idle');
   }
 
@@ -131,7 +126,6 @@ export function useEditorDraft({
       // Autosave: status moves with the debounced IndexedDB write or delete this effect schedules, guarded by operationRef.
       // oxlint-disable-next-line react/set-state-in-effect
       setStorageStatus('idle');
-      setSavedRevision(null);
       void enqueue(() => deleteEditorDraft(key)).catch(() => {
         if (operation === operationRef.current) setStorageStatus('error');
       });
@@ -148,7 +142,6 @@ export function useEditorDraft({
   const restoreCandidate = useCallback(() => {
     if (!candidate || !restore(candidate.bundle)) return;
     setCandidate(null);
-    setStorageStatus('saved');
   }, [candidate, restore]);
 
   const discardCandidate = useCallback(() => {
@@ -159,9 +152,6 @@ export function useEditorDraft({
     void enqueue(() => deleteEditorDraft(candidate.key)).catch(() => undefined);
   }, [candidate, enqueue]);
 
-  const status = dirty && savedRevision !== revision && storageStatus === 'saved'
-    ? 'pending'
-    : storageStatus;
   const recovery = useMemo<EditorDraftRecovery | undefined>(() => candidate ? {
     ...(candidate.paintName ? { paintName: candidate.paintName } : {}),
     savedAt: candidate.savedAt,
@@ -170,7 +160,7 @@ export function useEditorDraft({
   } : undefined, [candidate, discardCandidate, restoreCandidate]);
 
   return {
-    status,
+    status: storageStatus,
     save,
     ...(recovery ? { recovery } : {}),
   };

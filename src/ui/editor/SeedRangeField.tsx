@@ -41,6 +41,7 @@ interface SeedRangeFieldProps {
   /** Locks the value controls only; the divergence button and its push action stay available. */
   readonly valueDisabled: boolean;
   readonly onChange: (value: SeedRangeValue) => void;
+  readonly onReset: () => void;
   readonly onPushToAll: () => void;
   readonly onInteractionStart: () => void;
   readonly onInteractionEnd: () => void;
@@ -92,6 +93,7 @@ export function SeedRangeField({
   disabled,
   valueDisabled,
   onChange,
+  onReset,
   onPushToAll,
   onInteractionStart,
   onInteractionEnd,
@@ -292,12 +294,6 @@ export function SeedRangeField({
     onInteractionEnd();
   };
 
-  const revertToOriginal = () => {
-    onInteractionStart();
-    onChange(originalValue);
-    onInteractionEnd();
-  };
-
   const displayValue = dragValue ?? value;
   const drafts = {
     min: useDraftInput(format(displayValue.min), (text) => commitTyped('min', text)),
@@ -376,7 +372,7 @@ export function SeedRangeField({
             title={`Reset ${label} to its original value`}
             aria-label={`Reset ${label} to its original value`}
             disabled={valueLocked}
-            onClick={revertToOriginal}
+            onClick={onReset}
           >
             <RotateCcw size={12} aria-hidden="true" />
           </Button>

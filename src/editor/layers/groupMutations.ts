@@ -1,8 +1,9 @@
 import type { ProtoDefKitMessages } from '../../protodefs/types';
-import { many, type Many, type OperationNodeMsg, type SelectStageMsg, type VarFieldMsg } from '../../protodefs/messages';
+import { many, type Many, type SelectStageMsg, type VarFieldMsg } from '../../protodefs/messages';
+import { literalFieldValue } from '../../protodefs/values';
 import {
   EditorMutationAmbiguityError, cloneMessages, collectStages, fieldWithLiteralLike, findEditableVariable, findWeaponOverride,
-  literalFieldValue, replaceMany, selectFieldValue, setSelectFieldValue, upsertVariableFieldAtPath,
+  replaceMany, selectFieldValue, setSelectFieldValue, upsertVariableFieldAtPath,
 } from '../mutationCore';
 import { groupByteToCompositorBucket } from './groupSampling';
 
@@ -44,9 +45,9 @@ export interface SelectGroupAssignmentResult {
   readonly displacedLabels: readonly string[];
 }
 
-function selectTarget(operation: Record<string, unknown>, target: SelectGroupTarget): SelectStageMsg {
+function selectTarget(operation: ProtoDefKitMessages['operation'], target: SelectGroupTarget): SelectStageMsg {
   const matches: SelectStageMsg[] = [];
-  collectStages((operation as { operation_node?: Many<OperationNodeMsg> }).operation_node, (stage) => {
+  collectStages(operation.operation_node, (stage) => {
     if (stage.select && literalFieldValue(stage.select.groups) === target.groupsValue) matches.push(stage.select);
   });
   const selected = matches[target.occurrence];
@@ -66,7 +67,7 @@ export function setGroupTextureReference(
   if ('kind' in target) {
     // Every select stage that reads this map is renamed, as one variable would rename all of them.
     let renamed = 0;
-    collectStages((next.operation as { operation_node?: Many<OperationNodeMsg> }).operation_node, (stage) => {
+    collectStages(next.operation.operation_node, (stage) => {
       if (!stage.select || literalFieldValue(stage.select.groups) !== target.groupsValue) return;
       stage.select.groups = { string: trimmed };
       renamed += 1;

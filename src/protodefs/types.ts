@@ -3,6 +3,7 @@
 
 import type { RecipeNode } from '../compositor/types';
 import type { SourceDiagnostic } from '../source/contracts';
+import type { OperationMsg } from './messages';
 
 /**
  * Catalog ids for imported kits sit above the built-in range, so they never collide
@@ -129,7 +130,7 @@ export interface ProtoDefJsonFragment {
  */
 export interface ProtoDefKitMessages {
   definition: Record<string, unknown>;
-  operation: Record<string, unknown>;
+  operation: Record<string, unknown> & Pick<OperationMsg, 'operation_node'>;
 }
 
 /** Which operation one weapon slot reads at one wear level (0 = Factory New .. 4 = Battle Scarred). */

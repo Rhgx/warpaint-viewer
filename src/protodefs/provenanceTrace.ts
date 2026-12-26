@@ -3,14 +3,10 @@ import { many, type ItemDefinitionMsg, type ItemMsg, type Many, type OperationNo
 import type { ResolveCtx } from './resolve';
 import { manyEntryPath, slotSourcePath } from './decoderShared';
 import { selectOperation } from './recipeResolver';
-import { varFieldValue } from './values';
+import { literalFieldValue } from './values';
 import type { ProtoDefValueProvenance, ProtoDefValueTrace } from './types';
 
 type TracedDict = Map<string, ProtoDefValueProvenance>;
-
-function literalFieldValue(field: VarFieldMsg | undefined): string | undefined {
-  return varFieldValue(field && { ...field, variable: undefined }, new Map());
-}
 
 function buildTracedVarDict(
   variables: Many<VarDefMsg>,

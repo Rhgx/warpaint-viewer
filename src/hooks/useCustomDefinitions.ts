@@ -406,13 +406,14 @@ export function useCustomDefinitions({
     setEditGeneration((current) => current + 1);
   }, []);
 
+  // Depends on `loaded` so the editor rebuilds its preview after a reopen, which drops the old one.
   const previewKitBundle = useCallback(async (
     kitId: number,
     bundle: ProtoDefKitBundle,
   ): Promise<void> => {
-    if (!loadedRef.current) throw new Error('Import definitions before editing them.');
+    if (!loaded) throw new Error('Import definitions before editing them.');
     const defindex = customKitDefindex(kitId);
-    if (!loadedRef.current.index.kits.some((kit) => kit.defindex === defindex)) {
+    if (!loaded.index.kits.some((kit) => kit.defindex === defindex)) {
       throw new Error('The selected paint is not part of the imported definitions.');
     }
     const operation = ++editOperationRef.current;
@@ -435,7 +436,7 @@ export function useCustomDefinitions({
     editedRef.current = { kitId, source, bundle };
     recipeCacheRef.current.clear();
     setEditGeneration((current) => current + 1);
-  }, [loadBaseDefs, loadWeaponsByItemDef, manifest]);
+  }, [loadBaseDefs, loadWeaponsByItemDef, loaded, manifest]);
 
   const importFiles = useCallback((files: File[], persist: boolean) => {
     const container = files.find((entry) => entry.name.toLowerCase().endsWith('.vpd'));
@@ -768,34 +769,18 @@ export function useCustomDefinitions({
     onRemove,
   ]);
 
-  return useMemo(
-    () => ({
-      state,
-      catalogKits,
-      icons,
-      getRecipe,
-      getRecipeWithProvenance,
-      exportKitBundle,
-      exportKitWeaponSlots,
-      previewKitBundle,
-      clearPreviewKit,
-      suggestedKitId,
-      generation,
-      editGeneration,
-    }),
-    [
-      state,
-      catalogKits,
-      icons,
-      getRecipe,
-      getRecipeWithProvenance,
-      exportKitBundle,
-      exportKitWeaponSlots,
-      previewKitBundle,
-      clearPreviewKit,
-      suggestedKitId,
-      generation,
-      editGeneration,
-    ],
-  );
+  return {
+    state,
+    catalogKits,
+    icons,
+    getRecipe,
+    getRecipeWithProvenance,
+    exportKitBundle,
+    exportKitWeaponSlots,
+    previewKitBundle,
+    clearPreviewKit,
+    suggestedKitId,
+    generation,
+    editGeneration,
+  };
 }

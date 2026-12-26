@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Eye, RotateCcw } from 'lucide-react';
 
+import type { TextureTransformFlip } from '../../editor/transform/transformTargets';
 import { ControlLabel } from '../common/controls';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
@@ -20,9 +21,6 @@ export interface TextureTransformFields {
 
 export type TextureTransformPanelField = keyof TextureTransformFields | 'flipU' | 'flipV';
 
-/** `varies` leaves the flip to each seed. */
-type Flip = boolean | 'varies';
-
 const STEP_QUIET_MS = 450;
 const SHARED_FIELD_NOTE = 'Shared by all weapons. Switch to All weapons to edit.';
 const VARIES_NOTE = 'Varies between seeds';
@@ -32,8 +30,8 @@ export interface TextureTransformPanelProps {
   readonly fields: TextureTransformFields;
   readonly currentSeedValues?: Partial<Record<keyof TextureTransformFields, number>>;
   readonly originalValues: TextureTransformFields;
-  readonly flipU: Flip;
-  readonly flipV: Flip;
+  readonly flipU: TextureTransformFlip;
+  readonly flipV: TextureTransformFlip;
   readonly scope: 'all' | 'weapon';
   readonly scopeWeaponLabel: string;
   readonly divergence?: Partial<Record<keyof TextureTransformFields, SeedRangeDivergence>>;
@@ -53,6 +51,7 @@ export interface TextureTransformPanelProps {
   /** Controls that write the shared value even in weapon scope; they are disabled there. */
   readonly sharedFields?: readonly TextureTransformPanelField[];
   readonly onFieldChange: (key: keyof TextureTransformFields, value: SeedRangeValue) => void;
+  readonly onFieldReset: (key: keyof TextureTransformFields) => void;
   readonly onFlipChange: (axis: 'u' | 'v', allowed: boolean) => void;
   readonly onScopeChange: (scope: 'all' | 'weapon') => void;
   readonly onIsolateLayerChange: (isolate: boolean) => void;
@@ -87,7 +86,7 @@ const FIELD_ORDER: readonly FieldConfig[] = [
   { key: 'offsetV', label: 'Offset V', bounds: [0, 1], step: 0.01, decimals: 2 },
 ];
 
-const flipState = (flip: Flip) => ({
+const flipState = (flip: TextureTransformFlip) => ({
   checked: flip === true,
   ref: (input: HTMLInputElement | null) => { if (input) input.indeterminate = flip === 'varies'; },
 });
@@ -124,6 +123,7 @@ export function TextureTransformPanel({
   disabled,
   sharedFields,
   onFieldChange,
+  onFieldReset,
   onFlipChange,
   onScopeChange,
   onIsolateLayerChange,
@@ -199,7 +199,7 @@ export function TextureTransformPanel({
           title="Reset all transforms to their original values"
           aria-label="Reset all transforms to their original values"
           disabled={disabled}
-          onClick={onResetAll}
+          onClick={() => { endGesture(); onResetAll(); }}
         >
           <RotateCcw size={14} aria-hidden="true" />
         </Button>
@@ -263,6 +263,7 @@ export function TextureTransformPanel({
               disabled={disabled}
               valueDisabled={shared}
               onChange={(value) => changeField(config.key, value)}
+              onReset={() => { endGesture(); onFieldReset(config.key); }}
               onPushToAll={() => onPushFieldToAll(config.key)}
               onInteractionStart={() => startGesture()}
               onInteractionEnd={endGesture}

@@ -187,10 +187,9 @@ export function discoverGroupSelectTargets(
 ): GroupSelectDiscovery {
   const targets: GroupSelectTargetInfo[] = [];
   const occurrences = new Map<string, number>();
-  const operation = messages.operation as { operation_node?: Many<OperationNodeMsg> };
   const variables = collectVariables(messages);
 
-  walkStages(operation.operation_node, ['operation', 'operation_node'], ({ select }, _current, preceding) => {
+  walkStages(messages.operation.operation_node, ['operation', 'operation_node'], ({ select }, _current, preceding) => {
     const groupsRef = directLiteralGroupRef(select?.groups);
     if (!select || groupsRef === undefined) return;
 

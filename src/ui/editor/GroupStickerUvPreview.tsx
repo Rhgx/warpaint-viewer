@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { stickerCoverageQuad, type StickerAffineQuad } from '../../editor/sticker/stickerGeometry';
+import { stickerCoverageQuad } from '../../editor/sticker/stickerGeometry';
+import type { StickerPlacementQuad } from '../../editor/sticker/viewerStickerPlacement';
 
 export interface GroupStickerPreviewSources {
   readonly maskSrc: string;
@@ -10,7 +11,7 @@ export interface GroupStickerPreviewSources {
 }
 
 interface PreviewRuntime {
-  draw(quad: StickerAffineQuad): void;
+  draw(quad: StickerPlacementQuad): void;
   dispose(): void;
 }
 
@@ -223,7 +224,7 @@ export function GroupStickerUvPreview({
   quad,
 }: {
   readonly sources: GroupStickerPreviewSources;
-  readonly quad: StickerAffineQuad;
+  readonly quad: StickerPlacementQuad;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const runtimeRef = useRef<PreviewRuntime | null>(null);

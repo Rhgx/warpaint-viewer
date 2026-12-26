@@ -51,8 +51,6 @@ function turntableToast(status: TurntableStatus | null, since: { at: number; don
 }
 
 interface UseTurntableCaptureOptions {
-  turntableFormat: TurntableFormat;
-  patch: (p: Partial<ControlsState>) => void;
   onSaveTurntable: (onStatus: (status: TurntableStatus) => void, signal?: AbortSignal) => Promise<boolean>;
   /** The first weapon has painted (or boot finished without one). */
   bootReady: boolean;
@@ -79,8 +77,6 @@ interface UseTurntableCaptureOptions {
 
 /** Animated capture: format support, progress toast, cancel/retry, and abort-on-change. */
 export function useTurntableCapture({
-  turntableFormat,
-  patch,
   onSaveTurntable,
   bootReady,
   selectedKitId,
@@ -109,18 +105,15 @@ export function useTurntableCapture({
     if (!bootReady) return;
     let cancelled = false;
     void supportedTurntableFormats().then((formats) => {
-      if (cancelled) return;
-      setTurntableFormats(formats);
-      if (!formats.includes(turntableFormat)) patch({ turntableFormat: 'gif' });
+      if (!cancelled) setTurntableFormats(formats);
     });
     return () => { cancelled = true; };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [bootReady]);
 
   const [turntableStatus, setTurntableStatus] = useState<TurntableStatus | null>(null);
   const turntableCaptureControllerRef = useRef<AbortController | null>(null);
   // Set at the first frame, so setup time does not skew the remaining-time estimate.
-  const turntableProgressStartRef = useRef<{ at: number; done: number } | null>(null);
+  const [turntableProgressStart, setTurntableProgressStart] = useState<{ at: number; done: number } | null>(null);
 
   /** Resolves to whether a file was saved; the toast says why not. */
   const startTurntableCapture = useCallback(async () => {
@@ -130,8 +123,8 @@ export function useTurntableCapture({
     turntableCaptureControllerRef.current = controller;
     try {
       return await onSaveTurntable((status) => {
-        if (status.phase !== 'rendering' || status.done === 0) turntableProgressStartRef.current = null;
-        else turntableProgressStartRef.current ??= { at: performance.now(), done: status.done };
+        const progress = status.phase === 'rendering' && status.done > 0 ? { at: performance.now(), done: status.done } : null;
+        setTurntableProgressStart((start) => progress && (start ?? progress));
         setTurntableStatus(status);
       }, controller.signal);
     } finally {
@@ -183,7 +176,7 @@ export function useTurntableCapture({
     startTurntableCapture,
     turntableToastProps: {
       open: turntableStatus !== null,
-      ...turntableToast(turntableStatus, turntableProgressStartRef.current),
+      ...turntableToast(turntableStatus, turntableProgressStart),
       actions: turntableCaptureActions,
     },
     closeTurntableToast: () => setTurntableStatus(null),

@@ -3,11 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComposeResult, Compositor } from '../../compositor/compositor';
 import { resolveRecipe as resolveSeededRecipe, type ResolvedNode, type ResolvedTexture } from '../../compositor/resolve';
 import type { DataSource } from '../../data/loader';
+import { compositeDimensions } from '../../hooks/useComposedPaint';
 import type { useCustomDefinitions } from '../../hooks/useCustomDefinitions';
 import type { useStockDefinitions } from '../../hooks/useStockDefinitions';
 import { isCustomKitId } from '../../protodefs/types';
 import type { SeedRangeDivergence, SeedRangeValue } from '../../ui/editor/SeedRangeField';
-import type { TextureTransformFields, TextureTransformPanelProps } from '../../ui/editor/TextureTransformPanel';
+import type { TextureTransformFields, TextureTransformPanelField, TextureTransformPanelProps } from '../../ui/editor/TextureTransformPanel';
 import type { ControlsState } from '../../viewer/controls';
 import type { Viewer } from '../../viewer/Viewer';
 import { groupByteToCompositorBucket } from '../layers/groupSampling';
@@ -17,19 +18,21 @@ import {
   weaponWritableTransformFields,
   type TextureTransformField,
 } from './transformMutations';
-import { collectResolvedLayerTextureNodes } from '../layers/recipeLayers';
+import { collectLayerTextureNodes } from '../layers/recipeLayers';
 import { mapResolvedTextureReferences } from '../sticker/stickerSurface';
 import { protoTextureReference } from '../sticker/stickerTargets';
 import { collectResolvedLayerIsolationNodes, preferredLayerOccurrenceIndex } from './transformIsolation';
 import {
   TRANSFORM_FIELD_TO_PROTO,
   TRANSFORM_LIVE_PREVIEW_MAX_SIZE,
+  TRANSFORM_PANEL_FIELDS,
   previewTextureTransformRange,
   sharedTransformPanelFields,
   transformFieldsFromInfo,
+  transformFlipRange,
   transformInfoHasEdits,
+  transformPanelValues,
   transformRangeStatesEqual,
-  transformTargetForScope,
 } from './transformFields';
 import {
   discoverBaseTextureTransformTarget,
@@ -69,11 +72,9 @@ interface UseTransformEditorOptions extends
     | 'provenanceStatus'
     | 'weaponSlots'
     | 'paintSubView'
-    | 'beginSessionTransformGesture'
-    | 'endSessionTransformGesture'
     | 'setSessionTransformRange'
     | 'pushSessionTransformRangeToAll'
-    | 'setSessionTransformFlip'
+    | 'resetSessionTransform'
     | 'setSessionLayerTeamColors'
     | 'setSessionLayerTeamTexture'
   >,
@@ -118,11 +119,9 @@ export function useTransformEditor({
   provenanceStatus,
   weaponSlots,
   paintSubView,
-  beginSessionTransformGesture,
-  endSessionTransformGesture,
   setSessionTransformRange,
   pushSessionTransformRangeToAll,
-  setSessionTransformFlip,
+  resetSessionTransform,
   setSessionLayerTeamColors,
   setSessionLayerTeamTexture,
   activeEditorLayerIndex,
@@ -366,7 +365,7 @@ export function useTransformEditor({
     if (weaponBaseLayerActive) return resolvedBaseNode;
     if (!resolvedPreviewRecipe) return null;
     if (activeGroupVisualIndex < 0) return null;
-    const layerNode = collectResolvedLayerTextureNodes(resolvedPreviewRecipe)[activeGroupVisualIndex];
+    const layerNode = collectLayerTextureNodes(resolvedPreviewRecipe)[activeGroupVisualIndex];
     if (layerChildIndex === undefined) return layerNode ?? null;
     const child = layerNode?.type === 'texture_lookup' ? undefined : layerNode?.nodes[layerChildIndex];
     return child?.type === 'texture_lookup' ? child : null;
@@ -493,17 +492,14 @@ export function useTransformEditor({
       clearIsolation();
       return;
     }
-    const weapon = data.manifest.weapons.find((entry) => entry.key === state.weaponKey);
-    if (!weapon) return;
     let cancelled = false;
-    const fullWidth = weapon.compositeWidth ?? 1024;
-    const fullHeight = weapon.compositeHeight ?? 1024;
+    const full = compositeDimensions(data, state.weaponKey);
     const scale = transformDraft
-      ? Math.min(1, TRANSFORM_LIVE_PREVIEW_MAX_SIZE / Math.max(fullWidth, fullHeight))
+      ? Math.min(1, TRANSFORM_LIVE_PREVIEW_MAX_SIZE / Math.max(full.width, full.height))
       : 1;
     const dimensions = {
-      width: Math.max(1, Math.round(fullWidth * scale)),
-      height: Math.max(1, Math.round(fullHeight * scale)),
+      width: Math.max(1, Math.round(full.width * scale)),
+      height: Math.max(1, Math.round(full.height * scale)),
     };
     const compose = transformDraft
       ? compositor.composeResolvedLatest('transform-isolation', activeTransformIsolationNode, dimensions)
@@ -567,15 +563,15 @@ export function useTransformEditor({
   );
   const sharedTransformFields = weaponWritableFields ? sharedTransformPanelFields(weaponWritableFields) : undefined;
   const weaponOverridePaths = weaponSlots.map((slot) => [...slot.path, 'data', 'variable']);
-  const pushFieldToAll = (key: keyof TextureTransformFields, value: SeedRangeValue): boolean => (
+  const pushFieldToAll = (key: TextureTransformPanelField, value: SeedRangeValue): boolean => (
     activeTransformTarget !== null && !transformDisabled
       && pushSessionTransformRangeToAll(activeTransformTarget, TRANSFORM_FIELD_TO_PROTO[key], value, weaponOverridePaths)
   );
-  const commitTransformField = (key: keyof TextureTransformFields, value: SeedRangeValue): boolean => {
+  const commitTransformField = (key: TextureTransformPanelField, value: SeedRangeValue): boolean => {
     if (transformScope === 'all') return pushFieldToAll(key, value);
     if (!activeTransformTarget || transformDisabled) return false;
     if (!canEditTransformField(TRANSFORM_FIELD_TO_PROTO[key])) return false;
-    return setSessionTransformRange(transformTargetForScope(activeTransformTarget, transformScope), TRANSFORM_FIELD_TO_PROTO[key], value);
+    return setSessionTransformRange(activeTransformTarget, TRANSFORM_FIELD_TO_PROTO[key], value);
   };
   const handleTransformFieldChange = (key: keyof TextureTransformFields, value: SeedRangeValue) => {
     if (!transformGestureActiveRef.current) {
@@ -588,53 +584,34 @@ export function useTransformEditor({
     transformDraftRef.current = draft;
     setTransformDraft(draft);
   };
-  const handleTransformFlipChange = (axis: 'u' | 'v', allowed: boolean) => {
-    if (!activeTransformTarget || transformDisabled) return;
-    if (!canEditTransformField(axis === 'u' ? 'flip_u' : 'flip_v')) return;
-    setSessionTransformFlip(transformTargetForScope(activeTransformTarget, transformScope), axis, allowed);
-  };
-  const handleTransformResetAll = () => {
-    if (!activeTransformTarget || transformDisabled) return;
-    if (weaponWritableFields?.length === 0) return;
-    const target = transformTargetForScope(activeTransformTarget, transformScope);
-    const original = originalTransformTargetInfo;
-    const originalFields = transformFieldsFromInfo(original);
-    const resetRange = (key: keyof TextureTransformFields) => {
-      const field = TRANSFORM_FIELD_TO_PROTO[key];
-      if (!canEditTransformField(field)) return;
-      if (transformScope === 'all' && editorCurrent && editorOriginal && original
-        && transformFieldFacts(original)[field].headerInherits) {
-        // An All Weapons edit deletes every weapon's own override, so bring back the ones the paint had.
-        // Sticker and graph edits can move the stage, so the loaded paint is read at its own path.
-        const authored = authoredWeaponRanges(editorOriginal, original.target.stagePath, field, weaponOverridePaths);
-        const current = authoredWeaponRanges(editorCurrent, target.stagePath, field, weaponOverridePaths);
-        if (JSON.stringify(authored) !== JSON.stringify(current)) {
-          pushSessionTransformRangeToAll(target, field, originalFields[key], weaponOverridePaths);
-          for (const { path, value } of authored) {
-            setSessionTransformRange({ stagePath: target.stagePath, weaponOverridePath: path }, field, value);
-          }
-          return;
-        }
-      }
-      setSessionTransformRange(target, field, originalFields[key]);
-    };
-    beginSessionTransformGesture();
-    resetRange('rotation');
-    resetRange('scale');
-    resetRange('offsetU');
-    resetRange('offsetV');
-    // The boxes cannot show a seeded flip ('0 1'), so an untouched one must not be written back as off.
-    const flipU = original?.flipU.allowed ?? false;
-    const flipV = original?.flipV.allowed ?? false;
-    if (canEditTransformField('flip_u') && flipU !== activeTransformTargetInfo?.flipU.allowed) setSessionTransformFlip(target, 'u', flipU);
-    if (canEditTransformField('flip_v') && flipV !== activeTransformTargetInfo?.flipV.allowed) setSessionTransformFlip(target, 'v', flipV);
-    endSessionTransformGesture();
-  };
   const authoredTransformFields = transformFieldsFromInfo(activeTransformTargetInfo);
   const transformFields: TextureTransformFields = transformDraft
     ? { ...authoredTransformFields, [transformDraft.key]: transformDraft.value }
     : authoredTransformFields;
   const originalTransformFields = transformFieldsFromInfo(originalTransformTargetInfo);
+  const surface = compositeDimensions(data, state.weaponKey);
+  const resetTransformFields = (keys: readonly TextureTransformPanelField[]) => {
+    if (!activeTransformTarget || transformDisabled) return;
+    const original = originalTransformTargetInfo;
+    const originalValues = transformPanelValues(original);
+    const shownValues = { ...transformPanelValues(activeTransformTargetInfo), ...transformFields };
+    const resets = keys.filter((key) => canEditTransformField(TRANSFORM_FIELD_TO_PROTO[key])).map((key) => {
+      const field = TRANSFORM_FIELD_TO_PROTO[key];
+      return {
+        field,
+        value: originalValues[key],
+        edited: !transformRangeStatesEqual(shownValues[key], originalValues[key]),
+        // Sticker and graph edits can move the stage, so the loaded paint is read at its own path.
+        weaponRanges: transformScope === 'all' && editorOriginal && original && transformFieldFacts(original)[field].headerInherits
+          ? authoredWeaponRanges(editorOriginal, original.target.stagePath, field, weaponOverridePaths)
+          : undefined,
+      };
+    });
+    resetSessionTransform(activeTransformTarget, resets, weaponOverridePaths);
+    // A saved edit's draft stays on screen until its preview lands, which would hide the reset.
+    transformDraftCommitGenerationRef.current = null;
+    setTransformDraft(null);
+  };
   const transformEditorProps: TextureTransformPanelProps | undefined = editorSelectors.length > 0 ? {
     layerLabel: weaponBaseLayerActive
       ? baseTextureTransform?.label ?? 'Base Texture'
@@ -655,22 +632,20 @@ export function useTransformEditor({
     isolateLayer: transformIsolateLayer,
     uvTextureSrc: transformUvSurfaceUrl,
     uvIsolationOverlaySrc: transformUvIsolationOverlayUrl,
-    previewAspect: (() => {
-      const weapon = data?.manifest.weapons.find((entry) => entry.key === state.weaponKey);
-      return (weapon?.compositeWidth ?? 1024) / (weapon?.compositeHeight ?? 1024);
-    })(),
+    previewAspect: surface.width / surface.height,
     uvSurfaceLoading: transformUvSurfaceLoading,
     disabled: transformDisabled,
     sharedFields: sharedTransformFields,
     onFieldChange: handleTransformFieldChange,
-    onFlipChange: handleTransformFlipChange,
+    onFlipChange: (axis, allowed) => { commitTransformField(axis === 'u' ? 'flipU' : 'flipV', transformFlipRange(allowed)); },
     onScopeChange: setTransformScope,
     onIsolateLayerChange: (active) => {
       if (!active) resetComposeKey();
       setTransformIsolateLayer(active);
     },
     onPushFieldToAll: (key) => { pushFieldToAll(key, transformFields[key]); },
-    onResetAll: handleTransformResetAll,
+    onFieldReset: (key) => resetTransformFields([key]),
+    onResetAll: () => resetTransformFields(TRANSFORM_PANEL_FIELDS),
     onInteractionStart: () => {
       transformGestureActiveRef.current = true;
       transformDraftRef.current = null;

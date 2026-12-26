@@ -119,12 +119,9 @@ export function useEditorCore({
     equalizeStickerVariantWeights: equalizeSessionStickerVariantWeights,
     setLayerTeamColors: setSessionLayerTeamColors,
     setLayerTeamTexture: setSessionLayerTeamTexture,
-    beginTransformGesture: beginSessionTransformGesture,
-    endTransformGesture: endSessionTransformGesture,
     setTransformRange: setSessionTransformRange,
     pushTransformRangeToAll: pushSessionTransformRangeToAll,
-    setTransformFlip: setSessionTransformFlip,
-    setWeaponMaterial: setSessionWeaponMaterial,
+    resetTransform: resetSessionTransform,
     setWeaponMaterials: setSessionWeaponMaterials,
     undo: undoEditor,
     redo: redoEditor,
@@ -192,8 +189,11 @@ export function useEditorCore({
     }
     if (editorDirty) return;
     editorSourceGenerationRef.current = definitions.generation;
+    // A reload would otherwise read the edited preview as the new baseline.
+    clearImportedPreviewKit();
+    clearStockPreviewKit();
     void reloadEditor();
-  }, [definitions.generation, editableKitId, editorDirty, reloadEditor]);
+  }, [clearImportedPreviewKit, clearStockPreviewKit, definitions.generation, editableKitId, editorDirty, reloadEditor]);
 
   const editorDraftKey = editableKitId === null
     ? null
@@ -204,7 +204,6 @@ export function useEditorCore({
     key: editorStatus === 'ready' ? editorDraftKey : null,
     kitId: editorStatus === 'ready' ? editableKitId : null,
     paintName: selectedKit?.name,
-    revision: editorRevision,
     original: editorStatus === 'ready' ? editorOriginalBundle : null,
     current: editorStatus === 'ready' ? editorBundle : null,
     dirty: editorDirty,
@@ -222,8 +221,7 @@ export function useEditorCore({
     });
     return () => { cancelled = true; };
   }, [
-    definitions,
-    stockEditGeneration,
+    editorDefinitionGeneration,
     getRecipeWithProvenance,
     editableKitId,
     editorCurrent,
@@ -345,12 +343,9 @@ export function useEditorCore({
     equalizeSessionStickerVariantWeights,
     setSessionLayerTeamColors,
     setSessionLayerTeamTexture,
-    beginSessionTransformGesture,
-    endSessionTransformGesture,
     setSessionTransformRange,
     pushSessionTransformRangeToAll,
-    setSessionTransformFlip,
-    setSessionWeaponMaterial,
+    resetSessionTransform,
     setSessionWeaponMaterials,
     undoEditor,
     redoEditor,

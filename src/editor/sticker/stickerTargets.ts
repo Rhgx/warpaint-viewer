@@ -12,10 +12,12 @@ import {
   type VarFieldMsg,
 } from '../../protodefs/messages';
 import { manyEntryPath } from '../../protodefs/decoderShared';
+import { literalFieldValue } from '../../protodefs/values';
 import { sourceTextureIdentity } from '../../source/paths';
-import type { StickerQuad, StickerTarget } from './stickerMutations';
+import type { StickerTarget } from './stickerMutations';
 import { editableHeaders } from '../mutationCore';
 import { setStickerDestQuad } from './stickerMutations';
+import type { StickerPlacementQuad } from './viewerStickerPlacement';
 
 /** A field as authored in the operation, alongside the value the resolver uses. */
 interface StickerResolvedField {
@@ -48,7 +50,7 @@ export interface StickerPlacementTarget {
   readonly destTr: StickerResolvedField;
   readonly destBl: StickerResolvedField;
   /** Present only when the full affine quad can be changed safely. */
-  readonly quad?: StickerQuad;
+  readonly quad?: StickerPlacementQuad;
   readonly editable: boolean;
   /** Human-readable refusal reason when editable is false. */
   readonly reason?: string;
@@ -93,14 +95,6 @@ function coalesceLogicalStickerTargets(targets: readonly StickerPlacementTarget[
     };
   }
   return output;
-}
-
-function literalFieldValue(field: VarFieldMsg | undefined): string | undefined {
-  if (!field) return undefined;
-  for (const key of ['string', 'float', 'double', 'uint32', 'uint64', 'sint32', 'sint64', 'bool'] as const) {
-    if (field[key] !== undefined) return String(field[key]);
-  }
-  return undefined;
 }
 
 function editableVariableValue(messages: ProtoDefKitMessages, name: string): string | undefined {
@@ -157,7 +151,7 @@ function editableLocalSourcePath(field: StickerResolvedField): readonly string[]
 function preflightEdit(
   messages: ProtoDefKitMessages,
   target: StickerTarget,
-  quad: StickerQuad,
+  quad: StickerPlacementQuad,
 ): string | undefined {
   try {
     // Clone-only dry run: proves the source scope before the UI offers a draggable target.
@@ -220,7 +214,7 @@ export function discoverStickerPlacementTargets(
       const tr = parseEditableVec2(destTr);
       const bl = parseEditableVec2(destBl);
       let reason: string | undefined;
-      let quad: StickerQuad | undefined;
+      let quad: StickerPlacementQuad | undefined;
       if (!stickerStage.dest_tl || !stickerStage.dest_tr || !stickerStage.dest_bl) {
         reason = 'This sticker is missing one or more corner positions, so it cannot be moved.';
       } else if (!tl || !tr || !bl) {
@@ -271,7 +265,7 @@ export function discoverStickerPlacementTargets(
   };
 
   visitNodes(
-    (messages.operation as { operation_node?: Many<OperationNodeMsg> }).operation_node,
+    messages.operation.operation_node,
     ['operation', 'operation_node'],
   );
   return coalesceLogicalStickerTargets(output);

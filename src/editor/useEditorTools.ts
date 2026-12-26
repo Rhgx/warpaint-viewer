@@ -34,7 +34,6 @@ type EditorToolsOptions = {
   weaponName: TransformOptions['weaponName'];
   editorRecipes: LayersOptions['editorRecipes'];
   stockEditGeneration: TransformOptions['stockEditGeneration'];
-  getImportedRecipeWithProvenance: PartsOptions['definitions']['getRecipeWithProvenance'];
   getStockRecipeWithProvenance: TransformOptions['getStockRecipeWithProvenance'];
   resetComposeKey: TransformOptions['resetComposeKey'];
   setHintDismissed: StickerOptions['setHintDismissed'];
@@ -94,11 +93,9 @@ export function useEditorTools({
     equalizeSessionStickerVariantWeights,
     setSessionLayerTeamColors,
     setSessionLayerTeamTexture,
-    beginSessionTransformGesture,
-    endSessionTransformGesture,
     setSessionTransformRange,
     pushSessionTransformRangeToAll,
-    setSessionTransformFlip,
+    resetSessionTransform,
     undoEditor,
     redoEditor,
     resetEditor,
@@ -193,11 +190,9 @@ export function useEditorTools({
     provenanceStatus,
     weaponSlots,
     paintSubView,
-    beginSessionTransformGesture,
-    endSessionTransformGesture,
     setSessionTransformRange,
     pushSessionTransformRangeToAll,
-    setSessionTransformFlip,
+    resetSessionTransform,
     setSessionLayerTeamColors,
     setSessionLayerTeamTexture,
     activeEditorLayerIndex,

@@ -1,3 +1,5 @@
+import type { StickerPlacementQuad } from './viewerStickerPlacement';
+
 /**
  * Sticker geometry shared by the 2D and model-side editors. Values are texture-relative (0-1),
  * with x and y at the sticker centre, so both views hand the same placement to the mutation layer.
@@ -30,12 +32,7 @@ export interface StickerResizeOptions {
   readonly preserveAspect?: boolean;
 }
 
-/** The three authored points of a sticker destination parallelogram. */
-export interface StickerAffineQuad {
-  readonly tl: readonly [number, number];
-  readonly tr: readonly [number, number];
-  readonly bl: readonly [number, number];
-}
+export type StickerAffineQuad = StickerPlacementQuad;
 
 export interface StickerPlacementReadResult {
   readonly placement?: StickerPlacement;
@@ -137,12 +134,12 @@ function cornerSigns(corner: StickerCorner): StickerPoint {
   }
 }
 
-function isFiniteQuad(quad: StickerAffineQuad): boolean {
+function isFiniteQuad(quad: StickerPlacementQuad): boolean {
   return [quad.tl, quad.tr, quad.bl].every(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
 }
 
 /** The rectangle Source paints (CTCApplyStickerStage): TL->BL is exact and the horizontal edge is its perpendicular with length TL->TR. */
-export function stickerCoverageQuad(quad: StickerAffineQuad): StickerAffineQuad {
+export function stickerCoverageQuad(quad: StickerPlacementQuad): StickerPlacementQuad {
   const uX = quad.tr[0] - quad.tl[0], uY = quad.tr[1] - quad.tl[1];
   const vX = quad.bl[0] - quad.tl[0], vY = quad.bl[1] - quad.tl[1];
   const s = Math.hypot(uX, uY) / Math.hypot(vX, vY) * (uX * vY - uY * vX > 0 ? 1 : -1);
@@ -151,7 +148,7 @@ export function stickerCoverageQuad(quad: StickerAffineQuad): StickerAffineQuad 
 }
 
 /** Convert a compact placement to the three-point form without clamping, so an authored quad round-trips exactly. */
-export function stickerPlacementToQuad(placement: StickerPlacement): StickerAffineQuad {
+export function stickerPlacementToQuad(placement: StickerPlacement): StickerPlacementQuad {
   const topRightOffset = rotateStickerPoint({ x: placement.width / 2, y: -placement.height / 2 }, placement.rotation);
   const topLeftOffset = rotateStickerPoint({ x: -placement.width / 2, y: -placement.height / 2 }, placement.rotation);
   const bottomLeftOffset = rotateStickerPoint({ x: -placement.width / 2, y: placement.height / 2 }, placement.rotation);
@@ -163,7 +160,7 @@ export function stickerPlacementToQuad(placement: StickerPlacement): StickerAffi
 }
 
 /** Read an authored quad into the controls, which describe the painted rectangle. Edit skewed quads with applyStickerPlacementToQuad. */
-export function stickerPlacementFromQuad(quad: StickerAffineQuad): StickerPlacementReadResult {
+export function stickerPlacementFromQuad(quad: StickerPlacementQuad): StickerPlacementReadResult {
   if (!isFiniteQuad(quad)) return { editable: false, reason: 'This sticker has invalid placement data.' };
   const horizontal = { x: quad.tr[0] - quad.tl[0], y: quad.tr[1] - quad.tl[1] };
   const vertical = { x: quad.bl[0] - quad.tl[0], y: quad.bl[1] - quad.tl[1] };
@@ -200,9 +197,9 @@ export function stickerPlacementFromQuad(quad: StickerAffineQuad): StickerPlacem
 
 /** Apply a compact move/scale/rotation delta while preserving authored shear. */
 export function applyStickerPlacementToQuad(
-  quad: StickerAffineQuad,
+  quad: StickerPlacementQuad,
   next: StickerPlacement,
-): StickerAffineQuad | undefined {
+): StickerPlacementQuad | undefined {
   const current = stickerPlacementFromQuad(quad);
   if (!current.editable || !current.placement) return undefined;
   const source = current.placement;

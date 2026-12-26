@@ -58,7 +58,7 @@ import { LAYOUT_FILE_EXTENSION } from '../showcase/boardFileName';
 import { useBoardFileDrop } from './useBoardFileDrop';
 
 // Selftest page is code-split: it never loads in normal use.
-const SelfTestPage = lazy(() => import('../dev/selftest').then((m) => ({ default: m.SelfTestPage })));
+const SelfTestPage = lazy(() => import('../dev/selftest/SelfTestPage').then((m) => ({ default: m.SelfTestPage })));
 // Loaded lazily: the custom-file UI pulls in texture decoders and a large editor.
 const loadWorkbench = () => import('../ui/workbench/CustomWarpaintWorkbench').then((m) => ({ default: m.CustomWarpaintWorkbench }));
 const CustomWarpaintWorkbench = lazy(loadWorkbench);
@@ -209,10 +209,7 @@ function MainApp() {
     getRecipeWithProvenance: getStockRecipeWithProvenance,
     editGeneration: stockEditGeneration,
   } = stockDefinitions;
-  const {
-    exportKitBundle: exportImportedKitBundle,
-    getRecipeWithProvenance: getImportedRecipeWithProvenance,
-  } = definitions;
+  const { exportKitBundle: exportImportedKitBundle } = definitions;
   const composeCache = useComposeCache();
   const { resetComposeKey, disposeCache } = composeCache;
   const retryLoad = useCallback(() => {
@@ -250,7 +247,6 @@ function MainApp() {
     editorCanRedo,
     editorSessionError,
     setSessionStickerQuad,
-    setSessionWeaponMaterial,
     setSessionWeaponMaterials,
     replaceOperationGraph,
     setDefinitionVariable,
@@ -398,7 +394,6 @@ function MainApp() {
     weaponName,
     editorRecipes,
     stockEditGeneration,
-    getImportedRecipeWithProvenance,
     getStockRecipeWithProvenance,
     resetComposeKey,
     setHintDismissed,
@@ -619,6 +614,7 @@ function MainApp() {
     definitionsState: definitions.state,
     exportStockKit: stockDefinitions.exportKit,
     editorDirty,
+    discardEdits: resetEditorSynced,
     onSelectKit,
     selectedKit,
   });
@@ -651,8 +647,6 @@ function MainApp() {
     },
   });
   const { turntableFormats, startTurntableCapture, turntableToastProps, closeTurntableToast } = useTurntableCapture({
-    turntableFormat: state.turntableFormat,
-    patch,
     onSaveTurntable,
     bootReady: boot.progress >= 100,
     selectedKitId,
@@ -685,8 +679,6 @@ function MainApp() {
   );
   const renderedCustomIcons = useCustomWarpaintIcons({
     enabled: engineReady,
-    generation: definitions.generation,
-    packageGeneration,
     kits: definitions.catalogKits,
     paintTool: paintToolForIcons,
     modelUrl: data && paintToolForIcons ? data.getModelUrl(paintToolForIcons.key) : null,
@@ -700,7 +692,6 @@ function MainApp() {
     editorStatus,
     editorCurrent,
     weaponSlots,
-    setSessionWeaponMaterial,
     setSessionWeaponMaterials,
     data,
     mountedMaterialPaths,
@@ -850,7 +841,7 @@ function MainApp() {
             <Suspense fallback={<div className="grid h-full place-items-center text-12 text-dim" data-slot="workbench-loading">Loading custom files…</div>}>
               <CustomWarpaintWorkbench
                 key={`${selectedKitId ?? 'empty'}|${state.weaponKey}`}
-                recipes={workbenchTab === 'package' || workbenchTab === 'definitions' ? [] : editorRecipes}
+                recipes={editorRecipes}
                 definitions={definitionsState}
                 tab={workbenchTab}
                 onTabChange={changeWorkbenchTab}

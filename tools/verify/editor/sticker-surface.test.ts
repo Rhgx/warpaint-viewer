@@ -80,6 +80,10 @@ test('sticker surface preview source contract', () => {
   assert.ok(withoutLogicalSticker?.type === 'combine_add');
   assert.equal(withoutLogicalSticker.nodes[0], firstSticker.nodes[0]);
   assert.equal(withoutLogicalSticker.nodes[1], secondSticker.nodes[0]);
+  // An added sticker wraps the old one in each wear branch, so the old one still counts as an occurrence.
+  const added: ApplyStickerNode = { ...firstSticker, stickers: [{ base: 'stickers/added' }] };
+  const wearBranches: CombineNode = { type: 'combine_add', nodes: [{ ...added, nodes: [firstSticker] }, { ...added, nodes: [secondSticker] }] };
+  assert.deepEqual(recipeWithoutStickerOccurrences(wearBranches, [0, 2]), completeRecipe);
 
   const transform = {
     black: 0, white: 1, gamma: 1, rotationDeg: 0,

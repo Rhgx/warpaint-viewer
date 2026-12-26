@@ -2,8 +2,9 @@ import type { ProtoDefKitMessages } from '../../protodefs/types';
 import {
   many, type Many, type OperationNodeMsg, type TextureStageMsg, type VarDefMsg, type VarFieldMsg,
 } from '../../protodefs/messages';
+import { literalFieldValue } from '../../protodefs/values';
 import {
-  EditorMutationAmbiguityError, cloneMessages, collectStages, literalFieldValue, readAtPath, replaceMany,
+  EditorMutationAmbiguityError, cloneMessages, collectStages, readAtPath, replaceMany,
   setSelectFieldValue, weaponOverrideCollection,
 } from '../mutationCore';
 
@@ -100,13 +101,13 @@ function formatTransformRange(value: TextureTransformRangeValue): string {
 }
 
 /**
- * Writes one range field on a texture_lookup stage, keeping its Fixed or Varies
- * shape. Provenance follows the select mutations.
+ * Writes one field on a texture_lookup stage, keeping its Fixed or Varies shape.
+ * A flip is a range of 0 and 1. Provenance follows the select mutations.
  */
 export function setTextureTransformRange(
   messages: ProtoDefKitMessages,
   target: TextureTransformTarget,
-  field: TextureTransformRangeField,
+  field: TextureTransformField,
   value: TextureTransformRangeValue,
 ): ProtoDefKitMessages {
   const next = cloneMessages(messages);
@@ -124,7 +125,7 @@ export function setTextureTransformRange(
 export function pushTextureTransformRangeToAllWeapons(
   messages: ProtoDefKitMessages,
   target: TextureTransformTarget,
-  field: TextureTransformRangeField,
+  field: TextureTransformField,
   value: TextureTransformRangeValue,
   weaponOverridePaths: readonly (readonly string[])[],
 ): ProtoDefKitMessages {
@@ -179,7 +180,7 @@ export function setTextureLayerTeamColors(
   delete stage.texture_red;
   delete stage.texture_blue;
   // Templates can hide team artwork from this snapshot, so only template-free operations are known to have none left.
-  const nodes = (next.operation as { operation_node?: Many<OperationNodeMsg> }).operation_node;
+  const nodes = next.operation.operation_node;
   const usesTemplates = JSON.stringify(nodes ?? null).includes('"operation_template"');
   if (!usesTemplates && !operationHasTeamTextures(nodes)) delete next.definition.has_team_textures;
   return next;
@@ -233,21 +234,5 @@ export function setTextureLayerTeamTexture(
     throw new EditorMutationAmbiguityError('Turn on team colors for this layer first.');
   }
   stage[team === 'red' ? 'texture_red' : 'texture_blue'] = { string: textureReference.trim() };
-  return next;
-}
-
-/** Writes one deterministic mirroring flip field. */
-export function setTextureTransformFlip(
-  messages: ProtoDefKitMessages,
-  target: TextureTransformTarget,
-  axis: 'u' | 'v',
-  allowed: boolean,
-): ProtoDefKitMessages {
-  const field: TextureTransformFlipField = axis === 'u' ? 'flip_u' : 'flip_v';
-  const next = cloneMessages(messages);
-  const stage = textureTransformStage(next.operation, target);
-  stage[field] = setSelectFieldValue(
-    next, stage[field] ?? {}, allowed ? '1' : '0', false, target.fieldSourcePaths?.[field], target.weaponOverridePath,
-  );
   return next;
 }

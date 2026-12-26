@@ -2,6 +2,7 @@ import type { ProtoDefKitMessages } from '../protodefs/types';
 import {
   many, type Many, type OperationNodeMsg, type OperationStageMsg, type VarDefMsg, type VarFieldMsg,
 } from '../protodefs/messages';
+import { literalFieldValue } from '../protodefs/values';
 
 /** A refused edit is preferable to silently changing a different authored scope. */
 export class EditorMutationAmbiguityError extends Error {
@@ -15,14 +16,6 @@ export function cloneMessages(messages: ProtoDefKitMessages): ProtoDefKitMessage
   // Exported proto messages are intentionally plain data. structuredClone keeps
   // unknown keys and singleton-vs-array field shape unlike JSON round-tripping.
   return structuredClone(messages);
-}
-
-export function literalFieldValue(field: VarFieldMsg | undefined): string | undefined {
-  if (!field) return undefined;
-  for (const key of ['string', 'float', 'double', 'uint32', 'uint64', 'sint32', 'sint64', 'bool'] as const) {
-    if (field[key] !== undefined) return String(field[key]);
-  }
-  return undefined;
 }
 
 /** The definition and operation headers, in lookup order. A missing or malformed header is skipped. */

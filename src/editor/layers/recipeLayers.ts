@@ -57,8 +57,6 @@ export function collectLayerTextureNodes<T extends { readonly type: string; read
   return output;
 }
 
-export { collectLayerTextureNodes as collectResolvedLayerTextureNodes };
-
 export function findRecipeTextureNode(node: RecipeNode, textureRef: string): Extract<RecipeNode, { type: 'texture_lookup' }> | null {
   let result = node.type === 'texture_lookup'
     && protoTextureReference(node.texture) === protoTextureReference(textureRef)
@@ -70,8 +68,9 @@ export function findRecipeTextureNode(node: RecipeNode, textureRef: string): Ext
   return result;
 }
 
+/** A wrapped sticker comes before its wrapper, as in discoverStickerPlacementTargets(). */
 export function collectAppliedStickers(node: ResolvedNode, output: ResolvedSticker[] = []): ResolvedSticker[] {
-  if (node.type === 'apply_sticker') output.push(node);
   if ('nodes' in node) for (const child of node.nodes) collectAppliedStickers(child, output);
+  if (node.type === 'apply_sticker') output.push(node);
   return output;
 }

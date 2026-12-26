@@ -152,7 +152,7 @@ export function recipeWithoutStickerOccurrences(
       const base = node.nodes[0];
       if (!base) return node;
       removed = true;
-      return base;
+      return visit(base);
     }
     if (!('nodes' in node)) return node;
     const nodes = node.nodes.map(visit);

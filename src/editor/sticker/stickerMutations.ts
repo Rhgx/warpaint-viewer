@@ -1,12 +1,12 @@
 import type { ProtoDefKitMessages } from '../../protodefs/types';
 import {
-  many, type Many, type OperationNodeMsg, type StickerStageMsg, type VarDefMsg, type VarFieldMsg,
+  many, type Many, type OperationNodeMsg, type StickerStageMsg, type VarDefMsg,
 } from '../../protodefs/messages';
-import { stickerWeightFromString } from '../../protodefs/values';
 import {
   EditorMutationAmbiguityError, cloneMessages, collectStages, editableHeaders, fieldWithLiteralLike, readAtPath,
-  replaceMany, selectFieldValue, setVariableFieldAtSourcePath,
+  replaceMany, setVariableFieldAtSourcePath,
 } from '../mutationCore';
+import type { StickerPlacementQuad } from './viewerStickerPlacement';
 
 export interface StickerTarget {
   occurrence: number;
@@ -14,25 +14,19 @@ export interface StickerTarget {
   destinationSourcePaths?: Partial<Record<'dest_tl' | 'dest_tr' | 'dest_bl', readonly string[]>>;
 }
 
-export interface StickerQuad {
-  tl: readonly [number, number];
-  tr: readonly [number, number];
-  bl: readonly [number, number];
-}
-
 export interface StickerStructureTarget {
   /** Exact authored apply_sticker paths represented by one logical sticker. */
   stagePaths: readonly (readonly string[])[];
-  /**
-   * Each variant's weight as resolved for the weapon, team, and wear being
-   * edited, in variant order. Without them, checks read header defaults.
-   */
-  effectiveWeights?: readonly number[];
 }
 
-function stickerTarget(operation: Record<string, unknown>, target: StickerTarget): StickerStageMsg {
+export interface StickerWeightTarget extends StickerStructureTarget {
+  /** Each variant's weight as resolved for the weapon, team, and wear being edited, in variant order. */
+  effectiveWeights: readonly number[];
+}
+
+function stickerTarget(operation: ProtoDefKitMessages['operation'], target: StickerTarget): StickerStageMsg {
   const matches: StickerStageMsg[] = [];
-  collectStages((operation as { operation_node?: Many<OperationNodeMsg> }).operation_node, (stage) => {
+  collectStages(operation.operation_node, (stage) => {
     if (stage.apply_sticker) matches.push(stage.apply_sticker);
   });
   const selected = matches[target.occurrence];
@@ -215,7 +209,7 @@ function setStickerField(
 export function setStickerDestQuad(
   messages: ProtoDefKitMessages,
   target: StickerTarget,
-  quad: StickerQuad,
+  quad: StickerPlacementQuad,
 ): ProtoDefKitMessages {
   const next = cloneMessages(messages);
   const stage = stickerTarget(next.operation, target);
@@ -250,7 +244,7 @@ export function setStickerDestQuad(
 export function addStickerStages(
   messages: ProtoDefKitMessages,
   target: StickerStructureTarget,
-  quad: StickerQuad,
+  quad: StickerPlacementQuad,
   baseReference: string,
 ): ProtoDefKitMessages {
   if (target.stagePaths.length === 0) throw new EditorMutationAmbiguityError('No authored sticker stage is available to add after.');
@@ -333,24 +327,22 @@ function stickerVariantStages(operation: Record<string, unknown>, target: Sticke
   return stages;
 }
 
-function currentVariantWeights(
-  messages: ProtoDefKitMessages,
-  variants: readonly { weight?: VarFieldMsg }[],
-  effectiveWeights: readonly number[] | undefined,
-): number[] {
-  if (effectiveWeights === undefined) {
-    return variants.map((variant) => stickerWeightFromString(variant.weight ? selectFieldValue(messages, variant.weight) : undefined));
-  }
+/** The total weight after `reweigh` changes some variants. */
+function variantWeightTotal(
+  variants: readonly unknown[],
+  effectiveWeights: readonly number[],
+  reweigh: (weight: number, index: number) => number,
+): number {
   if (effectiveWeights.length !== variants.length) {
     throw new EditorMutationAmbiguityError('Resolved sticker weights do not match this editable sticker.');
   }
-  return [...effectiveWeights];
+  return effectiveWeights.reduce((sum, weight, index) => sum + reweigh(weight, index), 0);
 }
 
 /** Sets one variant's relative weight. A variable weight is forked to a literal on this variant only. */
 export function setStickerVariantWeight(
   messages: ProtoDefKitMessages,
-  target: StickerStructureTarget,
+  target: StickerWeightTarget,
   index: number,
   weight: number,
 ): ProtoDefKitMessages {
@@ -359,10 +351,7 @@ export function setStickerVariantWeight(
   for (const stage of stickerVariantStages(next.operation, target)) {
     const variants = many(stage.sticker);
     if (!Number.isInteger(index) || !variants[index]) throw new EditorMutationAmbiguityError(`Sticker variant ${index + 1} does not exist.`);
-    const weights = currentVariantWeights(next, variants, target.effectiveWeights);
-    const total = weights.reduce((sum, current, position) => (
-      sum + (position === index ? weight : current)
-    ), 0);
+    const total = variantWeightTotal(variants, target.effectiveWeights, (current, position) => (position === index ? weight : current));
     if (total <= 0) throw new EditorMutationAmbiguityError('At least one sticker variant must keep a weight above 0.');
     const replaced = variants.map((variant, position) => (
       position === index ? { ...variant, weight: { float: weight } } : variant
@@ -393,7 +382,7 @@ export function addStickerVariant(
 /** Removes one variant from every occurrence of a sticker. The last variant cannot be removed. */
 export function removeStickerVariant(
   messages: ProtoDefKitMessages,
-  target: StickerStructureTarget,
+  target: StickerWeightTarget,
   index: number,
 ): ProtoDefKitMessages {
   const next = cloneMessages(messages);
@@ -402,8 +391,7 @@ export function removeStickerVariant(
     if (!Number.isInteger(index) || !variants[index]) throw new EditorMutationAmbiguityError(`Sticker variant ${index + 1} does not exist.`);
     const remaining = variants.filter((_, position) => position !== index);
     if (remaining.length === 0) throw new EditorMutationAmbiguityError('A sticker needs at least one variant.');
-    const weights = currentVariantWeights(next, variants, target.effectiveWeights);
-    const total = weights.reduce((sum, current, position) => (position === index ? sum : sum + current), 0);
+    const total = variantWeightTotal(variants, target.effectiveWeights, (current, position) => (position === index ? 0 : current));
     if (total <= 0) throw new EditorMutationAmbiguityError('The remaining sticker variants would all have weight 0.');
     replaceMany(stage as Record<string, unknown>, 'sticker', stage.sticker, remaining);
   }

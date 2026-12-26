@@ -10,6 +10,8 @@ function toNums(str: string | undefined): number[] {
   return String(str).trim().split(/\s+/).filter(Boolean).map(Number);
 }
 
+export function parseRange(str: string | undefined, dflt: [number, number]): [number, number];
+export function parseRange(str: string | undefined, dflt: null): [number, number] | null;
 export function parseRange(str: string | undefined, dflt: [number, number] | null): [number, number] | null {
   const n = toNums(str);
   if (n.length === 0) return dflt ? [...dflt] : null;
@@ -29,13 +31,6 @@ export function parseInverseRange(str: string | undefined, dflt: [number, number
   return [inverse(range[0]), inverse(range[1])];
 }
 
-export function parseVec2(str: string | undefined, dflt: [number, number]): [number, number] {
-  const n = toNums(str);
-  if (n.length >= 2) return [n[0], n[1]];
-  if (n.length === 1) return [n[0], n[0]];
-  return [...dflt];
-}
-
 /** A texture reference without its materials/ root or extension. */
 export function referenceStem(reference: string): string {
   return reference.trim().replace(/\\/g, '/').replace(/^materials\//i, '').replace(/\.(vtf|tga|psd|png|webp)$/i, '');
@@ -47,17 +42,19 @@ export function texturePublicPath(ref: string | undefined | null): string | null
   return stem ? `textures/${stem}.webp`.toLowerCase() : null;
 }
 
-export function varFieldValue(field: VarFieldMsg | undefined, dict: Map<string, VarEntry>): string | undefined {
-  if (field == null) return undefined;
-  if (field.variable) {
-    const entry = dict.get(field.variable);
-    if (entry !== undefined) return entry.value;
-  }
-  if (field.string !== undefined) return field.string;
-  for (const key of ['float', 'double', 'uint32', 'uint64', 'sint32', 'sint64', 'bool'] as const) {
-    if (field[key] !== undefined) return String(field[key]);
+/** A field's own value, whatever variable it names. */
+export function literalFieldValue(field: VarFieldMsg | undefined): string | undefined {
+  if (!field) return undefined;
+  for (const key of ['string', 'float', 'double', 'uint32', 'uint64', 'sint32', 'sint64', 'bool'] as const) {
+    // Imported JSON can hold null, which means no value.
+    if (field[key] != null) return String(field[key]);
   }
   return undefined;
+}
+
+export function varFieldValue(field: VarFieldMsg | undefined, dict: Map<string, VarEntry>): string | undefined {
+  const entry = field?.variable ? dict.get(field.variable) : undefined;
+  return entry ? entry.value : literalFieldValue(field);
 }
 
 /** A missing, blank, or non-numeric sticker weight counts as 1, matching the compositor. */
@@ -79,7 +76,7 @@ export function applyVarFieldOverrides(dict: Map<string, VarEntry>, fields: Many
   for (const field of many(fields)) {
     const entry = field.variable == null ? undefined : dict.get(field.variable);
     if (!entry || !entry.canOverride) continue;
-    const value = varFieldValue({ ...field, variable: undefined }, dict);
+    const value = literalFieldValue(field);
     if (value !== undefined) entry.value = value;
   }
 }

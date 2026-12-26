@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { DataSource } from '../../data/loader';
 import { packageHasMaterialOverride, type PackageMaterialPathIndex } from '../../source/vmt';
 import type { MaterialOverridesPanelProps, MaterialWeaponRow } from '../../ui/editor/MaterialOverridesPanel';
@@ -10,7 +10,6 @@ interface UseMaterialOverridesEditorOptions extends
     | 'editorStatus'
     | 'editorCurrent'
     | 'weaponSlots'
-    | 'setSessionWeaponMaterial'
     | 'setSessionWeaponMaterials'
   > {
   data: DataSource | null;
@@ -22,13 +21,10 @@ export function useMaterialOverridesEditor({
   editorStatus,
   editorCurrent,
   weaponSlots,
-  setSessionWeaponMaterial,
   setSessionWeaponMaterials,
   data,
   mountedMaterialPaths,
 }: UseMaterialOverridesEditorOptions): MaterialOverridesPanelProps | undefined {
-  const [materialPresetId, setMaterialPresetId] = useState('macaw-metallic');
-
   // Some weapons are painted by override-using kits that never override them (Bazaar Bargain, for one).
   // Deriving this from the data keeps it correct if a game update starts overriding one.
   const materialExcludedWeapons = useMemo(() => {
@@ -71,25 +67,16 @@ export function useMaterialOverridesEditor({
         : undefined,
     };
   });
-  const materialPresets = [{ id: 'macaw-metallic', label: 'Macaw Metallic' }];
   return materialWeaponRows.length > 0 ? {
     weapons: materialWeaponRows,
-    presets: materialPresets,
-    activePresetId: materialPresetId,
     disabled: editorStatus !== 'ready',
-    onActivePresetChange: setMaterialPresetId,
-    onToggleWeapon: (key, enabled) => {
-      const target = weaponMaterialTargets.find((entry) => entry.weaponKey === key)?.target;
-      if (!target) return;
-      setSessionWeaponMaterial(target, enabled ? materialPresetPath(materialPresetId, key) : null);
-    },
     onSetWeapons: (keys, enabled) => {
       const selected = new Set(keys);
       setSessionWeaponMaterials(weaponMaterialTargets.flatMap((entry) => (
         selected.has(entry.weaponKey)
           ? [{
             target: entry.target,
-            overridePath: enabled ? materialPresetPath(materialPresetId, entry.weaponKey) : null,
+            overridePath: enabled ? materialPresetPath(entry.weaponKey) : null,
           }]
           : []
       )));
@@ -100,7 +87,7 @@ export function useMaterialOverridesEditor({
         const row = materialWeaponRows.find((candidate) => candidate.key === entry.weaponKey);
         return row?.warning ? [] : [{
           target: entry.target,
-          overridePath: materialPresetPath(materialPresetId, entry.weaponKey),
+          overridePath: materialPresetPath(entry.weaponKey),
         }];
       }));
     },

@@ -2,10 +2,8 @@ import type { ProtoDefKitMessages, ProtoDefKitWeaponSlot } from '../../protodefs
 import { asItem, type ItemDataMsg, type ItemMsg } from '../../protodefs/messages';
 import { EditorMutationAmbiguityError, cloneMessages, readAtPath } from '../mutationCore';
 
-export type WeaponMaterialTarget = ProtoDefKitWeaponSlot;
-
 export interface WeaponMaterialUpdate {
-  target: WeaponMaterialTarget;
+  target: ProtoDefKitWeaponSlot;
   overridePath: string | null;
 }
 
@@ -24,18 +22,9 @@ function weaponSlotItem(
 }
 
 /**
- * Writes or clears one weapon's item_data material_override. It is a plain string
+ * Writes or clears weapons' item_data material_override. It is a plain string
  * on the weapon's own slot, not a shared variable, so it always writes the slot at target.path.
  */
-export function setWeaponMaterialOverride(
-  messages: ProtoDefKitMessages,
-  target: WeaponMaterialTarget,
-  overridePath: string | null,
-): ProtoDefKitMessages {
-  return setWeaponMaterialOverrides(messages, [{ target, overridePath }]);
-}
-
-/** Writes several per-weapon overrides through one cloned definition snapshot. */
 export function setWeaponMaterialOverrides(
   messages: ProtoDefKitMessages,
   updates: readonly WeaponMaterialUpdate[],

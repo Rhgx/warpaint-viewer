@@ -4,18 +4,9 @@
  */
 
 import { normalizeProtoDefFragments, PROTO_DEF_TYPE_NUMBERS, type NormalizedProtoDefFragment, type ProtoDefFragmentKind } from '../../protodefs/jsonFragments';
-import type { ProtoDefJsonFragment, ProtoDefKitBundle, ProtoDefKitMessages } from '../../protodefs/types';
+import type { ProtoDefJsonFragment, ProtoDefKitBundle } from '../../protodefs/types';
 import { sanitizePackName } from '../../export/plan';
 import { isRecord } from '../../isRecord';
-
-export interface ProtoDefKitJsonExport {
-  /** Strict JSON for the operation message. */
-  operation: ProtoDefJsonFragment;
-  /** Strict JSON for the paint-kit definition message. */
-  definition: ProtoDefJsonFragment;
-  /** Stable import order: the operation always comes before its definition. */
-  fragments: readonly [ProtoDefJsonFragment, ProtoDefJsonFragment];
-}
 
 interface ProtoDefKitFragment extends ProtoDefJsonFragment {
   kind: ProtoDefFragmentKind;
@@ -102,15 +93,6 @@ function kitFragments(bundle: ProtoDefKitBundle, stringify: (value: JsonObject) 
     const suffix = kind === 'definition' || isTopLevel(bundle) ? part : `${part}_${defindex}`;
     return { kind, defindex, name: `${stem}__${suffix}.json`, text: stringify(value) };
   });
-}
-
-export function serializeProtoDefKitMessages(
-  kit: ProtoDefKitMessages,
-  options: SerializeProtoDefKitOptions = {},
-): ProtoDefKitJsonExport {
-  const bundle = { definition: kit.definition, operations: [kit.operation], itemDefinitions: [], scopes: [] };
-  const [operation, definition] = serializeProtoDefKitBundle(bundle, options).fragments;
-  return { operation, definition, fragments: [operation, definition] };
 }
 
 /**

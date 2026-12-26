@@ -4,15 +4,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
+import { resolveRecipe } from '../../../src/compositor/resolve';
 import type { RecipeNode } from '../../../src/compositor/types';
+import { collectAppliedStickers } from '../../../src/editor/layers/recipeLayers';
 import {
   addStickerStages,
   moveStickerStages,
   removeStickerStages,
   setStickerDestQuad,
-  type StickerQuad,
 } from '../../../src/editor/sticker/stickerMutations';
 import { discoverStickerPlacementTargets } from '../../../src/editor/sticker/stickerTargets';
+import type { StickerPlacementQuad } from '../../../src/editor/sticker/viewerStickerPlacement';
 import { resolveKitRecipeWithProvenance } from '../../../src/protodefs/kitQueries';
 import { applyImplicitStickerSpecs } from '../../../src/protodefs/implicitStickerSpecs';
 import type { ItemDefinitionMsg, OperationNodeMsg, StickerStageMsg, VarDefMsg, VarFieldMsg } from '../../../src/protodefs/messages';
@@ -66,11 +68,13 @@ const literalSticker = (wrapped: string): OperationNodeMsg => ({ stage: { apply_
   operation_node: textureNode(wrapped),
 } } });
 
-function targetsOf(messages: ProtoDefKitMessages, weaponKey = 'blackbox') {
+function resolvedKit(messages: ProtoDefKitMessages, weaponKey = 'blackbox') {
   const resolved = resolveKitRecipeWithProvenance(syntheticContainer(messages, itemDefinition, ['blackbox', 'scattergun']), 901, weaponKey, 'red', 0);
   assert.ok(resolved, 'fixture should resolve through the production decoder');
-  return discoverStickerPlacementTargets(messages, resolved);
+  return resolved;
 }
+
+const targetsOf = (messages: ProtoDefKitMessages, weaponKey?: string) => discoverStickerPlacementTargets(messages, resolvedKit(messages, weaponKey));
 
 const original = kit(multiply([primary(), second]));
 
@@ -112,7 +116,7 @@ test('add, reorder and remove whole sticker stages', () => {
   assert.equal(duplicatedTargets[1].stickers[0].base.resolvedValue, 'stickers/new_artwork');
   assert.equal(duplicatedTargets[1].canMoveEarlier, true);
 
-  const shiftedQuad: StickerQuad = { tl: [0.3, 0.25], tr: [0.7, 0.25], bl: [0.3, 0.75] };
+  const shiftedQuad: StickerPlacementQuad = { tl: [0.3, 0.25], tr: [0.7, 0.25], bl: [0.3, 0.75] };
   const shifted = setStickerDestQuad(duplicated, duplicatedTargets[1].target, shiftedQuad);
   const movedEarlier = moveStickerStages(shifted, { stagePaths: targetsOf(shifted)[1].stagePaths }, -1);
   assert.deepEqual(targetsOf(movedEarlier)[0].quad, shiftedQuad, 'reordering swaps the complete authored sticker stage');
@@ -130,6 +134,18 @@ test('add, reorder and remove whole sticker stages', () => {
     'removing a sticker with siblings preserves both the siblings and its wrapped paint recipe');
 });
 
+// Stickers with the same artwork and corners are matched to their resolved stages by order alone.
+test('an added sticker is listed in the same order by discovery and by the resolved recipe', () => {
+  const first = targetsOf(original)[0];
+  assert.ok(first.quad);
+  const added = addStickerStages(original, { stagePaths: first.stagePaths }, first.quad, 'stickers/new_artwork');
+  const texture = (reference?: string) => `textures/${reference}.webp`;
+  assert.deepEqual(
+    collectAppliedStickers(resolveRecipe(resolvedKit(added).tree, '1')).map((sticker) => sticker.base),
+    targetsOf(added).map((target) => texture(target.stickers[0].base.resolvedValue)),
+  );
+});
+
 test('wear-branch copies are one logical sticker', () => {
   const targets = targetsOf(kit(multiply([primary(), second, primary()])));
   assert.equal(targets.length, 2, 'wear-branch copies must not appear as separate logical stickers');
@@ -137,7 +153,7 @@ test('wear-branch copies are one logical sticker', () => {
 });
 
 test('moving a weapon-scoped sticker writes only the active weapon slot', () => {
-  const movedQuad: StickerQuad = { tl: [0.4, 0.2], tr: [0.9, 0.4], bl: [0.2, 0.8] };
+  const movedQuad: StickerPlacementQuad = { tl: [0.4, 0.2], tr: [0.9, 0.4], bl: [0.2, 0.8] };
   const moved = setStickerDestQuad(original, targetsOf(original)[0].target, movedQuad);
   assert.deepEqual(dig(original.definition, 'header', 'variables'), DEFINITION_VARIABLES, 'the input is not mutated');
   assert.deepEqual(dig(moved.definition, 'header', 'variables'), DEFINITION_VARIABLES, 'shared paint-kit defaults are not rewritten');

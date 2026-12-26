@@ -580,18 +580,14 @@ export function useStickerEditor({
       setStickerSurfaceUrl(null);
       return;
     }
-    const weapon = data.manifest.weapons.find((entry) => entry.key === state.weaponKey);
-    if (!compositor || !weapon) return;
+    if (!compositor) return;
     // A destination-only edit keeps the stripped recipe, so keep the base until the new location's composite arrives.
     if (stickerBaseSurfaceRef.current?.key === stickerSurfaceComposeKey) return;
 
     discardCurrentBase();
     setStickerSurfaceUrl(null);
     let cancelled = false;
-    const dimensions = {
-      width: weapon.compositeWidth ?? 1024,
-      height: weapon.compositeHeight ?? 1024,
-    };
+    const dimensions = compositeDimensions(data, state.weaponKey);
     const composition = selectedGroupStickerContext
       ? compositor.composeResolved(selectedGroupStickerContext.base, dimensions)
       : compositor.compose(applyTextureOverrides(stickerSurfaceNode, activeTextureOverrides), state.seed, dimensions);
@@ -629,18 +625,13 @@ export function useStickerEditor({
     const preparation = groupStickerPreparationRef.current;
     if (!engineReady || editorTool !== 'sticker' || !data || !compositor
       || !preparation || !groupStickerComposeKey) return;
-    const weapon = data.manifest.weapons.find((entry) => entry.key === state.weaponKey);
-    if (!weapon) return;
     let cancelled = false;
     let installed = false;
     const produced: ComposeResult[] = [];
     const release = () => {
       for (const result of produced) compositor.releaseResult(result);
     };
-    const dimensions = {
-      width: weapon.compositeWidth ?? 1024,
-      height: weapon.compositeHeight ?? 1024,
-    };
+    const dimensions = compositeDimensions(data, state.weaponKey);
     const compose = async (node: ResolvedNode) => {
       const result = await compositor.composeResolved(node, dimensions);
       produced.push(result);
