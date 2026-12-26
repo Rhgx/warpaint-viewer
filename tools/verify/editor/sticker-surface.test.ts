@@ -10,8 +10,8 @@ import {
   matchResolvedStickerArtworkGroups,
   stickerArtworkNeedsComposedPreview,
   stickerLevelsAreIdentity,
+  type GroupStickerArtworkTarget,
   type StickerArtworkCandidate,
-  type StickerArtworkTarget,
 } from '../../../src/editor/sticker/stickerArtwork';
 import {
   recipeWithoutStickerOccurrences,
@@ -29,9 +29,9 @@ test('sticker artwork levels and pairing', () => {
   assert.equal(stickerArtworkNeedsComposedPreview(['patterns/FFV3/black_square']), true);
   assert.equal(stickerArtworkNeedsComposedPreview(['patterns/FFV3/tf2logo']), false);
 
-  const targets: StickerArtworkTarget[] = [
-    { bases: ['stickers/first'], quad: { tl: [0.1, 0.2], tr: [0.3, 0.2], bl: [0.1, 0.4] } },
-    { bases: ['stickers/second'], quad: { tl: [0.5, 0.6], tr: [0.7, 0.6], bl: [0.5, 0.8] } },
+  const targets: GroupStickerArtworkTarget[] = [
+    { bases: ['stickers/first'], quad: { tl: [0.1, 0.2], tr: [0.3, 0.2], bl: [0.1, 0.4] }, occurrenceCount: 1 },
+    { bases: ['stickers/second'], quad: { tl: [0.5, 0.6], tr: [0.7, 0.6], bl: [0.5, 0.8] }, occurrenceCount: 1 },
   ];
   const expanded: StickerArtworkCandidate[] = [
     { base: 'templates/unrelated', destTl: [0, 0], destTr: [1, 0], destBl: [0, 1] },
@@ -39,10 +39,8 @@ test('sticker artwork levels and pairing', () => {
     { base: 'stickers/first', destTl: [0.1, 0.2], destTr: [0.3, 0.2], destBl: [0.1, 0.4] },
   ];
   assert.deepEqual(
-    targets
-      .map((target) => matchResolvedStickerArtworkGroups([{ ...target, occurrenceCount: 1 }], expanded)[0][0] ?? null)
-      .map((candidate) => candidate?.base),
-    ['stickers/first', 'textures/stickers/second.webp'],
+    matchResolvedStickerArtworkGroups(targets, expanded).map((group) => group.map((candidate) => candidate.base)),
+    [['stickers/first'], ['textures/stickers/second.webp']],
   );
   const duplicated = [expanded[2], { ...expanded[2] }];
   assert.deepEqual(
@@ -74,14 +72,12 @@ test('sticker surface preview source contract', () => {
   };
   const completeRecipe: CombineNode = { type: 'combine_add', nodes: [firstSticker, secondSticker] };
   const withoutSecond = recipeWithoutStickerOccurrences(completeRecipe, [1]);
-  assert.ok(withoutSecond);
-  if (withoutSecond.type !== 'combine_add') throw new Error('expected combine recipe');
+  assert.ok(withoutSecond?.type === 'combine_add');
   assert.equal(withoutSecond.nodes[0], firstSticker);
   assert.equal(withoutSecond.nodes[1], secondSticker.nodes[0]);
   assert.equal(recipeWithoutStickerOccurrences(completeRecipe, [2]), null);
   const withoutLogicalSticker = recipeWithoutStickerOccurrences(completeRecipe, [0, 1]);
-  assert.ok(withoutLogicalSticker);
-  if (withoutLogicalSticker.type !== 'combine_add') throw new Error('expected combine recipe');
+  assert.ok(withoutLogicalSticker?.type === 'combine_add');
   assert.equal(withoutLogicalSticker.nodes[0], firstSticker.nodes[0]);
   assert.equal(withoutLogicalSticker.nodes[1], secondSticker.nodes[0]);
 

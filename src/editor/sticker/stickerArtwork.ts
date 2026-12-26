@@ -1,3 +1,6 @@
+import { normalizeGroupTextureReference } from '../layers/groupNames';
+import { loadRgbaImageData } from '../layers/imageData';
+
 export interface StickerLevels {
   black: number;
   white: number;
@@ -18,33 +21,20 @@ export interface StickerArtworkCandidate {
   readonly destBl: readonly [number, number];
 }
 
-export interface StickerArtworkTarget {
+export interface GroupStickerArtworkTarget {
   readonly bases: readonly (string | undefined)[];
   readonly quad?: {
     readonly tl: readonly [number, number];
     readonly tr: readonly [number, number];
     readonly bl: readonly [number, number];
   };
-}
-
-export interface GroupStickerArtworkTarget extends StickerArtworkTarget {
   readonly occurrenceCount: number;
-}
-
-const MAX_STICKER_ARTWORK_PIXELS = 16 * 1024 * 1024;
-
-function normalizedTextureReference(value: string | undefined): string {
-  return (value ?? '')
-    .replace(/\\/g, '/')
-    .replace(/^textures\//i, '')
-    .replace(/\.(?:png|vtf|webp)$/i, '')
-    .toLowerCase();
 }
 
 /** Group stickers use their base as an operation mask, not as visible artwork. */
 export function stickerArtworkNeedsComposedPreview(bases: readonly (string | undefined)[]): boolean {
   const names = bases
-    .map(normalizedTextureReference)
+    .map((base) => normalizeGroupTextureReference(base ?? ''))
     .filter(Boolean)
     .map((reference) => reference.split('/').pop() ?? '');
   return names.length > 0 && names.every((name) => COMPOSED_STICKER_BASES.has(name));
@@ -62,13 +52,13 @@ export function matchResolvedStickerArtworkGroups<T extends StickerArtworkCandid
   const claimed = new Set<number>();
   return targets.map((target) => {
     if (!target.quad) return [];
-    const bases = new Set(target.bases.map(normalizedTextureReference).filter(Boolean));
+    const bases = new Set(target.bases.map((base) => normalizeGroupTextureReference(base ?? '')).filter(Boolean));
     const matches: T[] = [];
     const limit = Math.max(1, target.occurrenceCount);
     for (let index = 0; index < candidates.length && matches.length < limit; index += 1) {
       const candidate = candidates[index];
       if (claimed.has(index)
-        || !bases.has(normalizedTextureReference(candidate.base))
+        || !bases.has(normalizeGroupTextureReference(candidate.base))
         || !pointsEqual(target.quad.tl, candidate.destTl)
         || !pointsEqual(target.quad.tr, candidate.destTr)
         || !pointsEqual(target.quad.bl, candidate.destBl)) continue;
@@ -102,30 +92,18 @@ export function adjustStickerArtworkPixels(pixels: Uint8ClampedArray, levels: St
 export async function prepareStickerArtwork(url: string, levels: StickerLevels): Promise<PreparedStickerArtwork> {
   if (stickerLevelsAreIdentity(levels)) return { url, dispose() {} };
 
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not load sticker artwork (${response.status}).`);
-  const bitmap = await createImageBitmap(await response.blob());
-  try {
-    const pixelCount = bitmap.width * bitmap.height;
-    if (!Number.isSafeInteger(pixelCount) || pixelCount <= 0 || pixelCount > MAX_STICKER_ARTWORK_PIXELS) {
-      throw new Error(`Sticker dimensions ${bitmap.width} x ${bitmap.height} are invalid or too large.`);
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('This browser cannot prepare sticker artwork.');
-    context.drawImage(bitmap, 0, 0);
-    const image = context.getImageData(0, 0, bitmap.width, bitmap.height);
-    adjustStickerArtworkPixels(image.data, levels);
-    context.putImageData(image, 0, 0);
-    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
-      (result) => result ? resolve(result) : reject(new Error('Could not encode sticker artwork.')),
-      'image/png',
-    ));
-    const preparedUrl = URL.createObjectURL(blob);
-    return { url: preparedUrl, dispose: () => URL.revokeObjectURL(preparedUrl) };
-  } finally {
-    bitmap.close();
-  }
+  const image = await loadRgbaImageData(url);
+  adjustStickerArtworkPixels(image.data, levels);
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('This browser cannot prepare sticker artwork.');
+  context.putImageData(image, 0, 0);
+  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
+    (result) => result ? resolve(result) : reject(new Error('Could not encode sticker artwork.')),
+    'image/png',
+  ));
+  const preparedUrl = URL.createObjectURL(blob);
+  return { url: preparedUrl, dispose: () => URL.revokeObjectURL(preparedUrl) };
 }

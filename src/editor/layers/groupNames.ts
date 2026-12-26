@@ -1,4 +1,3 @@
-import { texturePublicPath } from '../../protodefs/values';
 import { rawGroupIdForBucket } from './groupSampling';
 
 interface GroupNameEntry {
@@ -7,25 +6,14 @@ interface GroupNameEntry {
 }
 
 interface GroupNameReference {
-  readonly source: Readonly<{ title: string; url: string }>;
   readonly textures: Readonly<Record<string, GroupNameEntry>>;
 }
 
 let groupNameReference: GroupNameReference | null = null;
-let groupNameReferencePromise: Promise<void> | null = null;
 
 /** Load the larger curated stock-weapon reference only when the editor needs it. */
-export function loadGroupNameReference(): Promise<void> {
-  if (groupNameReference) return Promise.resolve();
-  if (!groupNameReferencePromise) {
-    groupNameReferencePromise = import('./groupNames.generated.json').then(({ default: reference }) => {
-      groupNameReference = reference as GroupNameReference;
-    }).catch((cause) => {
-      groupNameReferencePromise = null;
-      throw cause;
-    });
-  }
-  return groupNameReferencePromise;
+export async function loadGroupNameReference(): Promise<void> {
+  groupNameReference ??= (await import('./groupNames.generated.json')).default;
 }
 
 // The community guide omits the War Paint preview item; these names cover its texture-atlas regions and paint cans.
@@ -64,10 +52,6 @@ const PAINTKIT_TOOL_GROUP_NAMES: Readonly<Record<string, Readonly<Record<string,
   },
 };
 
-function additionalGroupName(groupsRef: string, rawGroupId: number): string | null {
-  return PAINTKIT_TOOL_GROUP_NAMES[normalizeGroupTextureReference(groupsRef)]?.[String(rawGroupId)] ?? null;
-}
-
 /** Conventional Albedo assignments used by the stock War Paint preview item. */
 export function preferredAlbedoGroupIds(groupsRef: string): readonly number[] {
   const normalized = normalizeGroupTextureReference(groupsRef);
@@ -91,20 +75,16 @@ export function formatGroupNameForDisplay(name: string): string {
 
   // Prefer whole parts and a precise "+ N more" over a character-level ellipsis.
   const parts = withoutNotes.split(/\s+\+\s+/).filter(Boolean);
-  if (parts.length > 1) {
-    for (let visibleCount = parts.length - 1; visibleCount >= 1; visibleCount -= 1) {
-      const hiddenCount = parts.length - visibleCount;
-      const candidate = `${parts.slice(0, visibleCount).join(' + ')} + ${hiddenCount} more`;
-      if (candidate.length <= maxLength) return candidate;
-    }
+  for (let visibleCount = parts.length - 1; visibleCount >= 1; visibleCount -= 1) {
+    const hiddenCount = parts.length - visibleCount;
+    const candidate = `${parts.slice(0, visibleCount).join(' + ')} + ${hiddenCount} more`;
+    if (candidate.length <= maxLength) return candidate;
   }
 
   // Single long entries have no safe split; cut at a word boundary.
-  const ellipsis = '…';
-  const cutAt = Math.max(1, maxLength - ellipsis.length);
-  const prefix = withoutNotes.slice(0, cutAt);
+  const prefix = withoutNotes.slice(0, maxLength - 1);
   const boundary = prefix.lastIndexOf(' ');
-  return `${(boundary > 0 ? prefix.slice(0, boundary) : prefix).trimEnd()}${ellipsis}`;
+  return `${(boundary > 0 ? prefix.slice(0, boundary) : prefix).trimEnd()}…`;
 }
 
 /** Canonicalize a material reference for the local name table, whatever filename spelling it arrived in. */
@@ -119,18 +99,14 @@ export function normalizeGroupTextureReference(value: string): string {
     .toLowerCase();
 }
 
-/** The loadable spelling of a layout-list group texture: the public `textures/....webp` form the resolver addresses. */
-export function groupTextureLoadRef(value: string): string {
-  return texturePublicPath(value) ?? value;
-}
-
 /** Visible part for a compositor bucket. Compares with the shader's rounded bucket rule, since red values are not always multiples of 16. */
 export function lookupGroupNameForBucket(groupsRef: string, bucket: number): string | null {
   const rawGroupId = rawGroupIdForBucket(bucket);
   if (rawGroupId === null) return null;
-  const supplemental = additionalGroupName(groupsRef, rawGroupId);
+  const ref = normalizeGroupTextureReference(groupsRef);
+  const supplemental = PAINTKIT_TOOL_GROUP_NAMES[ref]?.[rawGroupId];
   if (supplemental) return supplemental;
-  const texture = groupNameReference?.textures[normalizeGroupTextureReference(groupsRef)];
+  const texture = groupNameReference?.textures[ref];
   if (!texture) return null;
   const names = new Set(Object.entries(texture.groups)
     .filter(([rawId]) => Math.round(Number(rawId) / 16) === bucket)
@@ -138,25 +114,13 @@ export function lookupGroupNameForBucket(groupsRef: string, bucket: number): str
   return names.size === 1 ? [...names][0] : null;
 }
 
-/** Curated name for one raw group-map id, or null when the reference does not cover it. Callers use a neutral fallback. */
-export function lookupGroupName(groupsRef: string, rawGroupId: number): string | null {
-  if (!Number.isInteger(rawGroupId) || rawGroupId < 1 || rawGroupId > 255) return null;
-  const supplemental = additionalGroupName(groupsRef, rawGroupId);
-  if (supplemental) return supplemental;
-  const texture = groupNameReference?.textures[normalizeGroupTextureReference(groupsRef)];
-  return texture?.groups[String(rawGroupId)] ?? null;
-}
-
 export interface CompatibleGroupTexture {
   readonly ref: string;
   readonly label: string;
 }
 
-function groupTextureLayoutNumber(ref: string): number | null {
-  const base = ref.split('/').at(-1) ?? ref;
-  const match = base.match(/_groups(?:_?0*([1-9]\d*))?$/i);
-  if (!match) return null;
-  return match[1] === undefined ? 1 : Number(match[1]);
+function groupTextureLayoutNumber(ref: string): number {
+  return Number(ref.match(/_groups_?0*([1-9]\d*)$/i)?.[1] ?? 1);
 }
 
 /** Return every curated stock group-map layout for the same weapon. */
@@ -173,14 +137,6 @@ export function compatibleGroupTextures(groupsRef: string): CompatibleGroupTextu
   return Object.entries(groupNameReference?.textures ?? {})
     .filter(([, entry]) => entry.weapon === current.weapon)
     .map(([ref]) => ({ ref, number: groupTextureLayoutNumber(ref) }))
-    .sort((left, right) => {
-      if (left.number !== null && right.number !== null && left.number !== right.number) return left.number - right.number;
-      if (left.number !== null) return -1;
-      if (right.number !== null) return 1;
-      return left.ref.localeCompare(right.ref);
-    })
-    .map(({ ref, number }, index) => ({
-      ref,
-      label: `Layout ${number ?? index + 1}`,
-    }));
+    .sort((left, right) => left.number - right.number || left.ref.localeCompare(right.ref))
+    .map(({ ref, number }) => ({ ref, label: `Layout ${number}` }));
 }

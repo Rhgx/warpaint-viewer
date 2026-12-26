@@ -66,18 +66,12 @@ function groups(size: number): string {
 
 const S = 256;
 
-// Built lazily so nothing touches the DOM until mock data is requested; keeps imports SSR and test safe.
-let cache: Record<string, string> | null = null;
-
 export function mockTextures(): Record<string, string> {
-  if (cache) return cache;
-  cache = {
+  return {
     'mock/checker': checkerboard(S, 8, '#c8c8c8', '#404040'),
     'mock/hazard': stripes(S, '#e0b000', '#202020', 10),
     'mock/camo': noise(S, [90, 110, 70]),
     'mock/rust': noise(S, [150, 80, 50]),
     'mock/groups': groups(S),
-    'mock/sticker': checkerboard(S, 4, '#ff2020', '#ffffff'),
   };
-  return cache;
 }

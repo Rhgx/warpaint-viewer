@@ -43,20 +43,11 @@ export const mockManifest: Manifest = {
   wearNames: ['Factory New', 'Minimal Wear', 'Field-Tested', 'Well-Worn', 'Battle Scarred'],
 };
 
-// Recipes use the amended schema: full transforms on combines, leaf selects with raw 0..255 group ids.
+// Leaf selects use raw 0..255 group ids.
 function hazardRecipe(team: Team): RecipeNode {
   const baseTex = team === 'red' ? 'mock/camo' : 'mock/rust';
   return {
     type: 'combine_lerp',
-    adjustBlack: [0, 0],
-    adjustOffset: [1, 1],
-    adjustGamma: [1, 1],
-    rotation: [0, 0],
-    translateU: [0, 0],
-    translateV: [0, 0],
-    scaleUV: [1, 1],
-    flipU: false,
-    flipV: false,
     nodes: [
       {
         type: 'texture_lookup',
@@ -86,15 +77,7 @@ function rustRecipe(): RecipeNode {
   return {
     type: 'combine_multiply',
     // Non-identity combine transform to exercise the output post-pass.
-    adjustBlack: [0, 0],
-    adjustOffset: [1, 1],
     adjustGamma: [0.8, 1.2],
-    rotation: [0, 0],
-    translateU: [0, 0],
-    translateV: [0, 0],
-    scaleUV: [1, 1],
-    flipU: false,
-    flipV: false,
     nodes: [
       {
         type: 'texture_lookup',

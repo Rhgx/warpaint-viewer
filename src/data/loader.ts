@@ -83,15 +83,12 @@ class RealDataSource implements DataSource {
     this.manifest = manifest;
   }
 
-  resolveTexture = (ref: string) => joinData(ref);
+  resolveTexture = joinData;
+  getAssetUrl = joinData;
 
   getModelUrl(weaponKey: string): string | null {
     const w = this.manifest.weapons.find((x) => x.key === weaponKey);
     return w ? joinData(w.model) : null;
-  }
-
-  getAssetUrl(rel: string): string | null {
-    return joinData(rel);
   }
 
   private fetchBundle(kitId: number): Promise<RecipeBundle | null> {
@@ -108,14 +105,11 @@ class RealDataSource implements DataSource {
       if (!res.ok) throw new Error(`Failed to load warpaint recipe (${res.status}).`);
       return (await res.json()) as RecipeBundle;
     })();
-    p.then(
-      (bundle) => {
-        if (!bundle && this.bundleCache.get(kitId) === p) this.bundleCache.delete(kitId);
-      },
-      () => {
-        if (this.bundleCache.get(kitId) === p) this.bundleCache.delete(kitId);
-      },
-    );
+    // The entry can be evicted and fetched again meanwhile, so only this request's own entry goes.
+    const forget = () => {
+      if (this.bundleCache.get(kitId) === p) this.bundleCache.delete(kitId);
+    };
+    p.then((bundle) => { if (!bundle) forget(); }, forget);
     this.bundleCache.set(kitId, p);
     while (this.bundleCache.size > RECIPE_BUNDLE_CACHE_LIMIT) {
       const oldestKitId = this.bundleCache.keys().next().value;
@@ -174,27 +168,31 @@ async function loadGrades(): Promise<Record<string, Grade>> {
     const res = await fetch(`${DATA_ROOT}/grades.json`);
     if (!res.ok) return {};
     return (await res.json()) as Record<string, Grade>;
-  } catch {
+  } catch (cause) {
+    console.error('[warpaint-viewer] grades could not be loaded:', cause);
     return {};
   }
 }
 
-let textureDirectory: Promise<TextureDirectory> | null = null;
-
-// Only fetched once the Settings toggle that shows it is on. A failed fetch is
-// forgotten so the next attempt can retry.
-export function loadTextureDirectory(): Promise<TextureDirectory> {
-  if (!textureDirectory) {
-    textureDirectory = fetch(`${DATA_ROOT}/texture-directory.json`).then((res) => {
-      if (!res.ok) throw new Error(`texture-directory.json ${res.status}`);
-      return res.json() as Promise<TextureDirectory>;
-    });
-    textureDirectory.catch(() => { textureDirectory = null; });
-  }
-  return textureDirectory;
+/** Starts a load on the first call and shares it. A failed load is forgotten so the next call can retry. */
+function once<Args extends unknown[], T>(load: (...args: Args) => Promise<T>): (...args: Args) => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return (...args) => {
+    if (!pending) {
+      pending = load(...args);
+      pending.catch(() => { pending = null; });
+    }
+    return pending;
+  };
 }
 
-let operationTemplates: Promise<OperationTemplateData> | null = null;
+// Only fetched once the Settings toggle that shows it is on.
+export const loadTextureDirectory = once(async (): Promise<TextureDirectory> => {
+  const res = await fetch(`${DATA_ROOT}/texture-directory.json`);
+  if (!res.ok) throw new Error(`texture-directory.json ${res.status}`);
+  return await res.json() as TextureDirectory;
+});
+
 // The settled value, so a late-mounting component renders on its first frame.
 let loadedOperationTemplates: OperationTemplateData | null = null;
 
@@ -202,67 +200,44 @@ export function peekOperationTemplates(): OperationTemplateData | null {
   return loadedOperationTemplates;
 }
 
-// Cached like loadTextureDirectory, and fetched in mock mode too. Weapon slots are stored as
-// indexes into one shared table, expanded here so callers get slot objects.
-export function loadOperationTemplates(): Promise<OperationTemplateData> {
-  if (!operationTemplates) {
-    operationTemplates = fetch(`${DATA_ROOT}/operation-templates.json`).then(async (res) => {
-      if (!res.ok) throw new Error(`operation-templates.json ${res.status}`);
-      const file = await res.json() as OperationTemplateFile;
-      const slotFor = (index: number): OperationTemplateSlot => {
-        const slot = file.slots[index];
-        if (!slot) throw new Error(`operation-templates.json has no weapon slot ${index}`);
-        return slot;
-      };
-      return {
-        usage: file.usage,
-        names: file.names,
-        templates: file.templates.map((template) => ({
-          ...template,
-          items: Object.fromEntries(Object.entries(template.items).map(
-            ([field, index]): [string, OperationTemplateSlot] => [field, slotFor(index)],
-          )),
-        })),
-      };
-    });
-    operationTemplates.then(
-      (loaded) => { loadedOperationTemplates = loaded; },
-      () => { operationTemplates = null; },
-    );
-  }
-  return operationTemplates;
-}
+// Fetched in mock mode too. Weapon slots are stored as indexes into one shared table, expanded
+// here so callers get slot objects.
+export const loadOperationTemplates = once(async (): Promise<OperationTemplateData> => {
+  const res = await fetch(`${DATA_ROOT}/operation-templates.json`);
+  if (!res.ok) throw new Error(`operation-templates.json ${res.status}`);
+  const file = await res.json() as OperationTemplateFile;
+  const slotFor = (index: number): OperationTemplateSlot => {
+    const slot = file.slots[index];
+    if (!slot) throw new Error(`operation-templates.json has no weapon slot ${index}`);
+    return slot;
+  };
+  loadedOperationTemplates = {
+    usage: file.usage,
+    names: file.names,
+    templates: file.templates.map((template) => ({
+      ...template,
+      items: Object.fromEntries(Object.entries(template.items).map(
+        ([field, index]): [string, OperationTemplateSlot] => [field, slotFor(index)],
+      )),
+    })),
+  };
+  return loadedOperationTemplates;
+});
 
-let itemDefinitionMap: Promise<Record<string, string>> | null = null;
-let baseProtoDefs: Promise<Uint8Array> | null = null;
+// Both definition hooks read these two files, so a session that uses both fetches each once.
+export const loadItemDefinitionMap = once(async (url: string | null): Promise<Record<string, string>> => {
+  if (!url) throw new Error('This data source has no item definition map.');
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Could not load the item definition map (${res.status}).`);
+  return (await res.json()) as Record<string, string>;
+});
 
-// Both definition hooks read these two files, so a session that uses both
-// fetches each once. A failed fetch is forgotten so the next attempt can retry.
-export function loadItemDefinitionMap(url: string | null): Promise<Record<string, string>> {
-  if (!itemDefinitionMap) {
-    itemDefinitionMap = (async () => {
-      if (!url) throw new Error('This data source has no item definition map.');
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Could not load the item definition map (${res.status}).`);
-      return (await res.json()) as Record<string, string>;
-    })();
-    itemDefinitionMap.catch(() => { itemDefinitionMap = null; });
-  }
-  return itemDefinitionMap;
-}
-
-export function loadBaseProtoDefs(url: string | null): Promise<Uint8Array> {
-  if (!baseProtoDefs) {
-    baseProtoDefs = (async () => {
-      if (!url) throw new Error('This data source has no base war paint definitions.');
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Could not load the base war paint definitions (${res.status}).`);
-      return new Uint8Array(await res.arrayBuffer());
-    })();
-    baseProtoDefs.catch(() => { baseProtoDefs = null; });
-  }
-  return baseProtoDefs;
-}
+export const loadBaseProtoDefs = once(async (url: string | null): Promise<Uint8Array> => {
+  if (!url) throw new Error('This data source has no base war paint definitions.');
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Could not load the base war paint definitions (${res.status}).`);
+  return new Uint8Array(await res.arrayBuffer());
+});
 
 function applyGrades(manifest: Manifest, grades: Record<string, Grade>): Manifest {
   if (!Object.keys(grades).length) return manifest;
@@ -278,10 +253,7 @@ function applyGrades(manifest: Manifest, grades: Record<string, Grade>): Manifes
 // The normal app is real-data only. Mock mode remains an explicit developer
 // harness for compositor tests and is never selected as a startup fallback.
 export async function loadDataSource(): Promise<DataSource> {
-  const params = new URLSearchParams(window.location.search);
-  const mode = params.get('data') ?? (params.get('mock') === '1' ? 'mock' : null);
-
-  if (mode === 'mock') return new MockDataSource();
+  if (new URLSearchParams(window.location.search).get('data') === 'mock') return new MockDataSource();
 
   const [res, grades] = await Promise.all([fetch(`${DATA_ROOT}/manifest.json`), loadGrades()]);
   if (!res.ok) throw new Error(`manifest ${res.status}`);

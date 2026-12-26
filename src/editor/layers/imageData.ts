@@ -1,30 +1,14 @@
 import type { RgbaImageDataLike } from './groupSampling';
-import { decodeImageThumbnailExact } from '../../export/decodeImage';
+import { decodeImageExact, decodeImageThumbnailExact } from '../../export/decodeImage';
 
-const MAX_GROUP_PIXELS = 16 * 1024 * 1024;
 const LAYER_COLOR_THUMBNAIL_SIDE = 32;
 
-/** Decode a resolved group-map URL into CPU-readable pixels for UV picking. */
-export async function loadRgbaImageData(url: string): Promise<RgbaImageDataLike> {
+/** Decode an image URL into CPU-readable pixels, keeping the RGB under transparent alpha as the compositor does. */
+export async function loadRgbaImageData(url: string): Promise<ImageData> {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not load the group map (${response.status}).`);
-  const blob = await response.blob();
-  const bitmap = await createImageBitmap(blob);
-  try {
-    const pixels = bitmap.width * bitmap.height;
-    if (!Number.isSafeInteger(pixels) || pixels <= 0 || pixels > MAX_GROUP_PIXELS) {
-      throw new Error(`Group-map dimensions ${bitmap.width} × ${bitmap.height} are invalid or too large.`);
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) throw new Error('This browser cannot read group-map pixels.');
-    context.drawImage(bitmap, 0, 0);
-    return context.getImageData(0, 0, bitmap.width, bitmap.height);
-  } finally {
-    bitmap.close();
-  }
+  if (!response.ok) throw new Error(`Could not load the image (${response.status}).`);
+  const { width, height, pixels } = await decodeImageExact(await response.blob());
+  return new ImageData(new Uint8ClampedArray(pixels), width, height);
 }
 
 /** Decode a fixed 32x32 colour thumbnail, never a full paint texture; that is enough to pick a legible layer cue. */

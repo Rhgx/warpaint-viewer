@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ComposeResult, Compositor } from '../../compositor/compositor';
-import { resolveRecipe as resolveSeededRecipe } from '../../compositor/resolve';
+import { resolveRecipe as resolveSeededRecipe, type ResolvedNode, type ResolvedTexture } from '../../compositor/resolve';
 import type { DataSource } from '../../data/loader';
 import type { useCustomDefinitions } from '../../hooks/useCustomDefinitions';
 import type { useStockDefinitions } from '../../hooks/useStockDefinitions';
@@ -19,6 +19,7 @@ import {
 } from './transformMutations';
 import { collectResolvedLayerTextureNodes } from '../layers/recipeLayers';
 import { mapResolvedTextureReferences } from '../sticker/stickerSurface';
+import { protoTextureReference } from '../sticker/stickerTargets';
 import { collectResolvedLayerIsolationNodes, preferredLayerOccurrenceIndex } from './transformIsolation';
 import {
   TRANSFORM_FIELD_TO_PROTO,
@@ -35,10 +36,25 @@ import {
   discoverLayerTransforms,
   discoverTextureTransformTargets,
   transformFieldFacts,
+  type BaseTextureTransformTarget,
+  type TextureTransformDiscovery,
 } from './transformTargets';
+import { authoredWeaponRanges } from './weaponOverrides';
 import type { EditorCore } from '../useEditorCore';
 import type { EditorLayers } from '../layers/useEditorLayers';
 import type { PartsEditor } from '../layers/usePartsEditor';
+
+/** The last lookup of a texture, which the finished paint shows. Same choice as findRecipeTextureNode(). */
+function findResolvedTextureNode(node: ResolvedNode, textureRef: string): ResolvedTexture | null {
+  if (node.type === 'texture_lookup') {
+    return protoTextureReference(node.texture) === protoTextureReference(textureRef) ? node : null;
+  }
+  if (!('nodes' in node)) return null;
+  return node.nodes.reduce<ResolvedTexture | null>(
+    (found, child) => findResolvedTextureNode(child, textureRef) ?? found,
+    null,
+  );
+}
 
 const NO_TRANSFORM_DIVERGENCE: Partial<Record<keyof TextureTransformFields, SeedRangeDivergence>> = {};
 
@@ -87,7 +103,6 @@ interface UseTransformEditorOptions extends
   activeTextureOverrides: Record<string, string>;
   definitions: ReturnType<typeof useCustomDefinitions>;
   stockEditGeneration: ReturnType<typeof useStockDefinitions>['editGeneration'];
-  getImportedRecipeWithProvenance: ReturnType<typeof useCustomDefinitions>['getRecipeWithProvenance'];
   getStockRecipeWithProvenance: ReturnType<typeof useStockDefinitions>['getRecipeWithProvenance'];
   resetComposeKey: () => void;
 }
@@ -134,7 +149,6 @@ export function useTransformEditor({
   activeTextureOverrides,
   definitions,
   stockEditGeneration,
-  getImportedRecipeWithProvenance,
   getStockRecipeWithProvenance,
   resetComposeKey,
 }: UseTransformEditorOptions) {
@@ -147,7 +161,6 @@ export function useTransformEditor({
   const [transformUvIsolationOverlayUrl, setTransformUvIsolationOverlayUrl] = useState<string | null>(null);
   const transformUvIsolationOverlayUrlRef = useRef<string | null>(null);
   const transformUvIsolationOverlayGenerationRef = useRef(0);
-  const [transformGestureActive, setTransformGestureActive] = useState(false);
   const transformGestureActiveRef = useRef(false);
   const transformDraftRef = useRef<{ key: keyof TextureTransformFields; value: SeedRangeValue } | null>(null);
   const transformDraftCommitGenerationRef = useRef<number | null>(null);
@@ -166,22 +179,14 @@ export function useTransformEditor({
     () => editorOriginal ? discoverLayerTransforms(editorOriginal) : null,
     [editorOriginal],
   );
-  const sharedTransformDiscovery = sharedLayerTransforms?.layers ?? null;
-  const sharedBaseTextureTransform = sharedLayerTransforms?.base ?? null;
-  const originalTransformDiscovery = originalLayerTransforms?.layers ?? null;
-  const originalBaseTextureTransform = originalLayerTransforms?.base ?? null;
-  const originalSharedTransformDiscovery = originalSharedLayerTransforms?.layers ?? null;
-  const originalSharedBaseTextureTransform = originalSharedLayerTransforms?.base ?? null;
-  const activeTransformTargetInfo = weaponBaseLayerActive
-    ? (transformScope === 'all' ? sharedBaseTextureTransform : baseTextureTransform)?.transform ?? null
-    : activeGroupVisualIndex >= 0
-      ? (transformScope === 'all' ? sharedTransformDiscovery : transformDiscovery)?.targets[activeGroupVisualIndex] ?? null
-      : null;
-  const originalTransformTargetInfo = weaponBaseLayerActive
-    ? (transformScope === 'all' ? originalSharedBaseTextureTransform : originalBaseTextureTransform)?.transform ?? null
-    : activeGroupVisualIndex >= 0
-      ? (transformScope === 'all' ? originalSharedTransformDiscovery : originalTransformDiscovery)?.targets[activeGroupVisualIndex] ?? null
-      : null;
+  const infoFor = (layers?: TextureTransformDiscovery | null, base?: BaseTextureTransformTarget | null) => (
+    weaponBaseLayerActive ? base?.transform : layers?.targets[activeGroupVisualIndex]
+  ) ?? null;
+  const originalTransforms = transformScope === 'all' ? originalSharedLayerTransforms : originalLayerTransforms;
+  const activeTransformTargetInfo = transformScope === 'all'
+    ? infoFor(sharedLayerTransforms?.layers, sharedLayerTransforms?.base)
+    : infoFor(transformDiscovery, baseTextureTransform);
+  const originalTransformTargetInfo = infoFor(originalTransforms?.layers, originalTransforms?.base);
   // A multiply layer's transform edits one child of the combine it masks.
   const layerChildIndex = activeTransformTargetInfo?.layerChildIndex;
   const activeRecipeLayerNode = activeGroupVisualIndex >= 0 ? recipeLayerNodes[activeGroupVisualIndex] : undefined;
@@ -231,7 +236,7 @@ export function useTransformEditor({
       for (let x = 0; x < width; x += 1) {
         const sourceX = Math.min(groupImage.width - 1, Math.floor(x / scale));
         const sourceOffset = (sourceY * groupImage.width + sourceX) * 4;
-        const bucket = groupByteToCompositorBucket(Number(groupImage.data[sourceOffset]));
+        const bucket = groupByteToCompositorBucket(groupImage.data[sourceOffset]);
         if (bucket !== null && selectedBuckets.has(bucket)) continue;
         const offset = (y * width + x) * 4;
         overlayPixels[offset] = 255;
@@ -343,29 +348,29 @@ export function useTransformEditor({
     () => transformPreviewRecipe ? resolveSeededRecipe(transformPreviewRecipe, state.seed) : null,
     [state.seed, transformPreviewRecipe],
   );
+  // Resolved inside the whole recipe: a stage's random values depend on every stage before it.
+  const resolvedBaseNode = useMemo(
+    () => resolvedPreviewRecipe && baseTextureTransform
+      ? findResolvedTextureNode(resolvedPreviewRecipe, baseTextureTransform.textureRef)
+      : null,
+    [baseTextureTransform, resolvedPreviewRecipe],
+  );
   const activeTransformIsolationNode = useMemo(() => {
     const mapReference = (reference: string) => activeTextureOverrides[reference] ?? reference;
-    if (weaponBaseLayerActive) {
-      if (!activeTransformLayerNode) return null;
-      return mapResolvedTextureReferences(resolveSeededRecipe(activeTransformLayerNode, state.seed), mapReference);
-    }
+    if (weaponBaseLayerActive) return resolvedBaseNode && mapResolvedTextureReferences(resolvedBaseNode, mapReference);
     if (!resolvedPreviewRecipe || activeGroupVisualIndex < 0) return null;
     const resolved = mapResolvedTextureReferences(resolvedPreviewRecipe, mapReference);
     return collectResolvedLayerIsolationNodes(resolved)[activeGroupVisualIndex] ?? null;
-  }, [activeGroupVisualIndex, activeTextureOverrides, activeTransformLayerNode, resolvedPreviewRecipe, state.seed, weaponBaseLayerActive]);
+  }, [activeGroupVisualIndex, activeTextureOverrides, resolvedBaseNode, resolvedPreviewRecipe, weaponBaseLayerActive]);
   const activeSeedTransform = useMemo(() => {
-    if (weaponBaseLayerActive) {
-      if (!activeTransformLayerNode) return null;
-      const resolvedBase = resolveSeededRecipe(activeTransformLayerNode, state.seed);
-      return resolvedBase.type === 'texture_lookup' ? resolvedBase : null;
-    }
+    if (weaponBaseLayerActive) return resolvedBaseNode;
     if (!resolvedPreviewRecipe) return null;
     if (activeGroupVisualIndex < 0) return null;
     const layerNode = collectResolvedLayerTextureNodes(resolvedPreviewRecipe)[activeGroupVisualIndex];
     if (layerChildIndex === undefined) return layerNode ?? null;
     const child = layerNode?.type === 'texture_lookup' ? undefined : layerNode?.nodes[layerChildIndex];
     return child?.type === 'texture_lookup' ? child : null;
-  }, [activeGroupVisualIndex, activeTransformLayerNode, layerChildIndex, resolvedPreviewRecipe, state.seed, weaponBaseLayerActive]);
+  }, [activeGroupVisualIndex, layerChildIndex, resolvedBaseNode, resolvedPreviewRecipe, weaponBaseLayerActive]);
 
   const divergenceTracked = paintSubView === 'transform' && editableKitId !== null
     && (weaponBaseLayerActive || activeGroupVisualIndex >= 0) && activeTransformTargetInfo !== null;
@@ -376,7 +381,7 @@ export function useTransformEditor({
   useEffect(() => {
     if (!divergenceTracked) return;
     const resolver = isCustomKitId(editableKitId)
-      ? getImportedRecipeWithProvenance
+      ? definitions.getRecipeWithProvenance
       : getStockRecipeWithProvenance;
     const currentValues = transformFieldsFromInfo(activeTransformTargetInfo);
     let cancelled = false;
@@ -399,8 +404,10 @@ export function useTransformEditor({
           if (weapons.length > 0) next[key] = { count: weapons.length, weapons };
         }
         setTransformDivergence(next);
-      }).catch(() => {
-        if (!cancelled) setTransformDivergence({});
+      }).catch((cause) => {
+        if (cancelled) return;
+        console.warn('[warpaint-viewer] weapon transforms could not be compared:', cause);
+        setTransformDivergence({});
       });
     }, 180);
     return () => { cancelled = true; window.clearTimeout(timeout); };
@@ -411,7 +418,7 @@ export function useTransformEditor({
     divergenceTracked,
     editableKitId,
     editorCurrent,
-    getImportedRecipeWithProvenance,
+    definitions.getRecipeWithProvenance,
     getStockRecipeWithProvenance,
     state.team,
     state.wearIndex,
@@ -437,7 +444,7 @@ export function useTransformEditor({
         context.interactive ? TRANSFORM_LIVE_PREVIEW_MAX_SIZE : 1024,
       );
     } catch {
-      if (generation === transformUvSurfaceGenerationRef.current) setTransformUvSurfaceLoading(false);
+      setTransformUvSurfaceLoading(false);
       return;
     }
     void previewBlob.then((blob) => {
@@ -460,25 +467,19 @@ export function useTransformEditor({
   }
 
   useEffect(() => {
-    if (uvSurfaceTracked) return;
-    transformUvSurfaceGenerationRef.current += 1;
-    const priorUrl = transformUvSurfaceUrlRef.current;
-    transformUvSurfaceUrlRef.current = null;
-    if (priorUrl) URL.revokeObjectURL(priorUrl);
+    if (!uvSurfaceTracked) return;
+    return () => {
+      transformUvSurfaceGenerationRef.current += 1;
+      const priorUrl = transformUvSurfaceUrlRef.current;
+      transformUvSurfaceUrlRef.current = null;
+      if (priorUrl) URL.revokeObjectURL(priorUrl);
+    };
   }, [uvSurfaceTracked]);
-
-  useEffect(() => () => {
-    transformUvSurfaceGenerationRef.current += 1;
-    const priorUrl = transformUvSurfaceUrlRef.current;
-    transformUvSurfaceUrlRef.current = null;
-    if (priorUrl) URL.revokeObjectURL(priorUrl);
-  }, []);
 
   const isolatedTransformResultRef = useRef<ComposeResult | null>(null);
   useEffect(() => {
     const compositor = compositorRef.current;
     const viewer = viewerRef.current;
-    const groupPixels = groupImage?.data;
     const clearIsolation = () => {
       const prior = isolatedTransformResultRef.current;
       isolatedTransformResultRef.current = null;
@@ -488,7 +489,6 @@ export function useTransformEditor({
     if (!engineReady || paintSubView !== 'transform' || !transformIsolateLayer
       || !activeTransformIsolationNode || !compositor || !viewer || !data
       || !groupImage
-      || !(groupPixels instanceof Uint8Array || groupPixels instanceof Uint8ClampedArray)
       || activeSelectedGroupBuckets.length === 0) {
       clearIsolation();
       return;
@@ -501,15 +501,13 @@ export function useTransformEditor({
     const scale = transformDraft
       ? Math.min(1, TRANSFORM_LIVE_PREVIEW_MAX_SIZE / Math.max(fullWidth, fullHeight))
       : 1;
+    const dimensions = {
+      width: Math.max(1, Math.round(fullWidth * scale)),
+      height: Math.max(1, Math.round(fullHeight * scale)),
+    };
     const compose = transformDraft
-      ? compositor.composeResolvedLatest('transform-isolation', activeTransformIsolationNode, {
-        width: Math.max(1, Math.round(fullWidth * scale)),
-        height: Math.max(1, Math.round(fullHeight * scale)),
-      })
-      : compositor.composeResolved(activeTransformIsolationNode, {
-        width: Math.max(1, Math.round(fullWidth * scale)),
-        height: Math.max(1, Math.round(fullHeight * scale)),
-      });
+      ? compositor.composeResolvedLatest('transform-isolation', activeTransformIsolationNode, dimensions)
+      : compositor.composeResolved(activeTransformIsolationNode, dimensions);
     void compose.then((result) => {
       if (!result) return;
       if (cancelled) {
@@ -518,17 +516,17 @@ export function useTransformEditor({
       }
       const prior = isolatedTransformResultRef.current;
       isolatedTransformResultRef.current = result;
-      if (groupImage && (groupPixels instanceof Uint8Array || groupPixels instanceof Uint8ClampedArray)) {
-        viewer.setTransformIsolation(
-          result.texture,
-          groupPixels,
-          groupImage.width,
-          groupImage.height,
-          activeSelectedGroupBuckets,
-        );
-      }
+      viewer.setTransformIsolation(
+        result.texture,
+        groupImage.data,
+        groupImage.width,
+        groupImage.height,
+        activeSelectedGroupBuckets,
+      );
       if (prior && prior !== result) compositor.releaseResult(prior);
-    }).catch(() => undefined);
+    }).catch((cause) => {
+      if (!cancelled) console.warn('[warpaint-viewer] the isolated layer could not be drawn:', cause);
+    });
     return () => {
       cancelled = true;
     };
@@ -541,10 +539,8 @@ export function useTransformEditor({
     groupImage,
     paintSubView,
     state.weaponKey,
-    transformGestureActive,
     transformDraft,
     transformIsolateLayer,
-    weaponBaseLayerActive,
     compositorRef,
     viewerRef,
   ]);
@@ -570,16 +566,14 @@ export function useTransformEditor({
     weaponWritableFields === null || weaponWritableFields.includes(field)
   );
   const sharedTransformFields = weaponWritableFields ? sharedTransformPanelFields(weaponWritableFields) : undefined;
+  const weaponOverridePaths = weaponSlots.map((slot) => [...slot.path, 'data', 'variable']);
+  const pushFieldToAll = (key: keyof TextureTransformFields, value: SeedRangeValue): boolean => (
+    activeTransformTarget !== null && !transformDisabled
+      && pushSessionTransformRangeToAll(activeTransformTarget, TRANSFORM_FIELD_TO_PROTO[key], value, weaponOverridePaths)
+  );
   const commitTransformField = (key: keyof TextureTransformFields, value: SeedRangeValue): boolean => {
+    if (transformScope === 'all') return pushFieldToAll(key, value);
     if (!activeTransformTarget || transformDisabled) return false;
-    if (transformScope === 'all') {
-      return pushSessionTransformRangeToAll(
-        activeTransformTarget,
-        TRANSFORM_FIELD_TO_PROTO[key],
-        value,
-        weaponSlots.map((slot) => [...slot.path, 'data', 'variable']),
-      );
-    }
     if (!canEditTransformField(TRANSFORM_FIELD_TO_PROTO[key])) return false;
     return setSessionTransformRange(transformTargetForScope(activeTransformTarget, transformScope), TRANSFORM_FIELD_TO_PROTO[key], value);
   };
@@ -589,6 +583,8 @@ export function useTransformEditor({
       return;
     }
     const draft = { key, value };
+    // Only a new draft outlives the last commit's preview; a gesture that changes nothing lets it clear the old one.
+    transformDraftCommitGenerationRef.current = null;
     transformDraftRef.current = draft;
     setTransformDraft(draft);
   };
@@ -603,13 +599,35 @@ export function useTransformEditor({
     const target = transformTargetForScope(activeTransformTarget, transformScope);
     const original = originalTransformTargetInfo;
     const originalFields = transformFieldsFromInfo(original);
+    const resetRange = (key: keyof TextureTransformFields) => {
+      const field = TRANSFORM_FIELD_TO_PROTO[key];
+      if (!canEditTransformField(field)) return;
+      if (transformScope === 'all' && editorCurrent && editorOriginal && original
+        && transformFieldFacts(original)[field].headerInherits) {
+        // An All Weapons edit deletes every weapon's own override, so bring back the ones the paint had.
+        // Sticker and graph edits can move the stage, so the loaded paint is read at its own path.
+        const authored = authoredWeaponRanges(editorOriginal, original.target.stagePath, field, weaponOverridePaths);
+        const current = authoredWeaponRanges(editorCurrent, target.stagePath, field, weaponOverridePaths);
+        if (JSON.stringify(authored) !== JSON.stringify(current)) {
+          pushSessionTransformRangeToAll(target, field, originalFields[key], weaponOverridePaths);
+          for (const { path, value } of authored) {
+            setSessionTransformRange({ stagePath: target.stagePath, weaponOverridePath: path }, field, value);
+          }
+          return;
+        }
+      }
+      setSessionTransformRange(target, field, originalFields[key]);
+    };
     beginSessionTransformGesture();
-    if (canEditTransformField('rotation')) setSessionTransformRange(target, 'rotation', originalFields.rotation);
-    if (canEditTransformField('scale_uv')) setSessionTransformRange(target, 'scale_uv', originalFields.scale);
-    if (canEditTransformField('translate_u')) setSessionTransformRange(target, 'translate_u', originalFields.offsetU);
-    if (canEditTransformField('translate_v')) setSessionTransformRange(target, 'translate_v', originalFields.offsetV);
-    if (canEditTransformField('flip_u')) setSessionTransformFlip(target, 'u', original?.flipU.allowed ?? false);
-    if (canEditTransformField('flip_v')) setSessionTransformFlip(target, 'v', original?.flipV.allowed ?? false);
+    resetRange('rotation');
+    resetRange('scale');
+    resetRange('offsetU');
+    resetRange('offsetV');
+    // The boxes cannot show a seeded flip ('0 1'), so an untouched one must not be written back as off.
+    const flipU = original?.flipU.allowed ?? false;
+    const flipV = original?.flipV.allowed ?? false;
+    if (canEditTransformField('flip_u') && flipU !== activeTransformTargetInfo?.flipU.allowed) setSessionTransformFlip(target, 'u', flipU);
+    if (canEditTransformField('flip_v') && flipV !== activeTransformTargetInfo?.flipV.allowed) setSessionTransformFlip(target, 'v', flipV);
     endSessionTransformGesture();
   };
   const authoredTransformFields = transformFieldsFromInfo(activeTransformTargetInfo);
@@ -617,16 +635,6 @@ export function useTransformEditor({
     ? { ...authoredTransformFields, [transformDraft.key]: transformDraft.value }
     : authoredTransformFields;
   const originalTransformFields = transformFieldsFromInfo(originalTransformTargetInfo);
-  const handlePushTransformFieldToAll = (key: keyof TextureTransformFields) => {
-    if (!activeTransformTarget || transformDisabled) return;
-    const overridePaths = weaponSlots.map((slot) => [...slot.path, 'data', 'variable']);
-    pushSessionTransformRangeToAll(
-      activeTransformTarget,
-      TRANSFORM_FIELD_TO_PROTO[key],
-      transformFields[key],
-      overridePaths,
-    );
-  };
   const transformEditorProps: TextureTransformPanelProps | undefined = editorSelectors.length > 0 ? {
     layerLabel: weaponBaseLayerActive
       ? baseTextureTransform?.label ?? 'Base Texture'
@@ -661,13 +669,11 @@ export function useTransformEditor({
       if (!active) resetComposeKey();
       setTransformIsolateLayer(active);
     },
-    onPushFieldToAll: handlePushTransformFieldToAll,
+    onPushFieldToAll: (key) => { pushFieldToAll(key, transformFields[key]); },
     onResetAll: handleTransformResetAll,
     onInteractionStart: () => {
       transformGestureActiveRef.current = true;
       transformDraftRef.current = null;
-      transformDraftCommitGenerationRef.current = null;
-      setTransformGestureActive(true);
     },
     onInteractionEnd: () => {
       const draft = transformDraftRef.current;
@@ -681,7 +687,6 @@ export function useTransformEditor({
           setTransformDraft(null);
         }
       }
-      setTransformGestureActive(false);
     },
   } : undefined;
 
@@ -690,9 +695,7 @@ export function useTransformEditor({
     const info = weaponBaseLayerActive && baseTextureTransform?.transformLocked !== false
       ? null
       : activeTransformTargetInfo;
-    if (!editorCurrent || !info || info.blockers.some((blocker) => (
-      blocker === 'no-texture-lookup-stage' || blocker === 'ambiguous-source-stage'
-    ))) return undefined;
+    if (!editorCurrent || !info) return undefined;
     const team = readTextureLayerTeamColors(editorCurrent, info.target);
     if (!team?.red) return undefined;
     return {

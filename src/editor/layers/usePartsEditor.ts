@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 
 import type { DataSource } from '../../data/loader';
 import type { useCustomDefinitions } from '../../hooks/useCustomDefinitions';
+import { texturePublicPath } from '../../protodefs/values';
 import type { SourceTextureProvider } from '../../source/provider';
 import type { CustomWarpaintWorkbench } from '../../ui/workbench/CustomWarpaintWorkbench';
 import type { ControlsState } from '../../viewer/controls';
@@ -14,7 +15,6 @@ import {
   formatGroupNameForDisplay,
   loadGroupNameReference,
   lookupGroupNameForBucket,
-  groupTextureLoadRef,
   normalizeGroupTextureReference,
   preferredAlbedoGroupIds,
 } from './groupNames';
@@ -22,7 +22,8 @@ import {
   groupBucketsInImage,
   groupByteToCompositorBucket,
   rawGroupIdForBucket,
-  sampleGroupAtUv,
+  sampleGroupBucketAtUv,
+  visibleBuckets,
   type RgbaImageDataLike,
 } from './groupSampling';
 import { loadRgbaImageData, loadRgbaThumbnail, rgbaThumbnailDataUrl } from './imageData';
@@ -33,39 +34,11 @@ import type { EditorLayers } from './useEditorLayers';
 /** The `editor` prop the workbench takes, whose slices the editor hooks build. */
 export type WorkbenchEditorProps = NonNullable<ComponentProps<typeof CustomWarpaintWorkbench>['editor']>;
 
-/** The parts and layer slice of the workbench editor props. */
-type PartsEditorProps = Pick<WorkbenchEditorProps,
-  | 'enabled'
-  | 'unavailableReason'
-  | 'selectedGroupIds'
-  | 'selectionContextId'
-  | 'groupLabels'
-  | 'notice'
-  | 'activeLayerIndex'
-  | 'activeLayerLabel'
-  | 'groupLayerIndex'
-  | 'layerColors'
-  | 'layerSwatchColors'
-  | 'layerThumbnails'
-  | 'baseLayer'
-  | 'showLayerMap'
-  | 'onShowLayerMapChange'
-  | 'onToggleGroup'
-  | 'onClearSelection'
-  | 'clearSelectionDisabled'
-  | 'onPreviewGroup'
-  | 'groupTextureChoices'
-  | 'activeGroupTextureRef'
-  | 'onGroupTextureChange'
-  | 'selectors'
-  | 'activeSelectorId'
-  | 'onActiveSelectorChange'
->;
-
 interface UsePartsEditorOptions extends
   Pick<EditorCore,
     | 'editableKitId'
     | 'editorStatus'
+    | 'editorCurrent'
     | 'editorTool'
     | 'paintSubView'
     | 'provenanceRecipe'
@@ -108,8 +81,6 @@ interface UsePartsEditorOptions extends
 }
 
 const NO_LAYER_MAP_IMAGES: Record<string, RgbaImageDataLike> = {};
-const NO_LAYER_THUMBNAILS: Record<string, RgbaImageDataLike | null> = {};
-const NO_LAYER_PREVIEW_URLS: Record<string, string | null> = {};
 
 /** Loads a group map through `cache`, keyed by package generation and override. Failed loads are evicted so they can retry. */
 function loadGroupImage(
@@ -132,6 +103,16 @@ function loadGroupImage(
   return pending;
 }
 
+/** The conventional Albedo parts of a group map that no layer owns yet, and the layer to give them to. */
+function unassignedAlbedoParts(groupsRef: string, targets: EditorLayers['groupAssignmentTargets']) {
+  return {
+    groupIds: preferredAlbedoGroupIds(groupsRef).filter((groupId) => (
+      !targets.some((target) => target.selectedGroupIds.includes(groupId))
+    )),
+    albedoTarget: targets.find((target) => target.canAssign && target.label.trim().toLowerCase() === 'albedo'),
+  };
+}
+
 /** Part selection on the weapon surface: editable areas, the active layer's parts, Shift+click sampling and layer map overlays. */
 export function usePartsEditor({
   workbenchOpen,
@@ -148,6 +129,7 @@ export function usePartsEditor({
   activeTextureOverrides,
   editableKitId,
   editorStatus,
+  editorCurrent,
   editorTool,
   paintSubView,
   provenanceRecipe,
@@ -191,8 +173,8 @@ export function usePartsEditor({
   const [editorAssignmentNotice, setEditorAssignmentNotice] = useState<string | null>(null);
   const [showLayerMap, setShowLayerMap] = useState(false);
   const [layerMapImages, setLayerMapImages] = useState(NO_LAYER_MAP_IMAGES);
-  const [layerTextureThumbnails, setLayerTextureThumbnails] = useState(NO_LAYER_THUMBNAILS);
-  const [layerTexturePreviewUrls, setLayerTexturePreviewUrls] = useState(NO_LAYER_PREVIEW_URLS);
+  const [layerTextureThumbnails, setLayerTextureThumbnails] = useState<Record<string, RgbaImageDataLike | null>>({});
+  const [layerTexturePreviewUrls, setLayerTexturePreviewUrls] = useState<Record<string, string | null>>({});
   const layerThumbnailCacheRef = useRef(new Map<string, Promise<RgbaImageDataLike | null>>());
   const layerThumbnailGenerationRef = useRef('');
   const [panelPreviewGroup, setPanelPreviewGroup] = useState<number | null>(null);
@@ -218,32 +200,25 @@ export function usePartsEditor({
   const resolvedGroupTextureValue = activeGroupRef ? normalizeGroupTextureReference(activeGroupRef) : undefined;
   const activeGroupTextureValue = requestedGroupTextureRef ?? resolvedGroupTextureValue;
   // The requested value is the list's normalized path; load it in the spelling the resolver knows.
-  const displayedGroupRef = requestedGroupTextureRef ? groupTextureLoadRef(requestedGroupTextureRef) : activeGroupRef;
+  const displayedGroupRef = texturePublicPath(requestedGroupTextureRef) ?? activeGroupRef;
+  // The War Paint item's names are built in; every other weapon waits for the reference.
+  const groupNamesReady = displayedGroupRef !== undefined && (groupNameReferenceGeneration > 0
+    || normalizeGroupTextureReference(displayedGroupRef).startsWith('models/items/paintkit_tool/'));
   const groupTextureChoices = useMemo(
-    () => {
-      if (!displayedGroupRef) return [];
-      const hasBuiltInNames = normalizeGroupTextureReference(displayedGroupRef).startsWith('models/items/paintkit_tool/');
-      return groupNameReferenceGeneration > 0 || hasBuiltInNames
-        ? compatibleGroupTextures(displayedGroupRef)
-        : [];
-    },
-    [displayedGroupRef, groupNameReferenceGeneration],
+    () => displayedGroupRef && groupNamesReady ? compatibleGroupTextures(displayedGroupRef) : [],
+    [displayedGroupRef, groupNamesReady],
   );
   const activeWeaponVariablePath = weaponSlots.find((slot) => slot.weaponKey === state.weaponKey)?.path;
-  const perWearSession = editorActiveScope !== null;
-  const groupTextureTarget = useMemo(() => discoverGroupTextureTarget(
+  const groupTextureTarget = discoverGroupTextureTarget(
     provenanceRecipe?.provenance,
     activeGroupRef,
     activeWeaponVariablePath ? [...activeWeaponVariablePath, 'data', 'variable'] : undefined,
-  ) ?? discoverLiteralGroupTextureTarget(activeGroupTarget?.groupsRef, perWearSession), [
-    activeGroupRef,
-    activeGroupTarget?.groupsRef,
-    activeWeaponVariablePath,
-    perWearSession,
-    provenanceRecipe?.provenance,
-  ]);
+  ) ?? discoverLiteralGroupTextureTarget(activeGroupTarget?.groupsRef, editorActiveScope !== null);
 
-  if (requestedGroupTextureRef && requestedGroupTextureRef === resolvedGroupTextureValue) {
+  // The request ends when the preview resolves it, or when an undo or reset takes it out of the draft first.
+  // Quoted, because one layout's path can be the start of another's (p_x_groups, p_x_groups_02).
+  if (requestedGroupTextureRef && (requestedGroupTextureRef === resolvedGroupTextureValue
+    || !JSON.stringify(editorCurrent).includes(`"${requestedGroupTextureRef}"`))) {
     setRequestedGroupTextureRef(null);
   }
 
@@ -271,27 +246,23 @@ export function usePartsEditor({
       .map(rawGroupIdForBucket)
       .filter((groupId): groupId is number => groupId !== null && !assigned.has(groupId));
   }, [activeGroupBuckets, explicitActiveSelectedRawGroupIds, groupAssignmentTargets, weaponBaseLayerActive]);
-  const activeSelectedGroupBuckets = useMemo(() => activeSelectedRawGroupIds
-    .map(groupByteToCompositorBucket)
-    .filter((bucket): bucket is number => bucket !== null && bucket > 0)
-    .filter((bucket, index, buckets) => buckets.indexOf(bucket) === index)
-    .sort((a, b) => a - b), [activeSelectedRawGroupIds]);
+  const activeSelectedGroupBuckets = useMemo(
+    () => visibleBuckets(activeSelectedRawGroupIds).sort((a, b) => a - b),
+    [activeSelectedRawGroupIds],
+  );
 
   const activeGroupLabels = useMemo(() => {
     if (!displayedGroupRef) return {};
     const labels: Record<number, string> = {};
-    const hasBuiltInNames = normalizeGroupTextureReference(displayedGroupRef).startsWith('models/items/paintkit_tool/');
     for (let bucket = 1; bucket <= 16; bucket += 1) {
-      const name = groupNameReferenceGeneration > 0 || hasBuiltInNames
-        ? lookupGroupNameForBucket(displayedGroupRef, bucket)
-        : null;
+      const name = groupNamesReady ? lookupGroupNameForBucket(displayedGroupRef, bucket) : null;
       if (name) labels[bucket] = name;
     }
     for (const bucket of activeGroupBuckets) {
       if (!labels[bucket]) labels[bucket] = 'Part';
     }
     return labels;
-  }, [activeGroupBuckets, displayedGroupRef, groupNameReferenceGeneration]);
+  }, [activeGroupBuckets, displayedGroupRef, groupNamesReady]);
   useEffect(() => {
     if (!displayedGroupRef || !groupImage || editableKitId === null) return;
     const assignmentKey = `${editableKitId}:${state.weaponKey}:${normalizeGroupTextureReference(displayedGroupRef)}`;
@@ -299,16 +270,9 @@ export function usePartsEditor({
     const presentRawIds = new Set(activeGroupBuckets
       .map(rawGroupIdForBucket)
       .filter((groupId): groupId is number => groupId !== null));
-    const unassignedDefaults = preferredAlbedoGroupIds(displayedGroupRef).filter((groupId) => (
-      presentRawIds.has(groupId)
-      &&
-      !groupAssignmentTargets.some((target) => target.selectedGroupIds.includes(groupId))
-    ));
-    if (unassignedDefaults.length === 0) return;
-    const albedoTarget = groupAssignmentTargets.find((target) => (
-      target.canAssign && target.label.trim().toLowerCase() === 'albedo'
-    ));
-    if (!albedoTarget) return;
+    const { groupIds, albedoTarget } = unassignedAlbedoParts(displayedGroupRef, groupAssignmentTargets);
+    const unassignedDefaults = groupIds.filter((groupId) => presentRawIds.has(groupId));
+    if (unassignedDefaults.length === 0 || !albedoTarget) return;
     if (assignSessionGroups(albedoTarget, groupAssignmentTargets, unassignedDefaults)) {
       autoAlbedoAssignmentKeysRef.current.add(assignmentKey);
     }
@@ -317,10 +281,7 @@ export function usePartsEditor({
   const groupBucketLayerIndex = useMemo(() => {
     const map: Record<number, number> = {};
     groupAssignmentTargets.forEach((target, layerIndex) => {
-      target.selectedGroupIds
-        .map(groupByteToCompositorBucket)
-        .filter((bucket): bucket is number => bucket !== null && bucket > 0)
-        .forEach((bucket) => { map[bucket] = layerIndex; });
+      for (const bucket of visibleBuckets(target.selectedGroupIds)) map[bucket] = layerIndex;
     });
     if (baseTextureTransform) {
       const baseLayerIndex = groupAssignmentTargets.length;
@@ -341,12 +302,6 @@ export function usePartsEditor({
       : editableLayerTextureRefs,
     [baseLayerTextureRef, editableLayerTextureRefs],
   );
-
-  const hasLayerColorRefs = layerColorTextureRefs.some(Boolean);
-  if (!hasLayerColorRefs && (layerTextureThumbnails !== NO_LAYER_THUMBNAILS || layerTexturePreviewUrls !== NO_LAYER_PREVIEW_URLS)) {
-    setLayerTextureThumbnails(NO_LAYER_THUMBNAILS);
-    setLayerTexturePreviewUrls(NO_LAYER_PREVIEW_URLS);
-  }
 
   useEffect(() => {
     const generation = `${packageGeneration}:${definitions.generation}:${assetOverrides.revision}`;
@@ -414,22 +369,13 @@ export function usePartsEditor({
   ]);
 
   const editorLayerColors = useMemo(() => chooseEditorLayerColors(
-    layerColorTextureRefs.map((textureRef, index) => ({
-      thumbnail: textureRef ? layerTextureThumbnails[textureRef] : null,
-      fallbackIndex: index,
-    })),
+    layerColorTextureRefs.map((textureRef) => textureRef ? layerTextureThumbnails[textureRef] : null),
   ), [layerColorTextureRefs, layerTextureThumbnails]);
   const activeEditorLayerColor = editorLayerColors[activeEditorLayerIndex]
     ?? fallbackColor(activeEditorLayerIndex);
   // Layer colours are linear 0..1 for the shader; CSS needs sRGB copies or swatches read lighter than the on-model map.
-  const editorLayerCssColors = useMemo(
-    () => editorLayerColors.map((color) => linearLayerColorToCss(color, 1.35)),
-    [editorLayerColors],
-  );
-  const editorLayerSwatchCssColors = useMemo(
-    () => editorLayerColors.map((color) => linearLayerColorToCss(color, 1.85)),
-    [editorLayerColors],
-  );
+  const editorLayerCssColors = editorLayerColors.map((color) => linearLayerColorToCss(color, 1.35));
+  const editorLayerSwatchCssColors = editorLayerColors.map((color) => linearLayerColorToCss(color, 1.85));
 
   // Key on the override paths, not object identity, so each edit does not flush decoded group images.
   const activeTextureOverridesKey = useMemo(() => JSON.stringify(activeTextureOverrides), [activeTextureOverrides]);
@@ -468,6 +414,8 @@ export function usePartsEditor({
       // Clearing a workspace can briefly ask for a path that does not exist; that load is already cancelled by then.
       if (cancelled) return;
       console.warn('[warpaint-viewer] editable areas could not be loaded:', cause);
+      // The previous map belongs to another layout, so it must not take part clicks for this one.
+      setGroupImage(null);
       setGroupImageError('The editable areas could not be loaded.');
     });
     return () => { cancelled = true; };
@@ -485,9 +433,6 @@ export function usePartsEditor({
     let cancelled = false;
     void Promise.all(refs.map(async (ref) => {
       try {
-        if (normalizeGroupTextureReference(ref) === normalizeGroupTextureReference(displayedGroupRef ?? '') && groupImage) {
-          return [ref, groupImage] as const;
-        }
         return [
           ref,
           await loadGroupImage(groupImageCacheRef.current, ref, packageGeneration, activeTextureOverrides, sourceProvider),
@@ -502,9 +447,7 @@ export function usePartsEditor({
     return () => { cancelled = true; };
   }, [
     activeTextureOverrides,
-    displayedGroupRef,
     groupAssignmentTargets,
-    groupImage,
     layerMapActive,
     packageGeneration,
     sourceProvider,
@@ -512,15 +455,11 @@ export function usePartsEditor({
 
   useEffect(() => {
     const viewer = viewerRef.current;
-    const pixels = groupImage?.data;
     const bucket = panelPreviewGroup ?? hoverBucket;
     if (!viewer) return;
-    if (groupAssignActive
-      && bucket !== null && bucket > 0
-      && (pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray)
-      && groupImage) {
+    if (groupAssignActive && bucket !== null && bucket > 0 && groupImage) {
       viewer.setGroupHighlight(
-        pixels,
+        groupImage.data,
         groupImage.width,
         groupImage.height,
         bucket,
@@ -547,20 +486,14 @@ export function usePartsEditor({
       return;
     }
     const maps = Object.entries(layerMapImages).flatMap(([groupsRef, image]) => {
-      const pixels = image.data;
-      if (!(pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray)) return [];
       const layers = groupAssignmentTargets.flatMap((target, layerIndex) => {
         if (target.groupsRef !== groupsRef) return [];
         const color = editorLayerColors[layerIndex]
           ?? fallbackColor(layerIndex);
-        return target.selectedGroupIds
-          .map(groupByteToCompositorBucket)
-          .filter((bucket): bucket is number => bucket !== null && bucket > 0)
-          .filter((bucket, index, buckets) => buckets.indexOf(bucket) === index)
-          .map((bucket) => ({ bucket, color }));
+        return visibleBuckets(target.selectedGroupIds).map((bucket) => ({ bucket, color }));
       });
       return layers.length > 0 ? [{
-        pixels,
+        pixels: image.data,
         width: image.width,
         height: image.height,
         layers,
@@ -608,7 +541,7 @@ export function usePartsEditor({
       const ownedIds = owner.selectedGroupIds.filter(
         (groupId) => groupByteToCompositorBucket(groupId) === bucket,
       );
-      if (ownedIds.length === 0 || !clearSessionGroups(owner.target, ownedIds)) return;
+      if (!clearSessionGroups(owner.target, ownedIds)) return;
       const part = formatGroupNameForDisplay(activeGroupLabels[bucket] ?? 'Part');
       setHoverBucket(null);
       setPanelPreviewGroup(null);
@@ -629,9 +562,7 @@ export function usePartsEditor({
         if (result.action !== 'moved') continue;
         const from = result.displacedLabels.length === 1
           ? result.displacedLabels[0]
-          : result.displacedLabels.length > 1
-            ? 'other paint layers'
-            : 'another paint layer';
+          : 'other paint layers';
         const part = formatGroupNameForDisplay(activeGroupLabels[bucket] ?? 'Part');
         moveNotice = `${part} moved from ${from}.`;
       }
@@ -655,20 +586,12 @@ export function usePartsEditor({
   const sampleEditorSurface = useCallback((clientX: number, clientY: number) => {
     if (!groupAssignActive || !groupImage) return null;
     const hit = viewerRef.current?.pickWeaponUv(clientX, clientY);
-    if (!hit) {
-      setHoverBucket(null);
-      return null;
-    }
-    const sampled = sampleGroupAtUv(groupImage, hit.uv[0], hit.uv[1]);
-    if (!sampled) {
-      setHoverBucket(null);
-      return null;
-    }
-    setHoverBucket(sampled.bucket);
-    return sampled;
+    const bucket = hit ? sampleGroupBucketAtUv(groupImage, hit.uv[0], hit.uv[1]) : null;
+    setHoverBucket(bucket);
+    return bucket === null ? null : { bucket };
   }, [groupAssignActive, groupImage, viewerRef]);
 
-  const props: PartsEditorProps = {
+  const props = {
     enabled: editorEnabled,
     unavailableReason: editorUnavailableReason,
     selectedGroupIds: activeSelectedGroupBuckets,
@@ -704,18 +627,11 @@ export function usePartsEditor({
     onGroupTextureChange: groupTextureTarget ? (ref) => {
       const normalizedRef = normalizeGroupTextureReference(ref);
       setRequestedGroupTextureRef(normalizedRef);
-      const defaultIds = preferredAlbedoGroupIds(ref).filter((groupId) => (
-        !groupAssignmentTargets.some((target) => target.selectedGroupIds.includes(groupId))
-      ));
-      const albedoTarget = defaultIds.length > 0
-        ? groupAssignmentTargets.find((target) => (
-          target.canAssign && target.label.trim().toLowerCase() === 'albedo'
-        ))
-        : undefined;
-      const defaultAssignment = albedoTarget ? {
+      const { groupIds, albedoTarget } = unassignedAlbedoParts(ref, groupAssignmentTargets);
+      const defaultAssignment = groupIds.length > 0 && albedoTarget ? {
         active: albedoTarget,
         candidates: groupAssignmentTargets,
-        groupIds: defaultIds,
+        groupIds,
       } : undefined;
       if (setSessionGroupTexture(groupTextureTarget, ref, defaultAssignment)) {
         setHoverBucket(null);
@@ -732,7 +648,7 @@ export function usePartsEditor({
       setWeaponBaseLayerActive(false);
       setActiveEditorSelector(Number(id));
     },
-  };
+  } satisfies Partial<WorkbenchEditorProps>;
 
   return {
     groupImage,

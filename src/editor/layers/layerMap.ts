@@ -28,13 +28,6 @@ const LAYER_COLOR_CANDIDATES = [
   [0.10, 0.65, 0.60],
 ] as const satisfies readonly Rgb[];
 
-export interface EditorLayerColorInput {
-  /** A tiny decoded version of the texture that the layer's selector masks. */
-  readonly thumbnail?: RgbaImageDataLike | null;
-  /** Stable editor-layer order; also defines the legacy fallback colour. */
-  readonly fallbackIndex: number;
-}
-
 interface Oklab {
   readonly l: number;
   readonly a: number;
@@ -47,14 +40,9 @@ const MAX_TEXTURE_SAMPLES = 256;
 const MIN_LAYER_COLOR_DISTANCE = 0.14;
 const SEPARATION_SCORE_WEIGHT = 0.18;
 
-function clampUnit(value: number): number {
-  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
-}
-
 export function linearLayerColorToCss([r, g, b]: Rgb, saturation: number): string {
   const toSrgbByte = (channel: number) => {
-    const clamped = clampUnit(channel);
-    const srgb = clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * clamped ** (1 / 2.4) - 0.055;
+    const srgb = channel <= 0.0031308 ? channel * 12.92 : 1.055 * channel ** (1 / 2.4) - 0.055;
     return Math.round(srgb * 255);
   };
   const channels = [toSrgbByte(r), toSrgbByte(g), toSrgbByte(b)];
@@ -69,7 +57,7 @@ export function linearLayerColorToCss([r, g, b]: Rgb, saturation: number): strin
 }
 
 function srgbToLinear(value: number): number {
-  const channel = clampUnit(value / 255);
+  const channel = value / 255;
   return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
 }
 
@@ -78,9 +66,9 @@ function toOklab(color: Rgb): Oklab {
   const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
   const m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
   const s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
-  const lRoot = Math.cbrt(Math.max(0, l));
-  const mRoot = Math.cbrt(Math.max(0, m));
-  const sRoot = Math.cbrt(Math.max(0, s));
+  const lRoot = Math.cbrt(l);
+  const mRoot = Math.cbrt(m);
+  const sRoot = Math.cbrt(s);
   return {
     l: 0.2104542553 * lRoot + 0.793617785 * mRoot - 0.0040720468 * sRoot,
     a: 1.9779984951 * lRoot - 2.428592205 * mRoot + 0.4505937099 * sRoot,
@@ -92,40 +80,30 @@ function oklabDistance(first: Oklab, second: Oklab): number {
   return Math.hypot(first.l - second.l, first.a - second.a, first.b - second.b);
 }
 
-/** The historic indexed tint for a layer, wrapping after the palette runs out. */
+/** The tint for a layer without a usable thumbnail, wrapping after the palette runs out. */
 export function fallbackColor(index: number): Rgb {
-  return EDITOR_LAYER_MAP_COLORS[Math.max(0, index) % EDITOR_LAYER_MAP_COLORS.length];
-}
-
-function fallbackCandidateIndex(index: number): number {
-  return Math.max(0, index) % EDITOR_LAYER_MAP_COLORS.length;
+  return EDITOR_LAYER_MAP_COLORS[index % EDITOR_LAYER_MAP_COLORS.length];
 }
 
 /** Up to one sample per thumbnail texel. Transparent pixels are skipped; translucent ones blend toward a dark base. */
 function textureSamples(thumbnail: RgbaImageDataLike | null | undefined): Array<{ color: Rgb; weight: number }> {
-  if (!thumbnail
-    || !Number.isSafeInteger(thumbnail.width) || thumbnail.width <= 0
-    || !Number.isSafeInteger(thumbnail.height) || thumbnail.height <= 0) return [];
+  if (!thumbnail) return [];
   const pixels = thumbnail.width * thumbnail.height;
-  if (!Number.isSafeInteger(pixels) || thumbnail.data.length < pixels * 4) return [];
   const count = Math.min(MAX_TEXTURE_SAMPLES, pixels);
   const output: Array<{ color: Rgb; weight: number }> = [];
   for (let sample = 0; sample < count; sample += 1) {
     const pixel = Math.min(pixels - 1, Math.floor(sample * pixels / count));
     const offset = pixel * 4;
-    const alphaByte = Number(thumbnail.data[offset + 3]);
-    const red = Number(thumbnail.data[offset]);
-    const green = Number(thumbnail.data[offset + 1]);
-    const blue = Number(thumbnail.data[offset + 2]);
-    if (![alphaByte, red, green, blue].every(Number.isFinite) || alphaByte < MIN_VISIBLE_ALPHA) continue;
-    const alpha = clampUnit(alphaByte / 255);
+    const alphaByte = thumbnail.data[offset + 3];
+    if (alphaByte < MIN_VISIBLE_ALPHA) continue;
+    const alpha = alphaByte / 255;
     // Blend low-alpha texels over near-black so transparent white padding does not make dark paint look bright.
     const neutral = 0.04;
     output.push({
       color: [
-        srgbToLinear(red) * alpha + neutral * (1 - alpha),
-        srgbToLinear(green) * alpha + neutral * (1 - alpha),
-        srgbToLinear(blue) * alpha + neutral * (1 - alpha),
+        srgbToLinear(thumbnail.data[offset]) * alpha + neutral * (1 - alpha),
+        srgbToLinear(thumbnail.data[offset + 1]) * alpha + neutral * (1 - alpha),
+        srgbToLinear(thumbnail.data[offset + 2]) * alpha + neutral * (1 - alpha),
       ],
       weight: 0.25 + 0.75 * alpha,
     });
@@ -150,15 +128,13 @@ function candidateScore(candidate: Rgb, samples: readonly { color: Rgb; weight: 
  * Deterministically picks layer colours that stay legible over each layer's texture at overlay opacity.
  * Layer order keeps colours stable when parts are selected or deselected.
  */
-export function chooseEditorLayerColors(inputs: readonly EditorLayerColorInput[]): Rgb[] {
+export function chooseEditorLayerColors(thumbnails: readonly (RgbaImageDataLike | null | undefined)[]): Rgb[] {
   const usedCandidateIndexes = new Set<number>();
   const selectedColors: Rgb[] = [];
-  return inputs.map(({ thumbnail, fallbackIndex }) => {
+  return thumbnails.map((thumbnail, layerIndex) => {
     const samples = textureSamples(thumbnail);
     if (samples.length === 0) {
-      const candidateIndex = fallbackCandidateIndex(fallbackIndex);
-      usedCandidateIndexes.add(candidateIndex);
-      const color = fallbackColor(fallbackIndex);
+      const color = fallbackColor(layerIndex);
       selectedColors.push(color);
       return color;
     }

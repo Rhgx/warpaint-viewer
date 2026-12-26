@@ -85,10 +85,6 @@ export async function screenshotPixelsToBlob(
 ): Promise<Blob> {
   const image = new ImageData(width, height);
   const out = image.data;
-  let minX = width;
-  let minY = height;
-  let maxX = -1;
-  let maxY = -1;
   for (let y = 0; y < height; y++) {
     const src = (height - 1 - y) * width * 4;
     const dst = y * width * 4;
@@ -99,18 +95,16 @@ export async function screenshotPixelsToBlob(
       const a = raw[src + x + 3];
       const cover = Math.max(a, r, g, b);
       if (cover === 0) continue;
-      out[dst + x] = Math.min(255, Math.round((r * 255) / cover));
-      out[dst + x + 1] = Math.min(255, Math.round((g * 255) / cover));
-      out[dst + x + 2] = Math.min(255, Math.round((b * 255) / cover));
+      out[dst + x] = Math.round((r * 255) / cover);
+      out[dst + x + 1] = Math.round((g * 255) / cover);
+      out[dst + x + 2] = Math.round((b * 255) / cover);
       out[dst + x + 3] = cover;
-      const pixelX = x / 4;
-      minX = Math.min(minX, pixelX);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, pixelX);
-      maxY = Math.max(maxY, y);
     }
   }
 
+  const box = [width, height, -1, -1];
+  unionContentBounds(raw, width, height, box);
+  const [minX, minY, maxX, maxY] = box;
   const hasContent = maxX >= minX && maxY >= minY;
   const padding = Math.max(8, Math.round(24 * paddingScale));
   const cropLeft = hasContent ? Math.max(0, minX - padding) : 0;
@@ -279,14 +273,8 @@ export class TurntableFrameResolver {
   constructor(width: number, height: number, factor: number, background: number | null, alpha: TurntableAlpha) {
     this.width = width;
     this.height = height;
-    this.filtered = this.floatTarget();
-    this.output = new THREE.WebGLRenderTarget(width, height, {
-      depthBuffer: false,
-      stencilBuffer: false,
-      generateMipmaps: false,
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
-    });
+    this.filtered = this.target(THREE.HalfFloatType);
+    this.output = this.target(THREE.UnsignedByteType);
     // three compiles ShaderMaterial as GLSL ES 3.00 under WebGL2, which is what
     // texelFetch needs; an explicit GLSL3 version would drop its gl_FragColor
     // output mapping.
@@ -317,10 +305,10 @@ export class TurntableFrameResolver {
     this.scene.add(this.quad);
   }
 
-  /** Output-sized half-float target for filtered (premultiplied linear) frames. */
-  private floatTarget() {
+  /** Output-sized target: half-float for filtered (premultiplied linear) frames, bytes for the finished one. */
+  private target(type: THREE.TextureDataType) {
     return new THREE.WebGLRenderTarget(this.width, this.height, {
-      type: THREE.HalfFloatType,
+      type,
       depthBuffer: false,
       stencilBuffer: false,
       generateMipmaps: false,
@@ -337,7 +325,7 @@ export class TurntableFrameResolver {
 
   /** Filters `source` (a render `factor` times this size) into held slot `slot` for a later crossfade. */
   hold(renderer: THREE.WebGLRenderer, source: THREE.Texture, slot: number) {
-    this.held[slot] ??= this.floatTarget();
+    this.held[slot] ??= this.target(THREE.HalfFloatType);
     this.filter.uniforms.source.value = source;
     this.draw(renderer, this.filter, this.held[slot]);
   }

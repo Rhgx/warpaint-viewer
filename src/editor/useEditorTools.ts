@@ -34,7 +34,7 @@ type EditorToolsOptions = {
   weaponName: TransformOptions['weaponName'];
   editorRecipes: LayersOptions['editorRecipes'];
   stockEditGeneration: TransformOptions['stockEditGeneration'];
-  getImportedRecipeWithProvenance: TransformOptions['getImportedRecipeWithProvenance'];
+  getImportedRecipeWithProvenance: PartsOptions['definitions']['getRecipeWithProvenance'];
   getStockRecipeWithProvenance: TransformOptions['getStockRecipeWithProvenance'];
   resetComposeKey: TransformOptions['resetComposeKey'];
   setHintDismissed: StickerOptions['setHintDismissed'];
@@ -65,7 +65,6 @@ export function useEditorTools({
   weaponName,
   editorRecipes,
   stockEditGeneration,
-  getImportedRecipeWithProvenance,
   getStockRecipeWithProvenance,
   resetComposeKey,
   setHintDismissed,
@@ -157,6 +156,7 @@ export function useEditorTools({
     activeTextureOverrides,
     editableKitId,
     editorStatus,
+    editorCurrent,
     editorTool,
     paintSubView,
     provenanceRecipe,
@@ -224,7 +224,6 @@ export function useEditorTools({
     activeTextureOverrides,
     definitions,
     stockEditGeneration,
-    getImportedRecipeWithProvenance,
     getStockRecipeWithProvenance,
     resetComposeKey,
   });
