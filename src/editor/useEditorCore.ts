@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { PaintkitEntry } from '../data/types';
-import { WORKSHOP_ENABLED } from '../device';
 import type { useCustomDefinitions } from '../hooks/useCustomDefinitions';
 import type { useStockDefinitions } from '../hooks/useStockDefinitions';
+import { useStableCallback } from '../hooks/useStableCallback';
 import { customKitDefindex, isCustomKitId } from '../protodefs/types';
-import type { ProtoDefKitWeaponSlot, ProtoDefRecipeWithProvenance } from '../protodefs/types';
+import type { ProtoDefKitBundle, ProtoDefKitWeaponSlot, ProtoDefRecipeWithProvenance } from '../protodefs/types';
 import type { SourceTextureProvider } from '../source/provider';
 import { downloadBlob } from '../ui/common/download';
 import { shortcutTargetsEditableContent } from '../ui/common/shortcuts';
@@ -16,19 +16,6 @@ import type { EditorDownloadFormat } from './export/definitionExport';
 import { provenanceRecipeKey, provenanceStatus } from './provenanceStatus';
 import { useEditorDraft } from './useEditorDraft';
 import { useProtoDefEditorSession } from './useProtoDefEditorSession';
-
-function downloadText(text: string, fileName: string): void {
-  downloadBlob(new Blob([text], { type: 'application/json' }), fileName);
-}
-
-/** The selected kit must still be in the catalog; a selected id can outlive a removed or unloaded kit. */
-function resolveEditableKitId(
-  selectedKitId: number | null,
-  requestedKitId: number | null,
-  selectedKit: PaintkitEntry | null,
-): number | null {
-  return selectedKit && selectedKitId === requestedKitId ? selectedKitId : null;
-}
 
 const NO_WEAPON_SLOTS: ProtoDefKitWeaponSlot[] = [];
 
@@ -79,25 +66,12 @@ export function useEditorCore({
   sourceProvider,
   state,
 }: UseEditorCoreOptions) {
-  const {
-    editGeneration: stockEditGeneration,
-    exportKitBundle: exportStockKitBundle,
-    exportKitWeaponSlots: exportStockKitWeaponSlots,
-    getRecipeWithProvenance: getStockRecipeWithProvenance,
-    previewKitBundle: previewStockKitBundle,
-    clearPreviewKit: clearStockPreviewKit,
-  } = stockDefinitions;
-  const {
-    exportKitBundle: exportImportedKitBundle,
-    exportKitWeaponSlots: exportImportedKitWeaponSlots,
-    getRecipeWithProvenance: getImportedRecipeWithProvenance,
-    previewKitBundle: previewImportedKitBundle,
-    clearPreviewKit: clearImportedPreviewKit,
-  } = definitions;
+  const { editGeneration: stockEditGeneration, clearPreviewKit: clearStockPreviewKit } = stockDefinitions;
+  const { clearPreviewKit: clearImportedPreviewKit } = definitions;
 
   const [editorRequestedKitId, setEditorRequestedKitId] = useState<number | null>(null);
   // Without a requested kit the session, draft, recipe and preview work below all stay idle.
-  const editorTabOpen = WORKSHOP_ENABLED && workbenchOpen && workbenchTab === 'editor';
+  const editorTabOpen = workbenchOpen && workbenchTab === 'editor';
 
   useEffect(() => {
     if (!editorTabOpen) return;
@@ -110,21 +84,17 @@ export function useEditorCore({
   if (editorTabOpen && selectedKitId !== null && editorRequestedKitId !== selectedKitId) {
     setEditorRequestedKitId(selectedKitId);
   }
-  const editableKitId = resolveEditableKitId(selectedKitId, editorRequestedKitId, selectedKit);
-  const loadEditorKit = useCallback((kitId: number) => (
-    isCustomKitId(kitId) ? exportImportedKitBundle(kitId) : exportStockKitBundle(kitId)
-  ), [exportImportedKitBundle, exportStockKitBundle]);
-  const loadEditorKitWeaponSlots = useCallback((kitId: number) => (
-    isCustomKitId(kitId) ? exportImportedKitWeaponSlots(kitId) : exportStockKitWeaponSlots(kitId)
-  ), [exportImportedKitWeaponSlots, exportStockKitWeaponSlots]);
+  // The selected kit must still be in the catalog; a selected id can outlive a removed or unloaded kit.
+  const editableKitId = selectedKit && selectedKitId === editorRequestedKitId ? selectedKitId : null;
+  const { exportKitBundle, exportKitWeaponSlots, getRecipeWithProvenance, previewKitBundle } =
+    editableKitId !== null && isCustomKitId(editableKitId) ? definitions : stockDefinitions;
   // The viewer's weapon and wear choose which operation a per-wear paint edits.
   const editorSession = useProtoDefEditorSession({
     kitId: editableKitId,
-    loadKit: loadEditorKit,
+    loadKit: exportKitBundle,
     scope: { weaponKey: state.weaponKey, wear: state.wearIndex },
   });
   const {
-    kitId: editorSessionKitId,
     status: editorStatus,
     original: editorOriginal,
     current: editorCurrent,
@@ -167,30 +137,32 @@ export function useEditorCore({
     revision: editorRevision,
     activeScope: editorActiveScope,
   } = editorSession;
-  // Weapon slots come from the decoded source, not the session, so resolve them whenever the editable kit changes.
+  // Weapon slots come from the decoded source, but their paths point into the session's bundle, so each loaded
+  // bundle gets its own. A re-import under the same id can move them.
   const [loadedWeaponSlots, setLoadedWeaponSlots] = useState<{
-    readonly kitId: number;
+    readonly source: ProtoDefKitBundle;
     readonly slots: ProtoDefKitWeaponSlot[];
   } | null>(null);
-  const weaponSlots = loadedWeaponSlots !== null && loadedWeaponSlots.kitId === editableKitId
+  const weaponSlots = loadedWeaponSlots !== null && loadedWeaponSlots.source === editorOriginalBundle
     ? loadedWeaponSlots.slots
     : NO_WEAPON_SLOTS;
   useEffect(() => {
-    if (editableKitId === null) return;
+    if (editableKitId === null || !editorOriginalBundle) return;
     let cancelled = false;
-    void loadEditorKitWeaponSlots(editableKitId).then((slots) => {
-      if (!cancelled) setLoadedWeaponSlots({ kitId: editableKitId, slots: slots ?? [] });
+    void exportKitWeaponSlots(editableKitId).then((slots) => {
+      if (!cancelled) setLoadedWeaponSlots({ source: editorOriginalBundle, slots: slots ?? [] });
     });
     return () => { cancelled = true; };
-  }, [editableKitId, loadEditorKitWeaponSlots]);
+  }, [editableKitId, editorOriginalBundle, exportKitWeaponSlots]);
   const [editorPreviewError, setEditorPreviewError] = useState<string | null>(null);
-  const [editorPackageExportError, setEditorPackageExportError] = useState<string | null>(null);
+  const [failedExport, setFailedExport] = useState<{ readonly bundle: ProtoDefKitBundle; readonly message: string } | null>(null);
+  // Another paint or a later edit retires the error, which would otherwise hide newer ones.
+  const editorPackageExportError = failedExport && failedExport.bundle === editorBundle ? failedExport.message : null;
   const [editorPackageExporting, setEditorPackageExporting] = useState(false);
   const [editorPreviewPending, setEditorPreviewPending] = useState(false);
   const [editorTool, setEditorTool] = useState<'paint' | 'sticker'>('paint');
   // Parts/Transform/Graph sub-view of paint mode, kept beside editorTool since it only matters in paint mode.
   const [paintSubView, setPaintSubView] = useState<'parts' | 'transform' | 'graph'>('parts');
-  // Imported kits key provenance by source generation, so a re-import cannot reuse the replaced definitions.
   const currentProvenanceRecipeKey = editableKitId !== null && state.weaponKey
     ? provenanceRecipeKey({
       kitId: editableKitId,
@@ -243,24 +215,18 @@ export function useEditorCore({
     : definitions.editGeneration;
 
   useEffect(() => {
-    if (editableKitId === null || !selectedKit || !state.weaponKey) return;
+    if (editableKitId === null || !state.weaponKey) return;
     let cancelled = false;
-    const resolver = isCustomKitId(editableKitId)
-      ? getImportedRecipeWithProvenance
-      : getStockRecipeWithProvenance;
-    void resolver(editableKitId, state.weaponKey, state.team, state.wearIndex).then((resolved) => {
+    void getRecipeWithProvenance(editableKitId, state.weaponKey, state.team, state.wearIndex).then((resolved) => {
       if (!cancelled) setLoadedProvenanceRecipe({ key: currentProvenanceRecipeKey, recipe: resolved });
     });
     return () => { cancelled = true; };
   }, [
     definitions,
-    definitions.editGeneration,
     stockEditGeneration,
-    getImportedRecipeWithProvenance,
-    getStockRecipeWithProvenance,
+    getRecipeWithProvenance,
     editableKitId,
     editorCurrent,
-    selectedKit,
     currentProvenanceRecipeKey,
     state.team,
     state.weaponKey,
@@ -276,15 +242,12 @@ export function useEditorCore({
     // oxlint-disable-next-line react/set-state-in-effect
     setEditorPreviewPending(true);
     setEditorPreviewError(null);
-    const preview = isCustomKitId(editableKitId)
-      ? previewImportedKitBundle
-      : previewStockKitBundle;
     const timer = window.setTimeout(() => {
       submitPreviewBuild(async () => {
         // A newer bundle, a kit switch or unmount ends this request; the newer one builds instead.
         if (!current) return;
         try {
-          await preview(editableKitId, editorBundle);
+          await previewKitBundle(editableKitId, editorBundle);
           if (current) setEditorPreviewPending(false);
         } catch (cause) {
           console.warn('[warpaint-viewer] editor preview could not be updated:', cause);
@@ -303,8 +266,7 @@ export function useEditorCore({
     editableKitId,
     editorBundle,
     editorStatus,
-    previewImportedKitBundle,
-    previewStockKitBundle,
+    previewKitBundle,
     submitPreviewBuild,
   ]);
 
@@ -316,10 +278,19 @@ export function useEditorCore({
     };
   }, [clearImportedPreviewKit, clearStockPreviewKit, editableKitId]);
 
-  const downloadEditorPackage = useCallback((format: EditorDownloadFormat) => {
+  // Runs with the state at failure time, so edits made while the export ran do not hide its error.
+  const reportExportFailure = useStableCallback((kitId: number, cause: unknown) => {
+    if (kitId !== editableKitId || !editorBundle) return;
+    setFailedExport({
+      bundle: editorBundle,
+      message: cause instanceof Error ? cause.message : 'The edited package could not be exported.',
+    });
+  });
+
+  const downloadEditorPackage = (format: EditorDownloadFormat) => {
     // The whole bundle, not the active operation: a per-wear paint needs every operation and item definition.
     if (!editorBundle || editorPackageExporting || editableKitId === null) return;
-    setEditorPackageExportError(null);
+    setFailedExport(null);
     setEditorPackageExporting(true);
     const pending = format === 'zip'
       ? import('./export/packageExport').then(({ exportEditedPackage }) => exportEditedPackage(editorBundle, {
@@ -335,20 +306,22 @@ export function useEditorCore({
         ));
     void pending.then((result) => {
       downloadBlob(result.blob, result.fileName);
-    }).catch((cause) => {
-      setEditorPackageExportError(cause instanceof Error ? cause.message : 'The edited package could not be exported.');
+    }).catch((cause: unknown) => {
+      console.error('[warpaint-viewer] package export failed:', cause);
+      reportExportFailure(editableKitId, cause);
     }).finally(() => setEditorPackageExporting(false));
-  }, [editableKitId, editorBundle, editorPackageExporting, selectedKit?.name, sourceProvider]);
+  };
 
   const downloadEditorRecovery = useCallback(() => {
     const serialized = serializeEditor({ name: selectedKit?.name });
     if (!serialized) return;
-    for (const fragment of serialized.fragments) downloadText(fragment.text, fragment.name);
+    for (const fragment of serialized.fragments) {
+      downloadBlob(new Blob([fragment.text], { type: 'application/json' }), fragment.name);
+    }
   }, [selectedKit?.name, serializeEditor]);
 
   return {
     editableKitId,
-    editorSessionKitId,
     editorStatus,
     editorOriginal,
     editorCurrent,
@@ -434,12 +407,6 @@ export function useEditorHistoryShortcuts({
   preset,
   editorTabActive,
 }: UseEditorHistoryShortcutsOptions) {
-  // One listener for the editor tab, reading current actions from a ref instead of re-subscribing per render.
-  const editorHistoryActionsRef = useRef({ undo, redo, canUndo, canRedo });
-  useLayoutEffect(() => {
-    editorHistoryActionsRef.current = { undo, redo, canUndo, canRedo };
-  });
-
   useEffect(() => {
     if (!editorTabActive || cameraMode === 'advanced' || (lightingPanelOpen && preset === CUSTOM_LIGHTING_ID)) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -453,16 +420,15 @@ export function useEditorHistoryShortcuts({
         return;
       }
       if (shortcutTargetsEditableContent(event.target)) return;
-      const actions = editorHistoryActionsRef.current;
-      if (key === 'z' && !event.shiftKey && actions.canUndo) {
+      if (key === 'z' && !event.shiftKey && canUndo) {
         event.preventDefault();
-        actions.undo();
-      } else if ((key === 'y' || (key === 'z' && event.shiftKey)) && actions.canRedo) {
+        undo();
+      } else if ((key === 'y' || (key === 'z' && event.shiftKey)) && canRedo) {
         event.preventDefault();
-        actions.redo();
+        redo();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cameraMode, editorDirty, editorDraftRecovery, editorTabActive, lightingPanelOpen, saveEditorDraft, preset]);
+  }, [cameraMode, canRedo, canUndo, editorDirty, editorDraftRecovery, editorTabActive, lightingPanelOpen, preset, redo, saveEditorDraft, undo]);
 }

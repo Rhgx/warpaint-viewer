@@ -13,7 +13,6 @@ import type { WearRecipe, WorkbenchTab } from '../workbench/types';
 import type { useCustomDefinitions } from './useCustomDefinitions';
 
 interface UseWorkbenchRecipesOptions {
-  workbenchMounted: boolean;
   workbenchOpen: boolean;
   workbenchTab: WorkbenchTab;
   data: DataSource | null;
@@ -23,6 +22,7 @@ interface UseWorkbenchRecipesOptions {
   editorDefinitionGeneration: number;
   packageGeneration: number;
   kitHasTeamTextures: boolean;
+  retryToken: number;
 }
 
 interface LoadedRecipes {
@@ -36,7 +36,6 @@ const NO_RECIPES: LoadedRecipes = { recipes: [], scope: '', variant: '', complet
 
 /** Fans recipes out for the open workbench surface and owns the resolved editor recipes. */
 export function useWorkbenchRecipes({
-  workbenchMounted,
   workbenchOpen,
   workbenchTab,
   data,
@@ -46,16 +45,17 @@ export function useWorkbenchRecipes({
   editorDefinitionGeneration,
   packageGeneration,
   kitHasTeamTextures,
+  retryToken,
 }: UseWorkbenchRecipesOptions) {
   const [loaded, setLoaded] = useState(NO_RECIPES);
   const [settledKey, setSettledKey] = useState('');
 
-  const kitReady = Boolean(workbenchMounted && data && selectedKit && state.weaponKey && selectedKit.weapons.includes(state.weaponKey));
+  const kitReady = Boolean(data && selectedKit && state.weaponKey && selectedKit.weapons.includes(state.weaponKey));
   const recipeScope = `${selectedKit?.id}|${state.weaponKey}|definition:${editorDefinitionGeneration}|package:${packageGeneration}|team:${kitHasTeamTextures}`;
   const recipeVariant = `${state.team}|${state.wearIndex}`;
   const surfaceLoadsNothing = workbenchTab === 'package' || workbenchTab === 'definitions';
   const completeRecipeMatrix = workbenchTab === 'files' || workbenchTab === 'export';
-  const requestKey = `${recipeScope}|${recipeVariant}|${completeRecipeMatrix}`;
+  const requestKey = `${recipeScope}|${recipeVariant}|${completeRecipeMatrix}|retry:${retryToken}`;
   const cachedRecipesCoverSurface = loaded.scope === recipeScope
     && loaded.recipes.length > 0
     && (loaded.complete || (!completeRecipeMatrix && loaded.variant === recipeVariant));
@@ -75,9 +75,7 @@ export function useWorkbenchRecipes({
   // one team alone drops artwork. Edit needs only the active team and wear.
   useEffect(() => {
     // Workbench-only: paused while the drawer is closed. A surface change refreshes only its own recipes.
-    if (!workbenchMounted || !data || !selectedKit || !state.weaponKey || !selectedKit.weapons.includes(state.weaponKey)) return;
-    if (!workbenchOpen || surfaceLoadsNothing) return;
-    if (coversSurface()) return;
+    if (!kitReady || !data || !selectedKit || !workbenchOpen || surfaceLoadsNothing || coversSurface()) return;
     let cancelled = false;
     const wearIndexes = completeRecipeMatrix && selectedKit.perWear
       ? data.manifest.wearLevels.map((_, index) => index)
@@ -95,12 +93,15 @@ export function useWorkbenchRecipes({
       const recipes = resolved.flatMap(({ wearIndex, recipe }) => recipe ? [{ wearIndex, recipe }] : []);
       setLoaded({ recipes, scope: recipeScope, variant: recipeVariant, complete: completeRecipeMatrix });
     }).catch((cause: unknown) => {
-      if (!cancelled) console.warn('[warpaint-viewer] workbench recipe load failed:', cause);
+      if (cancelled) return;
+      console.warn('[warpaint-viewer] workbench recipe load failed:', cause);
+      // Otherwise the previous paint's recipes would show, and export, as this one's.
+      setLoaded(NO_RECIPES);
     }).finally(() => {
       if (!cancelled) setSettledKey(requestKey);
     });
     return () => { cancelled = true; };
-  }, [workbenchMounted, workbenchOpen, workbenchTab, data, resolveRecipe, selectedKit, state.weaponKey, state.team, state.wearIndex, editorDefinitionGeneration, packageGeneration, kitHasTeamTextures, recipeScope, recipeVariant, completeRecipeMatrix, requestKey, surfaceLoadsNothing]);
+  }, [kitReady, workbenchOpen, workbenchTab, data, resolveRecipe, selectedKit, state.weaponKey, state.team, state.wearIndex, editorDefinitionGeneration, packageGeneration, kitHasTeamTextures, recipeScope, recipeVariant, completeRecipeMatrix, requestKey, surfaceLoadsNothing]);
 
   return { editorLoading, editorRecipes: loaded.recipes };
 }
@@ -130,13 +131,8 @@ export function useExportDefinitions({
     // Counts this paint's package-supplied textures from the recipe, so the count is right on open.
     const pkg = sourceProvider.package;
     const refs = collectTextureRefs(editorRecipes.map((entry) => entry.recipe));
-    const packageSpecularRefs = pkg
-      ? collectSlots(editorRecipes).flatMap((slot) => (
-          slot.specularRef && sourceProvider.packagePathFor(slot.specularRef) ? [slot.specularRef] : []
-        ))
-      : [];
-    const packageRefs = [...new Set([...refs, ...packageSpecularRefs])];
-    const supplied = pkg ? resolvePackageTextures(packageRefs, (ref: string) => sourceProvider.packagePathFor(ref)) : [];
+    const specularRefs = collectSlots(editorRecipes).flatMap((slot) => slot.specularRef ?? []);
+    const supplied = resolvePackageTextures([...refs, ...specularRefs], (ref) => sourceProvider.packagePathFor(ref));
     const unresolvedTextureRefs = refs.filter((ref) => {
       if (!sourceTextureIdentity(ref).startsWith('materials/patterns/')) return false;
       if (manualTextureOverrides[ref]) return false;

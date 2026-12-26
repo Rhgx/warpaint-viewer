@@ -1,4 +1,3 @@
-import { useCallback } from 'react';
 import type { RefObject } from 'react';
 
 import type { Compositor } from '../compositor/compositor';
@@ -8,6 +7,7 @@ import type { Viewer } from '../viewer/Viewer';
 import { requestIdle } from '../hooks/idle';
 import { allowSpeculativeCompose, compositeDimensions } from '../hooks/useComposedPaint';
 import { useIntentPreload } from '../hooks/useIntentPreload';
+import { useStableCallback } from '../hooks/useStableCallback';
 import type { useBootData } from '../hooks/useBootData';
 import type { useSourcePackage } from '../hooks/useSourcePackage';
 import type { useWorkbenchRecipes } from '../hooks/useWorkbenchRecipes';
@@ -39,7 +39,8 @@ export function useAssetPreload({
   viewerRef,
   compositorRef,
 }: UseAssetPreloadOptions) {
-  return useIntentPreload(useCallback(async (target: string, cancelled: () => boolean) => {
+  // Stable so catalog rows do not re-render when the seed, wear or team changes.
+  return useIntentPreload(useStableCallback(async (target: string, cancelled: () => boolean) => {
     if (!data || !engineReady) return;
     const kit = target.startsWith('kit:')
       ? paintkits.find((entry) => entry.id === Number(target.slice(4)))
@@ -69,6 +70,5 @@ export function useAssetPreload({
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason;
     }
-  }, [data, engineReady, paintkits, selectedKit, state.weaponKey, state.team, state.sheen,
-    state.wearIndex, state.seed, firstPersonActive, resolveRecipe, packageGeneration, sourceProvider, viewerRef, compositorRef]));
+  }));
 }

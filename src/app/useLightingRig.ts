@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { RefObject } from 'react';
 import { useStore } from 'zustand';
 
 import { createLightingStore } from '../viewer/lighting/lightingStore';
@@ -13,8 +12,9 @@ import { shortcutTargetsEditableContent } from '../ui/common/shortcuts';
 interface UseLightingRigOptions {
   presetId: string;
   weaponKey: string;
-  engineReady: boolean;
-  viewerRef: RefObject<Viewer | null>;
+  viewer: Viewer | null;
+  /** The Showcase Board covers the stage and has its own keys, so the rig's stay off. */
+  boardOpen: boolean;
   setMobilePanel: (panel: 'none') => void;
 }
 
@@ -22,15 +22,15 @@ interface UseLightingRigOptions {
 export function useLightingRig({
   presetId,
   weaponKey,
-  engineReady,
-  viewerRef,
+  viewer,
+  boardOpen,
   setMobilePanel,
 }: UseLightingRigOptions) {
   const [lightingStore] = useState(() => createLightingStore(loadCustomLighting()));
   const lightingPanelOpen = useStore(lightingStore, (lighting) => lighting.open);
 
   useEffect(() => {
-    if (!lightingPanelOpen || presetId !== CUSTOM_LIGHTING_ID) return;
+    if (!lightingPanelOpen || boardOpen || presetId !== CUSTOM_LIGHTING_ID) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat) return;
       if (shortcutTargetsEditableContent(event.target)) return;
@@ -60,18 +60,17 @@ export function useLightingRig({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightingStore, lightingPanelOpen, presetId]);
+  }, [lightingStore, lightingPanelOpen, boardOpen, presetId]);
 
   // Subscribe outside React so rig previews do not render MainApp.
   useEffect(() => {
-    const viewer = viewerRef.current;
-    if (!engineReady || !viewer) return;
+    if (!viewer) return;
     const preset = weaponKey === 'paintkit_tool'
       ? presetId === 'inspect' ? PAINTKIT_ICON_LIGHTING_ID
         : presetId === 'inspect-legacy' ? LEGACY_PAINTKIT_ICON_LIGHTING_ID : presetId
       : presetId;
     return bindLightingStore(lightingStore, viewer, preset);
-  }, [engineReady, lightingStore, presetId, weaponKey, viewerRef]);
+  }, [viewer, lightingStore, presetId, weaponKey]);
 
   useEffect(() => {
     let timeout: ReturnType<typeof setTimeout> | undefined;

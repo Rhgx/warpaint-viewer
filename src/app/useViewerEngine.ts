@@ -5,7 +5,7 @@ import type { Viewer } from '../viewer/Viewer';
 import type { Compositor } from '../compositor/compositor';
 import type { ResolveRecipe } from '../hooks/useComposedPaint';
 import { gameTextureUrl, type DataSource } from '../data/loader';
-import type { PaintkitEntry } from '../data/types';
+import type { PaintkitEntry, WeaponEntry } from '../data/types';
 import type { SourceTextureProvider } from '../source/provider';
 import { stockMaterialCubemapUrls } from '../viewer/stockCubemapUrls';
 import type { ControlsState } from '../viewer/controls';
@@ -36,7 +36,6 @@ interface UseViewerEngineOptions {
   retryToken: number;
   advanceBoot: (progress: number, label: string) => void;
   disposeCache: () => void;
-  resetComposeKey: () => void;
   resolveRecipe: ResolveRecipe;
   // engineReady, environmentReady and cameraMode are read before this hook runs, so their state stays in the caller.
   // The viewer travels with the ready flag so the caller can render with it without reading viewerRef.
@@ -47,7 +46,15 @@ interface UseViewerEngineOptions {
   setError: (message: string) => void;
   onLoadProblem: (message: string) => void;
   onLoadRecovered: () => void;
-  onTransientTextureError: () => void;
+  transientTextureErrorCountRef: RefObject<number>;
+}
+
+/** The War Paint item has its own authored pose in place of the default angle. */
+function viewForAngle(id: string, weapon: WeaponEntry | undefined) {
+  const authored = id === 'inventory-icon'
+    ? weaponIconView(weapon, true)
+    : id === 'default' && weapon?.key === 'paintkit_tool' ? weaponIconView(weapon) : undefined;
+  return authored ?? VIEW_ANGLES.find((preset) => preset.id === id) ?? VIEW_ANGLES[0];
 }
 
 const WEBGL2_UNAVAILABLE_MESSAGE = 'This browser cannot use WebGL 2, which the 3D viewer needs. Turn on hardware acceleration in the browser settings, update the graphics driver, or try another browser.';
@@ -75,7 +82,6 @@ export function useViewerEngine({
   retryToken,
   advanceBoot,
   disposeCache,
-  resetComposeKey,
   resolveRecipe,
   setEngineViewer,
   setEnvironmentReady,
@@ -84,7 +90,7 @@ export function useViewerEngine({
   setError,
   onLoadProblem,
   onLoadRecovered,
-  onTransientTextureError,
+  transientTextureErrorCountRef,
 }: UseViewerEngineOptions) {
   const [viewAngleId, setViewAngleId] = useState('default');
   const viewAngleIdRef = useRef(viewAngleId);
@@ -92,10 +98,6 @@ export function useViewerEngine({
   useEffect(() => {
     bootCompleteRef.current = bootComplete;
   }, [bootComplete]);
-  const onTransientTextureErrorRef = useRef(onTransientTextureError);
-  useEffect(() => {
-    onTransientTextureErrorRef.current = onTransientTextureError;
-  }, [onTransientTextureError]);
 
   // Fetch the renderer chunks on mount, alongside the manifest. The viewer is still built only once data is ready.
   // A failed prefetch is reported by the awaited import that builds the viewer, so these swallow it.
@@ -137,7 +139,7 @@ export function useViewerEngine({
           textureMetadata: data.manifest.textures,
           textureMetadataResolver: (ref) => sourceProvider.metadataFor(ref),
           gameTextureUrl,
-          onTransientTextureError: () => onTransientTextureErrorRef.current(),
+          onTransientTextureError: () => { transientTextureErrorCountRef.current += 1; },
         });
         viewerRef.current = viewer;
         compositorRef.current = compositor;
@@ -169,7 +171,7 @@ export function useViewerEngine({
       viewerRef.current = null;
       compositorRef.current = null;
     };
-  }, [data, advanceBoot, disposeCache, sourceProvider, canvasRef, viewerRef, compositorRef, setEngineViewer, setEnvironmentReady, setCameraMode, setError]);
+  }, [data, advanceBoot, disposeCache, sourceProvider, canvasRef, viewerRef, compositorRef, transientTextureErrorCountRef, setEngineViewer, setEnvironmentReady, setCameraMode, setError]);
 
   // A blank selection has no model work, so the empty stage is ready once the environment is.
   useEffect(() => {
@@ -205,11 +207,7 @@ export function useViewerEngine({
       viewer.ready(),
       viewer.loadModel(
         data.getModelUrl(state.weaponKey),
-        viewAngleIdRef.current === 'inventory-icon'
-          ? weaponIconView(weapon, true)
-          : state.weaponKey === 'paintkit_tool'
-            ? weaponIconView(weapon)
-            : VIEW_ANGLES.find((preset) => preset.id === viewAngleIdRef.current) ?? VIEW_ANGLES[0],
+        viewForAngle(viewAngleIdRef.current, weapon),
         weapon.attachments,
         state.weaponKey,
       ),
@@ -234,8 +232,7 @@ export function useViewerEngine({
   useEffect(() => {
     compositorRef.current?.invalidateTextures();
     disposeCache();
-    resetComposeKey();
-  }, [packageGeneration, definitionsGeneration, disposeCache, resetComposeKey, compositorRef]);
+  }, [packageGeneration, definitionsGeneration, disposeCache, compositorRef]);
 
   useEffect(() => {
     if (engineReady) viewerRef.current?.setSheen(state.sheen, state.team);
@@ -266,14 +263,8 @@ export function useViewerEngine({
   }, [engineReady, autoSpin, firstPersonActive, editingMode, viewerRef]);
 
   const onViewAngle = useCallback((id: string) => {
-    const preset = VIEW_ANGLES.find((p) => p.id === id) ?? VIEW_ANGLES[0];
     const weapon = data?.manifest.weapons.find((entry) => entry.key === state.weaponKey);
-    const authoredView = id === 'inventory-icon'
-      ? weaponIconView(weapon, true)
-      : id === 'default' && state.weaponKey === 'paintkit_tool'
-        ? weaponIconView(weapon)
-        : undefined;
-    viewerRef.current?.setViewAngle(authoredView ?? preset);
+    viewerRef.current?.setViewAngle(viewForAngle(id, weapon));
     setViewAngleId(id);
     viewAngleIdRef.current = id;
     if (id === 'inventory-icon') patch({ fov: TF2_ITEM_PANEL_FOV, projection: 'perspective' });

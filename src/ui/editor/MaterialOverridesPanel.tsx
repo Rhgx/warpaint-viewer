@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Check, ImageOff, RotateCcw } from 'lucide-react';
 
 import { Button } from '../primitives/Button';
@@ -55,17 +55,14 @@ export function MaterialOverridesPanel({
   const overriddenCount = weapons.filter((weapon) => weapon.enabled).length;
   const missingCount = weapons.filter((weapon) => weapon.enabled && weapon.missing).length;
   const presetTargetCount = weapons.filter((weapon) => !weapon.warning).length;
-  const visibleWeapons = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    if (!needle) return weapons;
-    return weapons.filter((weapon) => (
-      weapon.name.toLocaleLowerCase().includes(needle)
-      || weapon.key.toLocaleLowerCase().includes(needle)
-    ));
-  }, [query, weapons]);
-  const displayedEnabled = useCallback((weapon: MaterialWeaponRow) => (
+  const needle = query.trim().toLocaleLowerCase();
+  const visibleWeapons = weapons.filter((weapon) => (
+    weapon.name.toLocaleLowerCase().includes(needle)
+    || weapon.key.toLocaleLowerCase().includes(needle)
+  ));
+  const displayedEnabled = (weapon: MaterialWeaponRow) => (
     dragPreview?.keys.has(weapon.key) ? dragPreview.enabled : weapon.enabled
-  ), [dragPreview]);
+  );
   const visibleEnabledCount = visibleWeapons.filter(displayedEnabled).length;
   const allVisibleEnabled = visibleWeapons.length > 0 && visibleEnabledCount === visibleWeapons.length;
 

@@ -70,15 +70,8 @@ export function allowSpeculativeCompose(): boolean {
 
 /** The children with overrides applied, or null when none of them changed. */
 function applyTextureOverridesToChildren(children: readonly RecipeNode[], textures: Record<string, string>): RecipeNode[] | null {
-  let childrenChanged = false;
-  const nodes = new Array<RecipeNode>(children.length);
-  for (let index = 0; index < children.length; index += 1) {
-    const child = children[index];
-    const next = applyTextureOverridesInTree(child, textures);
-    if (next !== child) childrenChanged = true;
-    nodes[index] = next;
-  }
-  return childrenChanged ? nodes : null;
+  const nodes = children.map((child) => applyTextureOverridesInTree(child, textures));
+  return nodes.some((node, index) => node !== children[index]) ? nodes : null;
 }
 
 function applyTextureOverridesInTree(node: RecipeNode, textures: Record<string, string>): RecipeNode {
@@ -96,24 +89,12 @@ function applyTextureOverridesInTree(node: RecipeNode, textures: Record<string, 
         : node;
     }
     case 'apply_sticker': {
-      let stickersChanged = false;
-      const stickers = new Array(node.stickers.length);
-      for (let index = 0; index < node.stickers.length; index += 1) {
-        const sticker = node.stickers[index];
-        const base = textures[sticker.base];
-        const inferredSpec = sticker.spec ?? stickerSpecularRef(sticker.base);
-        const spec = textures[inferredSpec];
-        if ((base !== undefined && base !== sticker.base) || (spec !== undefined && spec !== sticker.spec)) {
-          stickersChanged = true;
-          stickers[index] = {
-            ...sticker,
-            base: base !== undefined ? base : sticker.base,
-            spec: spec !== undefined ? spec : sticker.spec,
-          };
-        } else {
-          stickers[index] = sticker;
-        }
-      }
+      const stickers = node.stickers.map((sticker) => {
+        const base = textures[sticker.base] ?? sticker.base;
+        const spec = textures[sticker.spec ?? stickerSpecularRef(sticker.base)] ?? sticker.spec;
+        return base === sticker.base && spec === sticker.spec ? sticker : { ...sticker, base, spec };
+      });
+      const stickersChanged = stickers.some((sticker, index) => sticker !== node.stickers[index]);
       const nodes = applyTextureOverridesToChildren(node.nodes, textures);
       return stickersChanged || nodes
         ? { ...node, stickers: stickersChanged ? stickers : node.stickers, nodes: nodes ?? node.nodes }
@@ -132,9 +113,10 @@ export function applyTextureOverrides(node: RecipeNode, textures: Record<string,
 }
 
 /** Retained compose results and their reset callbacks, shared with useComposedPaint. */
-export function useComposeCache(compositorRef: React.RefObject<Compositor | null>) {
+export function useComposeCache() {
   const lastResultRef = useRef<ComposeResult | null>(null);
-  const interactiveResultRef = useRef<ComposeResult | null>(null);
+  // A result kept out of the cache. It stays on the weapon until the next compose replaces and releases it.
+  const uncachedResultRef = useRef<ComposeResult | null>(null);
   const composeCacheRef = useRef(new Map<string, ComposeResult>());
   const lastComposeKeyRef = useRef<string>('');
   const lastRequestKeyRef = useRef<string>('');
@@ -147,20 +129,15 @@ export function useComposeCache(compositorRef: React.RefObject<Compositor | null
 
   const disposeCache = useCallback(() => {
     const composeCache = composeCacheRef.current;
-    lastComposeKeyRef.current = '';
-    lastRequestKeyRef.current = '';
+    resetComposeKey();
     for (const result of new Set(composeCache.values())) result.target.dispose();
     composeCache.clear();
-    if (interactiveResultRef.current) {
-      compositorRef.current?.releaseResult(interactiveResultRef.current);
-      interactiveResultRef.current = null;
-    }
     lastResultRef.current = null;
-  }, [compositorRef]);
+  }, [resetComposeKey]);
 
   return {
     lastResultRef,
-    interactiveResultRef,
+    uncachedResultRef,
     composeCacheRef,
     lastComposeKeyRef,
     lastRequestKeyRef,
@@ -181,14 +158,14 @@ export type ResolveRecipe = (
 interface UseComposedPaintOptions {
   cache: ReturnType<typeof useComposeCache>;
   /** Another editor-owned composition is currently supplying the visible map. */
-  suspended?: boolean;
+  suspended: boolean;
   /** Prefer a fast, lower-resolution map while a continuous edit is active. */
-  interactive?: boolean;
+  interactive: boolean;
   /** Detached recipe used only while a continuous editor gesture is active. */
-  interactiveRecipe?: RecipeNode | null;
-  interactiveKey?: string;
+  interactiveRecipe: RecipeNode | null;
+  interactiveKey: string;
   /** Receives the exact accepted target already installed on the 3D weapon. */
-  onVisibleResult?: (result: ComposeResult, context: { interactive: boolean }) => void;
+  onVisibleResult: (result: ComposeResult, context: { interactive: boolean }) => void;
   engineReady: boolean;
   /** Bumped after a WebGL context restore, which leaves the composed paint blank. */
   contextRestores: number;
@@ -201,16 +178,15 @@ interface UseComposedPaintOptions {
   assetOverrides: WarpaintAssetOverrides;
   packageGeneration: number;
   definitionGeneration: number;
-  retryToken?: number;
+  retryToken: number;
   activeTextureOverrides: Record<string, string>;
   viewerRef: React.RefObject<Viewer | null>;
   compositorRef: React.RefObject<Compositor | null>;
-  transientTextureErrorCountRef?: React.RefObject<number>;
+  transientTextureErrorCountRef: React.RefObject<number>;
   advanceBoot: (progress: number, label: string) => void;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
-  onLoadProblem?: (message: string) => void;
-  onLoadRecovered?: () => void;
-  setState: React.Dispatch<React.SetStateAction<ControlsState>>;
+  onLoadProblem: (message: string) => void;
+  onLoadRecovered: () => void;
 }
 
 /** The size a weapon's paint is composed at. */
@@ -221,10 +197,10 @@ export function compositeDimensions(data: DataSource | null, weaponKey: string):
 
 export function useComposedPaint({
   cache,
-  suspended = false,
-  interactive = false,
-  interactiveRecipe = null,
-  interactiveKey = '',
+  suspended,
+  interactive,
+  interactiveRecipe,
+  interactiveKey,
   onVisibleResult,
   engineReady,
   contextRestores,
@@ -237,7 +213,7 @@ export function useComposedPaint({
   assetOverrides,
   packageGeneration,
   definitionGeneration,
-  retryToken = 0,
+  retryToken,
   activeTextureOverrides,
   viewerRef,
   compositorRef,
@@ -246,11 +222,10 @@ export function useComposedPaint({
   setError,
   onLoadProblem,
   onLoadRecovered,
-  setState,
 }: UseComposedPaintOptions) {
   const {
     lastResultRef,
-    interactiveResultRef,
+    uncachedResultRef,
     composeCacheRef,
     lastComposeKeyRef,
     lastRequestKeyRef,
@@ -258,8 +233,10 @@ export function useComposedPaint({
   } = cache;
 
   const [composing, setComposing] = useState(false);
-  // Suspending cancels the request, so a raised badge would never be lowered by it.
-  if (suspended && composing) setComposing(false);
+  const canCompose = !suspended && engineReady && data && selectedKit && state.weaponKey
+    && loadedAssetKey === selectedAssetKey && selectedKit.weapons.includes(state.weaponKey);
+  // A cancelled request leaves its badge up for the next one to lower, and here there is no next one.
+  if (composing && !canCompose) setComposing(false);
   const [visibleDefinitionGeneration, setVisibleDefinitionGeneration] = useState(-1);
 
   // The compose below waits for the weapon, but its textures need not: they download alongside the model.
@@ -278,11 +255,8 @@ export function useComposedPaint({
 
   // Recompose on recipe input changes; the previous texture stays until the new one is ready.
   useEffect(() => {
-    if (suspended) return;
-    const ds = data;
-    if (!engineReady || !ds || !selectedKit || !state.weaponKey || loadedAssetKey !== selectedAssetKey) return;
-    if (!selectedKit.weapons.includes(state.weaponKey)) return;
-    const fullDimensions = compositeDimensions(ds, state.weaponKey);
+    if (!canCompose) return;
+    const fullDimensions = compositeDimensions(data, state.weaponKey);
     const interactiveScale = interactive
       ? Math.min(1, INTERACTIVE_COMPOSE_MAX_DIMENSION / Math.max(fullDimensions.width, fullDimensions.height))
       : 1;
@@ -292,18 +266,12 @@ export function useComposedPaint({
     };
 
     const overrideFingerprint = textureOverridesFingerprint(activeTextureOverrides);
-    const requestKey = `${ds.kind}|${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|definition:${definitionGeneration}|overrides:${overrideFingerprint}|interactive:${interactive ? interactiveKey : '0'}`;
+    const requestKey = `${data.kind}|${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|definition:${definitionGeneration}|overrides:${overrideFingerprint}|interactive:${interactive ? interactiveKey : '0'}`;
     if (requestKey === lastRequestKeyRef.current) {
       // A consumer that activates after the texture was accepted (opening Transform
       // from Parts) replays the retained result instead of recomposing.
       const retained = lastResultRef.current;
-      if (retained) {
-        try {
-          onVisibleResult?.(retained, { interactive });
-        } catch (cause) {
-          console.warn('[warpaint-viewer] composed preview consumer failed:', cause);
-        }
-      }
+      if (retained) onVisibleResult(retained, { interactive });
       // A cancelled request may also have raised the badge on its way out.
       setComposing(false);
       return;
@@ -341,7 +309,7 @@ export function useComposedPaint({
         return { team: state.team === 'red' ? 'blu' : 'red', wear: state.wearIndex };
       }
       if (!selectedKit.perWear) return null;
-      const wearCount = ds.manifest.wearLevels.length;
+      const wearCount = data.manifest.wearLevels.length;
       const adjacentWear = state.wearIndex + 1 < wearCount ? state.wearIndex + 1 : state.wearIndex - 1;
       return adjacentWear >= 0 ? { team: state.team, wear: adjacentWear } : null;
     };
@@ -375,8 +343,9 @@ export function useComposedPaint({
           if (!firstPaintLoggedRef.current && !isCustomKitId(selectedKit.id)) {
             setError(`Failed to load initial warpaint recipe: ${String(cause)}`);
           } else {
-            onLoadProblem?.('Could not load the warpaint recipe. Check your connection and try again.');
+            onLoadProblem('Could not load the warpaint recipe. Check your connection and try again.');
           }
+          setComposing(false);
         }
         return;
       }
@@ -386,10 +355,11 @@ export function useComposedPaint({
         if (!firstPaintLoggedRef.current && !isCustomKitId(selectedKit.id)) {
           setError('The initial warpaint recipe is missing.');
         }
+        setComposing(false);
         return;
       }
       const recipe = applyTextureOverrides(sourceRecipe, activeTextureOverrides);
-      const composeKey = `${ds.kind}|${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(recipe)}|interactive:${interactive ? interactiveKey : '0'}`;
+      const composeKey = `${data.kind}|${selectedKit.id}|${state.weaponKey}|${state.team}|${state.wearIndex}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(recipe)}|interactive:${interactive ? interactiveKey : '0'}`;
 
       const cached = composeCacheRef.current.get(composeKey);
       if (cached) {
@@ -397,14 +367,10 @@ export function useComposedPaint({
         composeCacheRef.current.set(composeKey, cached);
         viewer.setMap(cached.texture);
         if (import.meta.env.VITE_PERF_MARKS) performance.mark('wpv:paint-cached');
-        try {
-          onVisibleResult?.(cached, { interactive: false });
-        } catch (cause) {
-          console.warn('[warpaint-viewer] composed preview consumer failed:', cause);
-        }
-        if (interactiveResultRef.current) {
-          comp.releaseResult(interactiveResultRef.current);
-          interactiveResultRef.current = null;
+        onVisibleResult(cached, { interactive: false });
+        if (uncachedResultRef.current) {
+          comp.releaseResult(uncachedResultRef.current);
+          uncachedResultRef.current = null;
         }
         setVisibleDefinitionGeneration(definitionGeneration);
         lastResultRef.current = cached;
@@ -415,10 +381,8 @@ export function useComposedPaint({
       }
 
       // Show the badge only for cold or network-bound requests; warm composes finish silently.
-      badgeTimer = window.setTimeout(() => {
-        if (!cancelled) setComposing(true);
-      }, COMPOSE_BADGE_DELAY_MS);
-      const transientErrorsBefore = transientTextureErrorCountRef?.current ?? 0;
+      badgeTimer = window.setTimeout(() => setComposing(true), COMPOSE_BADGE_DELAY_MS);
+      const transientErrorsBefore = transientTextureErrorCountRef.current;
       try {
         // Load only the textures this seed selects; do not block first paint on every alternative.
         if (!firstPaintLoggedRef.current) advanceBoot(70, 'Composing initial warpaint…');
@@ -429,69 +393,52 @@ export function useComposedPaint({
           comp.releaseResult(result);
           return;
         }
-        const hadTransientTextureError = (transientTextureErrorCountRef?.current ?? 0) !== transientErrorsBefore;
+        const hadTransientTextureError = transientTextureErrorCountRef.current !== transientErrorsBefore;
         viewer.setMap(result.texture);
         if (import.meta.env.VITE_PERF_MARKS) {
           performance.mark('wpv:paint-final');
           (window as unknown as { __perfPaint?: unknown }).__perfPaint = { renderer: viewer.renderer, target: result.target };
         }
-        try {
-          onVisibleResult?.(result, { interactive });
-        } catch (cause) {
-          console.warn('[warpaint-viewer] composed preview consumer failed:', cause);
-        }
-        const priorInteractive = interactiveResultRef.current;
-        interactiveResultRef.current = interactive ? result : null;
-        if (priorInteractive && priorInteractive !== result) comp.releaseResult(priorInteractive);
-        setVisibleDefinitionGeneration(definitionGeneration);
+        onVisibleResult(result, { interactive });
         // Pointer previews and degraded transient-error renders stay out of the cache so retry recomposes fresh.
-        if (!interactive && !hadTransientTextureError) cacheResult(composeKey, result, comp);
+        const cacheable = !interactive && !hadTransientTextureError;
+        const priorUncached = uncachedResultRef.current;
+        uncachedResultRef.current = cacheable ? null : result;
+        if (priorUncached && priorUncached !== result) comp.releaseResult(priorUncached);
+        setVisibleDefinitionGeneration(definitionGeneration);
+        if (cacheable) cacheResult(composeKey, result, comp);
         lastResultRef.current = result;
         lastComposeKeyRef.current = hadTransientTextureError ? '' : composeKey;
         lastRequestKeyRef.current = hadTransientTextureError ? '' : requestKey;
         if (hadTransientTextureError) {
-          onLoadProblem?.('Some warpaint textures failed to load. Click Retry to try again.');
+          onLoadProblem('Some warpaint textures failed to load. Click Retry to try again.');
         } else {
-          onLoadRecovered?.();
+          onLoadRecovered();
         }
         if (!firstPaintLoggedRef.current) {
           firstPaintLoggedRef.current = true;
           advanceBoot(100, 'Ready');
-          if (import.meta.env.DEV) console.log(`[perf] first painted weapon at ${performance.now().toFixed(0)}ms since navigation`);
-          // ?perftest=1 drives seed changes so headless runs can time warm recomposes.
-          if (import.meta.env.DEV && new URLSearchParams(window.location.search).get('perftest') === '1') {
-            let n = 0;
-            const iv = window.setInterval(() => {
-              n += 1;
-              if (n > 3) {
-                window.clearInterval(iv);
-                return;
-              }
-              setState((s) => ({ ...s, seed: BigInt.asUintN(64, BigInt(s.seed) + 1n).toString() }));
-            }, 800);
-          }
         }
 
         // Warm at most one likely variant once the paint is visible, during idle time.
         // allowSpeculativeCompose skips hidden tabs, data-saver connections and low-end devices.
         void (async () => {
+          const stale = () => cancelled || compositorRef.current !== comp || !allowSpeculativeCompose();
           const variant = likelyVariant();
           if (!variant || cancelled || compositorRef.current !== comp) return;
           await waitForIdle();
-          if (cancelled || compositorRef.current !== comp || !allowSpeculativeCompose()) return;
+          if (stale()) return;
           const variantRecipe = await resolveRecipe(selectedKit, state.weaponKey, variant.team, variant.wear);
           if (!variantRecipe || cancelled) return;
-          const key = `${ds.kind}|${selectedKit.id}|${state.weaponKey}|${variant.team}|${variant.wear}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(variantRecipe)}|interactive:0`;
+          const key = `${data.kind}|${selectedKit.id}|${state.weaponKey}|${variant.team}|${variant.wear}|${state.seed}|files:${assetOverrides.revision}|package:${packageGeneration}|recipe:${recipeFingerprint(variantRecipe)}|interactive:0`;
           if (composeCacheRef.current.has(key)) return;
-          await comp.preload(variantRecipe, dimensions, waitForIdle,
-            () => cancelled || compositorRef.current !== comp || !allowSpeculativeCompose());
-          if (cancelled || compositorRef.current !== comp || !allowSpeculativeCompose()) return;
+          await comp.preload(variantRecipe, dimensions, waitForIdle, stale);
+          if (stale()) return;
           await waitForIdle();
-          if (cancelled || compositorRef.current !== comp || !allowSpeculativeCompose()) return;
-          const warmed = await comp.composeLatest('speculative-paint', variantRecipe, state.seed, dimensions,
-            () => cancelled || compositorRef.current !== comp || !allowSpeculativeCompose());
+          if (stale()) return;
+          const warmed = await comp.composeLatest('speculative-paint', variantRecipe, state.seed, dimensions, stale);
           if (!warmed) return;
-          if (cancelled || compositorRef.current !== comp || !allowSpeculativeCompose()) {
+          if (stale()) {
             comp.releaseResult(warmed);
             return;
           }
@@ -506,7 +453,7 @@ export function useComposedPaint({
         if (!firstPaintLoggedRef.current && !isCustomKitId(selectedKit.id)) {
           setError(`Failed to prepare initial warpaint: ${String(e)}`);
         } else if (!cancelled && !isCustomKitId(selectedKit.id)) {
-          onLoadProblem?.('Could not compose the warpaint. Check your connection and try again.');
+          onLoadProblem('Could not compose the warpaint. Check your connection and try again.');
         }
       } finally {
         window.clearTimeout(badgeTimer);
@@ -520,7 +467,7 @@ export function useComposedPaint({
       window.clearTimeout(badgeTimer);
       cancelPendingIdle?.();
     };
-  }, [suspended, interactive, interactiveRecipe, interactiveKey, onVisibleResult, engineReady, contextRestores, data, selectedKit, resolveRecipe, selectedAssetKey, loadedAssetKey, state.weaponKey, state.team, state.wearIndex, state.seed, assetOverrides, packageGeneration, definitionGeneration, retryToken, activeTextureOverrides, advanceBoot, compositorRef, viewerRef, transientTextureErrorCountRef, setError, onLoadProblem, onLoadRecovered, setState, lastResultRef, interactiveResultRef, composeCacheRef, lastComposeKeyRef, lastRequestKeyRef, firstPaintLoggedRef]);
+  }, [canCompose, interactive, interactiveRecipe, interactiveKey, onVisibleResult, contextRestores, data, selectedKit, resolveRecipe, selectedAssetKey, state.weaponKey, state.team, state.wearIndex, state.seed, assetOverrides, packageGeneration, definitionGeneration, retryToken, activeTextureOverrides, advanceBoot, compositorRef, viewerRef, transientTextureErrorCountRef, setError, onLoadProblem, onLoadRecovered, lastResultRef, uncachedResultRef, composeCacheRef, lastComposeKeyRef, lastRequestKeyRef, firstPaintLoggedRef]);
 
   return { composing, visibleDefinitionGeneration };
 }

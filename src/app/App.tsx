@@ -18,14 +18,13 @@ import { revokeAssetOverrideCache } from '../workbench/assetUrls';
 import { BootLoader } from '../ui/boot/BootLoader';
 import { CUSTOM_LIGHTING_ID } from '../viewer/lighting/customLightingModel';
 import { useBootData } from '../hooks/useBootData';
-import { useComposedPaint, useComposeCache } from '../hooks/useComposedPaint';
+import { applyTextureOverrides, useComposedPaint, useComposeCache } from '../hooks/useComposedPaint';
 import { createInitialControlsState } from './initialControlsState';
 import { useContextRestores } from './useContextRestores';
 import { useMobileViewInset } from './useMobileViewInset';
 import { useAssetPreload } from './useAssetPreload';
 import { useKitSuggestion } from './useKitSuggestion';
 import { manualOverridesOf, useTextureOverrides } from './useTextureOverrides';
-import { applyTextureOverrides } from '../hooks/useComposedPaint';
 import { collectPackageStickerSpecularOverrides } from '../workbench/assetSlots';
 import { useGuardedDefinitionsState } from './useGuardedDefinitionsState';
 import { useWorkbenchDrawer } from './useWorkbenchDrawer';
@@ -115,16 +114,11 @@ export default function App() {
 function MainApp() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<Viewer | null>(null);
-  const inspectorRef = useRef<HTMLElement | null>(null);
   const compositorRef = useRef<Compositor | null>(null);
 
   const [engineViewer, setEngineViewer] = useState<Viewer | null>(null);
   const engineReady = engineViewer !== null;
   const [inspectorEl, setInspectorEl] = useState<HTMLElement | null>(null);
-  const attachInspector = useCallback((element: HTMLElement | null) => {
-    inspectorRef.current = element;
-    setInspectorEl(element);
-  }, []);
   const [firstPersonEnabled, setFirstPersonEnabled] = useState(false);
   const [firstPersonBarSlot, setFirstPersonBarSlot] = useState<HTMLElement | null>(null);
   const [autoSpin, setAutoSpin] = useState(false);
@@ -133,11 +127,7 @@ function MainApp() {
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const [loadRetryToken, setLoadRetryToken] = useState(0);
   const transientTextureErrorCountRef = useRef(0);
-  const reportLoadProblem = useCallback((message: string) => setLoadProblem(message), []);
   const clearLoadProblem = useCallback(() => setLoadProblem(null), []);
-  const noteTransientTextureError = useCallback(() => {
-    transientTextureErrorCountRef.current += 1;
-  }, []);
   const [selectedKitId, setSelectedKitId] = useState<number | null>(null);
   const {
     workbenchOpen,
@@ -173,13 +163,13 @@ function MainApp() {
   const [cameraMode, setCameraMode] = useState<'inspect' | 'advanced'>('inspect');
   const [loadedAssetKey, setLoadedAssetKey] = useState('');
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('none');
-  const [state, setState] = useState<ControlsState>(createInitialControlsState);
+  const [state, setState] = useState(createInitialControlsState);
   const { patch, undoSeed, redoSeed, canUndoSeed, canRedoSeed, randomizeSeed } = useSeedHistory({ state, setState });
   const { lightingStore, lightingPanelOpen, selectLight, toggleLightingPanel } = useLightingRig({
     presetId: state.preset,
     weaponKey: state.weaponKey,
-    engineReady,
-    viewerRef,
+    viewer: engineViewer,
+    boardOpen: showcaseActive,
     setMobilePanel,
   });
 
@@ -223,7 +213,7 @@ function MainApp() {
     exportKitBundle: exportImportedKitBundle,
     getRecipeWithProvenance: getImportedRecipeWithProvenance,
   } = definitions;
-  const composeCache = useComposeCache(compositorRef);
+  const composeCache = useComposeCache();
   const { resetComposeKey, disposeCache } = composeCache;
   const retryLoad = useCallback(() => {
     setLoadProblem(null);
@@ -240,8 +230,7 @@ function MainApp() {
       : data.manifest.paintkits;
   }, [data, definitions.catalogKits]);
 
-  const selectedKit: PaintkitEntry | null =
-    selectedKitId != null ? paintkits.find((p) => p.id === selectedKitId) ?? null : null;
+  const selectedKit = paintkits.find((p) => p.id === selectedKitId) ?? null;
   const editor = useEditorCore({
     selectedKitId,
     workbenchOpen,
@@ -254,7 +243,6 @@ function MainApp() {
   });
   const {
     editableKitId,
-    editorSessionKitId,
     editorStatus,
     editorCurrent,
     editorDirty,
@@ -284,7 +272,6 @@ function MainApp() {
     downloadEditorPackage,
     downloadEditorRecovery,
   } = editor;
-  // Team colors switched on in the editor count once the edit lands, so the RED/BLU toggle follows it.
   // A per-wear paint has one operation per weapon and wear; the editor names the one it shows.
   const perWearScope = editorActiveScope && data
     ? {
@@ -292,9 +279,9 @@ function MainApp() {
       wear: data.manifest.wearNames[editorActiveScope.wear] ?? `Wear ${editorActiveScope.wear}`,
     }
     : undefined;
+  // Team colors switched on in the editor count once the edit lands, so the RED/BLU toggle follows it.
   const kitHasTeamTextures = (selectedKit?.hasTeamTextures ?? false)
-    || (editableKitId !== null && editorSessionKitId === editableKitId
-      && editorCurrent?.definition.has_team_textures === true);
+    || (editableKitId !== null && editorCurrent?.definition.has_team_textures === true);
   // Camera policy follows the Edit tab even while its map loads; selection input
   // is stricter and waits for a usable target and image.
   const editorTabActive = workbenchOpen && workbenchTab === 'editor';
@@ -306,9 +293,8 @@ function MainApp() {
     setState((current) => ({ ...current, team: 'red' }));
   }
   useMobileViewInset({
-    viewerRef,
-    inspectorRef,
-    engineReady,
+    viewer: engineViewer,
+    inspectorEl,
     mobilePanel,
     firstPersonActive,
   });
@@ -334,20 +320,15 @@ function MainApp() {
   );
 
   // The board composes every paint itself, and can hold several at once, so each needs its own replaced textures.
-  const resolveShowcaseRecipe = useCallback(
-    async (kit: PaintkitEntry, weaponKey: string, team: ControlsState['team'], wearIndex: number) => {
-      const recipe = await resolveRecipe(kit, weaponKey, team, wearIndex);
-      return recipe && applyTextureOverrides(recipe, {
-        ...collectPackageStickerSpecularOverrides([{ wearIndex, recipe }], (ref) => Boolean(sourceProvider.packagePathFor(ref))),
-        ...manualOverridesOf(assetOverrideCache[String(kit.id)]),
-      });
-    },
-    [assetOverrideCache, resolveRecipe, sourceProvider],
-  );
+  const resolveShowcaseRecipe = async (kit: PaintkitEntry, weaponKey: string, team: ControlsState['team'], wearIndex: number) => {
+    const recipe = await resolveRecipe(kit, weaponKey, team, wearIndex);
+    return recipe && applyTextureOverrides(recipe, {
+      ...collectPackageStickerSpecularOverrides([{ wearIndex, recipe }], (ref) => Boolean(sourceProvider.packagePathFor(ref))),
+      ...manualOverridesOf(assetOverrideCache[String(kit.id)]),
+    });
+  };
 
-  const preloadWorkbench = useIntentPreload(useCallback(async () => {
-    await loadWorkbench();
-  }, []));
+  const preloadWorkbench = useIntentPreload(loadWorkbench);
   const preloadAssets = useAssetPreload({
     data,
     engineReady,
@@ -374,7 +355,6 @@ function MainApp() {
     setState,
   });
   const { editorLoading, editorRecipes } = useWorkbenchRecipes({
-    workbenchMounted,
     workbenchOpen,
     workbenchTab,
     data,
@@ -384,6 +364,7 @@ function MainApp() {
     editorDefinitionGeneration,
     packageGeneration,
     kitHasTeamTextures,
+    retryToken: loadRetryToken,
   });
   const {
     resolvePackageTexture,
@@ -551,9 +532,8 @@ function MainApp() {
     transientTextureErrorCountRef,
     advanceBoot,
     setError,
-    onLoadProblem: reportLoadProblem,
+    onLoadProblem: setLoadProblem,
     onLoadRecovered: clearLoadProblem,
-    setState,
   });
   const viewport = useEditorViewport({
     editorPreviewPending,
@@ -624,16 +604,15 @@ function MainApp() {
     retryToken: loadRetryToken,
     advanceBoot,
     disposeCache,
-    resetComposeKey,
     resolveRecipe,
     setEngineViewer,
     setEnvironmentReady,
     setCameraMode,
     setLoadedAssetKey,
     setError,
-    onLoadProblem: reportLoadProblem,
+    onLoadProblem: setLoadProblem,
     onLoadRecovered: clearLoadProblem,
-    onTransientTextureError: noteTransientTextureError,
+    transientTextureErrorCountRef,
   });
 
   const definitionsState = useGuardedDefinitionsState({
@@ -892,7 +871,7 @@ function MainApp() {
                     setHoverBucket(null);
                     setPanelPreviewGroup(null);
                   },
-                  ...(sticker.props ? { sticker: sticker.props } : {}),
+                  sticker: sticker.props,
                   ...parts.props,
                   teamColors: transform.teamColors,
                   dirty: editorDirty,
@@ -912,9 +891,9 @@ function MainApp() {
                   onRedo: redoEditorSynced,
                   onReset: resetEditorSynced,
                   onDownloadPackage: downloadEditorPackage,
-                  ...(transform.props ? { transform: transform.props } : {}),
-                  ...(graph.props ? { graph: graph.props } : {}),
-                  ...(materials ? { materials } : {}),
+                  transform: transform.props,
+                  graph: graph.props,
+                  materials,
                   paintSubView,
                   onPaintSubViewChange: setPaintSubView,
                   perWearScope,
@@ -948,7 +927,7 @@ function MainApp() {
       <aside
         className={CONTROLS_PANEL}
         id="viewer-controls-panel"
-        ref={attachInspector}
+        ref={setInspectorEl}
         data-slot="inspector"
         data-hidden={!controlsVisible ? '' : undefined}
         data-open={mobilePanel === 'controls' ? '' : undefined}

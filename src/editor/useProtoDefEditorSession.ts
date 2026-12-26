@@ -56,29 +56,24 @@ import {
   type KitViewerScope,
 } from './kitBundle';
 import type { ProtoDefKitBundle, ProtoDefKitMessages } from '../protodefs/types';
-import type { VarDefMsg } from '../protodefs/messages';
 import {
   graphToOperation,
   validateOperationGraph,
   type OperationGraph,
 } from './graph';
+import { isRecordValue, varDefList } from './graph/graphBoundary';
 import type { OperationMsg } from '../protodefs/messages';
 
 /** Fetches one imported kit's bundle by its catalog id. */
 type ProtoDefEditorKitLoader = (kitId: number) => Promise<ProtoDefKitBundle | null>;
 
 export interface UseProtoDefEditorSessionOptions {
-  /** The selected imported catalog id, or null when the editor has no kit. */
-  kitId: number | null | undefined;
+  /** The selected catalog id, or null when the editor has no kit. */
+  kitId: number | null;
   /** Loads the whole kit bundle for a catalog id. */
   loadKit: ProtoDefEditorKitLoader;
   /** The viewer's weapon and wear. Picks the operation `current` exposes without resetting the session. */
-  scope?: KitViewerScope;
-}
-
-interface ReloadProtoDefEditorSessionOptions {
-  /** Required to reload over unsaved edits, so a refresh never discards work by accident. */
-  discardEdits?: boolean;
+  scope: KitViewerScope;
 }
 
 interface GroupTextureDefaultAssignment {
@@ -87,101 +82,7 @@ interface GroupTextureDefaultAssignment {
   readonly groupIds: readonly number[];
 }
 
-export interface ProtoDefEditorSession {
-  status: 'idle' | 'loading' | 'ready' | 'error';
-  kitId: number | null;
-  /** The active operation's baseline, with the shared definition. */
-  original: ProtoDefKitMessages | null;
-  /** The active operation's working snapshot. Do not mutate it; use the session actions. */
-  current: ProtoDefKitMessages | null;
-  /** Immutable working bundle: every operation of the paint, the definition, and its item definitions. */
-  bundle: ProtoDefKitBundle | null;
-  /** Immutable baseline bundle, the one `dirty` is measured against. */
-  originalBundle: ProtoDefKitBundle | null;
-  /** The scope `current` edits for the viewer's weapon and wear, or null for a top-level paint. */
-  activeScope: { weaponKey: string; wear: number } | null;
-  /** Incremented whenever current changes (including when the viewer's scope changes it), so a renderer can rebuild from it. */
-  revision: number;
-  dirty: boolean;
-  canUndo: boolean;
-  canRedo: boolean;
-  error: string | null;
-  /** Assigns several raw ids as one atomic editor action. */
-  assignSelectGroups: (
-    active: SelectGroupAssignmentTarget,
-    candidates: readonly SelectGroupAssignmentTarget[],
-    groupIds: readonly number[],
-  ) => readonly Omit<SelectGroupAssignmentResult, 'messages'>[] | null;
-  /** Clears several selected ids from one layer in one atomic editor action. */
-  clearSelectGroups: (target: SelectGroupTarget, groupIds: readonly number[]) => boolean;
-  /** Changes the group-map layout and applies optional defaults in one undo step. */
-  setGroupTexture: (
-    target: GroupTextureTarget,
-    textureRef: string,
-    defaultAssignment?: GroupTextureDefaultAssignment,
-  ) => boolean;
-  /** Moves, scales, or rotates one sticker as a single undoable quad edit. */
-  setStickerDestQuad: (target: StickerTarget, quad: StickerQuad) => boolean;
-  addSticker: (target: StickerStructureTarget, quad: StickerQuad, baseReference: string) => boolean;
-  removeSticker: (target: StickerStructureTarget) => boolean;
-  moveSticker: (target: StickerStructureTarget, direction: -1 | 1) => boolean;
-  /** Points one logical sticker at new artwork without touching stickers that shared it. */
-  setStickerBase: (target: StickerStructureTarget, baseReference: string) => boolean;
-  /** Sets one variant's relative weight, one history entry per call. */
-  setStickerVariantWeight: (target: StickerStructureTarget, index: number, weight: number) => boolean;
-  /** Appends artwork as a new weight-1 variant of one logical sticker. */
-  addStickerVariant: (target: StickerStructureTarget, baseReference: string) => boolean;
-  removeStickerVariant: (target: StickerStructureTarget, index: number) => boolean;
-  /** Points one variant at new artwork, leaving the other variants and their artwork alone. */
-  setStickerVariantBase: (target: StickerStructureTarget, index: number, baseReference: string) => boolean;
-  /** Sets every variant's weight to 1 in one history entry. */
-  equalizeStickerVariantWeights: (target: StickerStructureTarget) => boolean;
-  /** Gives one texture layer separate RED and BLU artwork, or folds it back to one. */
-  setLayerTeamColors: (target: Pick<TextureTransformTarget, 'stagePath'>, enabled: boolean) => boolean;
-  setLayerTeamTexture: (target: Pick<TextureTransformTarget, 'stagePath'>, team: 'red' | 'blu', textureReference: string) => boolean;
-  /**
-   * Opens a batched transform gesture. Until endTransformGesture(), setTransformRange and
-   * setTransformFlip update `current` live but record one history entry.
-   */
-  beginTransformGesture: () => void;
-  endTransformGesture: () => void;
-  setTransformRange: (target: TextureTransformTarget, field: TextureTransformRangeField, value: TextureTransformRangeValue) => boolean;
-  pushTransformRangeToAll: (
-    target: TextureTransformTarget,
-    field: TextureTransformRangeField,
-    value: TextureTransformRangeValue,
-    weaponOverridePaths: readonly (readonly string[])[],
-  ) => boolean;
-  setTransformFlip: (target: TextureTransformTarget, axis: 'u' | 'v', allowed: boolean) => boolean;
-  /** Writes or clears one weapon's material override as a single undo step. */
-  setWeaponMaterial: (target: WeaponMaterialTarget, overridePath: string | null) => boolean;
-  /** Applies several material overrides as one undoable editor action. */
-  setWeaponMaterials: (updates: readonly WeaponMaterialUpdate[]) => boolean;
-  /** Replaces only the operation graph in one validated, undoable edit. */
-  replaceOperationGraph: (graph: OperationGraph) => boolean;
-  /** Writes one paint-kit header variable. Operation stages bind to these values, so a bound parameter changes without detaching. */
-  setDefinitionVariable: (name: string, value: string) => boolean;
-  undo: () => void;
-  redo: () => void;
-  reset: () => void;
-  /** Restores a locally saved working bundle as one undoable edit. */
-  restoreDraft: (bundle: ProtoDefKitBundle) => boolean;
-  /** Reloads the source kit. Dirty work requires discardEdits: true. */
-  reload: (options?: ReloadProtoDefEditorSessionOptions) => Promise<boolean>;
-  /** Serializes the whole working bundle to portable JSON fragments. */
-  serialize: (options?: SerializeProtoDefKitOptions) => ProtoDefKitBundleJsonExport | null;
-}
-
-/** The paint kit's declared variables, whatever Many<T> shape they were authored in. */
-function definitionHeaderVariables(definition: Record<string, unknown>): VarDefMsg[] {
-  const header = definition.header;
-  if (!header || typeof header !== 'object' || Array.isArray(header)) return [];
-  const variables = (header as { variables?: unknown }).variables;
-  const list = variables === undefined ? [] : Array.isArray(variables) ? variables : [variables];
-  return list.filter((entry): entry is VarDefMsg => (
-    Boolean(entry) && typeof entry === 'object' && typeof (entry as { name?: unknown }).name === 'string'
-  ));
-}
+type SessionStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 function errorMessage(cause: unknown): string {
   if (cause instanceof Error) return cause.message;
@@ -189,13 +90,7 @@ function errorMessage(cause: unknown): string {
 }
 
 function isOperationMessage(value: Record<string, unknown>): value is Record<string, unknown> & OperationMsg {
-  const header = value.header;
-  return Boolean(
-    header
-    && typeof header === 'object'
-    && !Array.isArray(header)
-    && typeof (header as { defindex?: unknown }).defindex === 'number',
-  );
+  return isRecordValue(value.header) && typeof value.header.defindex === 'number';
 }
 
 /**
@@ -203,45 +98,35 @@ function isOperationMessage(value: Record<string, unknown>): value is Record<str
  * ambiguous edits and report the reason in `error`.
  */
 export function useProtoDefEditorSession({
-  kitId: requestedKitId,
+  kitId,
   loadKit,
   scope,
-}: UseProtoDefEditorSessionOptions): ProtoDefEditorSession {
-  const kitId = requestedKitId ?? null;
-  const [status, setStatus] = useState<ProtoDefEditorSession['status']>('idle');
+}: UseProtoDefEditorSessionOptions) {
+  const [status, setStatus] = useState<SessionStatus>('idle');
   const [bundle, setBundle] = useState<ProtoDefKitBundle | null>(null);
   const [originalBundle, setOriginalBundle] = useState<ProtoDefKitBundle | null>(null);
   const [revision, setRevision] = useState(0);
-  const [dirty, setDirty] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const bundleRef = useRef<ProtoDefKitBundle | null>(null);
   const originalRef = useRef<ProtoDefKitBundle | null>(null);
-  const dirtyRef = useRef(false);
   const historyRef = useRef(new SnapshotHistory<ProtoDefKitBundle>());
   const requestRef = useRef(0);
   const loaderRef = useRef(loadKit);
   useLayoutEffect(() => {
     loaderRef.current = loadKit;
   });
-  const viewerWeaponKey = scope?.weaponKey;
-  const viewerWear = scope?.wear;
-  const viewer = useMemo<KitViewerScope | undefined>(
-    () => (viewerWeaponKey === undefined || viewerWear === undefined
-      ? undefined
-      : { weaponKey: viewerWeaponKey, wear: viewerWear }),
-    [viewerWeaponKey, viewerWear],
-  );
   // Edit callbacks read the viewer's scope through a ref so they keep stable identities.
-  const viewerRef = useRef(viewer);
+  const scopeRef = useRef(scope);
   useLayoutEffect(() => {
-    viewerRef.current = viewer;
+    scopeRef.current = scope;
   });
 
   // Scope only picks the exposed operation; the bundle, history and dirty state are unaffected.
-  const activeIndex = bundle ? activeOperationIndex(bundle, viewer) : 0;
+  const activeIndex = bundle ? activeOperationIndex(bundle, scope) : 0;
+  // The active operation's working snapshot. Do not mutate it; use the session actions.
   const current = useMemo(
     () => (bundle ? operationMessages(bundle, activeIndex) : null),
     [bundle, activeIndex],
@@ -250,7 +135,9 @@ export function useProtoDefEditorSession({
     () => (originalBundle ? operationMessages(originalBundle, activeIndex) : null),
     [originalBundle, activeIndex],
   );
-  const activeScope = bundle ? selectActiveScope(bundle.scopes, viewer) : null;
+  // Load, undo and reset share the baseline object, and every edit makes a fresh snapshot, so identity is the dirty check.
+  const dirty = bundle !== originalBundle;
+  const activeScope = bundle ? selectActiveScope(bundle.scopes, scope) : null;
 
   // A different operation is a new revision, since renderers such as the operation graph key on it.
   const [shownIndex, setShownIndex] = useState(activeIndex);
@@ -259,32 +146,13 @@ export function useProtoDefEditorSession({
     setRevision((value) => value + 1);
   }
 
-  const install = useCallback((nextBundle: ProtoDefKitBundle) => {
-    const nextOriginal = snapshotBundle(nextBundle);
-    // Both refs start at one frozen snapshot. Every edit makes a fresh snapshot, so identity is the dirty check.
-    originalRef.current = nextOriginal;
-    bundleRef.current = nextOriginal;
-    historyRef.current.clear();
-    dirtyRef.current = false;
-    setOriginalBundle(nextOriginal);
-    setBundle(nextOriginal);
-    setRevision((value) => value + 1);
-    setDirty(false);
-    setCanUndo(false);
-    setCanRedo(false);
-    setStatus('ready');
-    setError(null);
-  }, []);
-
-  const clear = useCallback((nextStatus: ProtoDefEditorSession['status'] = 'idle') => {
+  const clear = useCallback((nextStatus: SessionStatus = 'idle') => {
     originalRef.current = null;
     bundleRef.current = null;
     historyRef.current.clear();
-    dirtyRef.current = false;
     setOriginalBundle(null);
     setBundle(null);
     setRevision((value) => value + 1);
-    setDirty(false);
     setCanUndo(false);
     setCanRedo(false);
     setStatus(nextStatus);
@@ -295,8 +163,8 @@ export function useProtoDefEditorSession({
       clear();
       return false;
     }
-    if (dirtyRef.current && !allowDiscard) {
-      setError('This session has unsaved edits. Pass discardEdits: true before reloading it.');
+    if (bundleRef.current !== originalRef.current && !allowDiscard) {
+      setError('This war paint has unsaved edits, so it was not reloaded.');
       return false;
     }
     const request = ++requestRef.current;
@@ -307,7 +175,14 @@ export function useProtoDefEditorSession({
       // A selection or loader change won while awaiting the source.
       if (request !== requestRef.current) return false;
       if (!loaded) throw new Error('The selected imported definition is no longer available.');
-      install(loaded);
+      const baseline = snapshotBundle(loaded);
+      originalRef.current = baseline;
+      bundleRef.current = baseline;
+      setOriginalBundle(baseline);
+      setBundle(baseline);
+      setRevision((value) => value + 1);
+      setStatus('ready');
+      setError(null);
       return true;
     } catch (cause) {
       if (request !== requestRef.current) return false;
@@ -315,7 +190,7 @@ export function useProtoDefEditorSession({
       setError(errorMessage(cause));
       return false;
     }
-  }, [clear, install, kitId]);
+  }, [clear, kitId]);
 
   // A kit selection starts a fresh session. Source refreshes stay explicit through reload(), so a new callback identity cannot discard work.
   useEffect(() => {
@@ -326,20 +201,23 @@ export function useProtoDefEditorSession({
   }, [load]);
 
   // The one place a new working bundle goes live; recording history stays with the caller.
-  const publish = useCallback((next: ProtoDefKitBundle, nextDirty: boolean) => {
+  const publish = useCallback((next: ProtoDefKitBundle) => {
     bundleRef.current = next;
-    dirtyRef.current = nextDirty;
     setBundle(next);
     setRevision((value) => value + 1);
-    setDirty(nextDirty);
     setCanUndo(historyRef.current.canUndo);
     setCanRedo(historyRef.current.canRedo);
     setError(null);
   }, []);
 
+  // Batches the writes of one transform reset into one history entry.
+  const transformGestureRef = useRef<{ baseline: ProtoDefKitBundle; recorded: boolean } | null>(null);
+
   const commitEdit = useCallback((prior: ProtoDefKitBundle, next: ProtoDefKitBundle) => {
-    historyRef.current.record(prior);
-    publish(next, true);
+    const gesture = transformGestureRef.current;
+    if (!gesture?.recorded) historyRef.current.record(gesture?.baseline ?? prior);
+    if (gesture) gesture.recorded = true;
+    publish(next);
   }, [publish]);
 
   const applyEdit = useCallback((edit: (prior: ProtoDefKitMessages) => ProtoDefKitMessages): boolean => {
@@ -349,9 +227,10 @@ export function useProtoDefEditorSession({
       return false;
     }
     try {
-      const next = applyBundleEdit(prior, activeOperationIndex(prior, viewerRef.current), edit);
-      if (next === prior) return false;
-      commitEdit(prior, snapshotBundle(next));
+      const edited = applyBundleEdit(prior, activeOperationIndex(prior, scopeRef.current), edit);
+      // Writing the value a field already holds is not an edit: no undo step, and the paint stays clean.
+      if (sameBundleContent(prior, edited)) return false;
+      commitEdit(prior, snapshotBundle(edited));
       return true;
     } catch (cause) {
       setError(errorMessage(cause));
@@ -359,43 +238,30 @@ export function useProtoDefEditorSession({
     }
   }, [commitEdit]);
 
+  /** Assigns several raw ids in one undo step. */
   const assignSelectGroups = useCallback((
     active: SelectGroupAssignmentTarget,
     candidates: readonly SelectGroupAssignmentTarget[],
     groupIds: readonly number[],
   ): readonly Omit<SelectGroupAssignmentResult, 'messages'>[] | null => {
-    const prior = bundleRef.current;
-    if (!prior) {
-      setError('Load an imported definition before editing it.');
-      return null;
-    }
-    try {
-      const results: Array<Omit<SelectGroupAssignmentResult, 'messages'>> = [];
-      const seen = new Set<number>();
-      const next = applyBundleEdit(prior, activeOperationIndex(prior, viewerRef.current), (messages) => {
-        let edited = messages;
-        for (const groupId of groupIds) {
-          if (seen.has(groupId)) continue;
-          seen.add(groupId);
-          const result = assignSelectGroupExclusively(edited, active, candidates, groupId);
-          edited = result.messages;
-          results.push({ action: result.action, displacedLabels: result.displacedLabels });
-        }
-        return edited;
-      });
-      if (results.length === 0) return [];
-      commitEdit(prior, snapshotBundle(next));
-      return results;
-    } catch (cause) {
-      setError(errorMessage(cause));
-      return null;
-    }
-  }, [commitEdit]);
+    const results: Array<Omit<SelectGroupAssignmentResult, 'messages'>> = [];
+    const assigned = applyEdit((prior) => {
+      let next = prior;
+      for (const groupId of new Set(groupIds)) {
+        const result = assignSelectGroupExclusively(next, active, candidates, groupId);
+        next = result.messages;
+        results.push({ action: result.action, displacedLabels: result.displacedLabels });
+      }
+      return next;
+    });
+    return assigned ? results : null;
+  }, [applyEdit]);
 
   const clearSelectGroups = useCallback((target: SelectGroupTarget, groupIds: readonly number[]): boolean => (
     applyEdit((prior) => clearSelectGroupIds(prior, target, groupIds))
   ), [applyEdit]);
 
+  /** Changes the group-map layout and applies optional defaults in one undo step. */
   const setGroupTexture = useCallback((
     target: GroupTextureTarget,
     textureRef: string,
@@ -424,10 +290,6 @@ export function useProtoDefEditorSession({
     applyEdit((prior) => setStickerDestQuad(prior, target, quad))
   ), [applyEdit]);
 
-  // Batches a transform drag into one history entry while `current` updates live. Layer transforms have no
-  // cheap shader preview, so each redraw recomposites the recipe like a committed edit.
-  const transformGestureRef = useRef<{ baseline: ProtoDefKitBundle; recorded: boolean } | null>(null);
-
   const beginTransformGesture = useCallback(() => {
     const working = bundleRef.current;
     if (working) transformGestureRef.current = { baseline: working, recorded: false };
@@ -437,58 +299,30 @@ export function useProtoDefEditorSession({
     transformGestureRef.current = null;
   }, []);
 
-  const applyTransformEdit = useCallback((mutate: (prior: ProtoDefKitMessages) => ProtoDefKitMessages): boolean => {
-    const prior = bundleRef.current;
-    if (!prior) {
-      setError('Load an imported definition before editing it.');
-      return false;
-    }
-    try {
-      const edited = applyBundleEdit(prior, activeOperationIndex(prior, viewerRef.current), mutate);
-      // Writing the value a field already holds is not an edit: no undo step, and the paint stays clean.
-      if (sameBundleContent(prior, edited)) return false;
-      const next = snapshotBundle(edited);
-      const gesture = transformGestureRef.current;
-      if (gesture) {
-        if (!gesture.recorded) {
-          historyRef.current.record(gesture.baseline);
-          gesture.recorded = true;
-        }
-        publish(next, true);
-      } else {
-        commitEdit(prior, next);
-      }
-      return true;
-    } catch (cause) {
-      setError(errorMessage(cause));
-      return false;
-    }
-  }, [commitEdit, publish]);
-
   const setTransformRange = useCallback((
     target: TextureTransformTarget,
     field: TextureTransformRangeField,
     value: TextureTransformRangeValue,
-  ): boolean => applyTransformEdit((prior) => setTextureTransformRange(prior, target, field, value)), [applyTransformEdit]);
+  ): boolean => applyEdit((prior) => setTextureTransformRange(prior, target, field, value)), [applyEdit]);
 
   const setTransformFlip = useCallback((
     target: TextureTransformTarget,
     axis: 'u' | 'v',
     allowed: boolean,
-  ): boolean => applyTransformEdit((prior) => setTextureTransformFlip(prior, target, axis, allowed)), [applyTransformEdit]);
+  ): boolean => applyEdit((prior) => setTextureTransformFlip(prior, target, axis, allowed)), [applyEdit]);
 
   const pushTransformRangeToAll = useCallback((
     target: TextureTransformTarget,
     field: TextureTransformRangeField,
     value: TextureTransformRangeValue,
     weaponOverridePaths: readonly (readonly string[])[],
-  ): boolean => applyTransformEdit((prior) => pushTextureTransformRangeToAllWeapons(
+  ): boolean => applyEdit((prior) => pushTextureTransformRangeToAllWeapons(
     prior,
     target,
     field,
     value,
     weaponOverridePaths,
-  )), [applyTransformEdit]);
+  )), [applyEdit]);
 
   const setWeaponMaterial = useCallback((target: WeaponMaterialTarget, overridePath: string | null): boolean => (
     applyEdit((prior) => setWeaponMaterialOverride(prior, target, overridePath))
@@ -509,7 +343,7 @@ export function useProtoDefEditorSession({
       setError(validation.diagnostics.map((diagnostic) => diagnostic.message).join(' '));
       return false;
     }
-    const index = activeOperationIndex(prior, viewerRef.current);
+    const index = activeOperationIndex(prior, scopeRef.current);
     const messages = operationMessages(prior, index);
     if (!messages || !isOperationMessage(messages.operation)) {
       setError('The selected definition has an invalid operation message.');
@@ -534,29 +368,16 @@ export function useProtoDefEditorSession({
     }
   }, [commitEdit]);
 
-  const setDefinitionVariable = useCallback((name: string, value: string): boolean => {
-    const prior = bundleRef.current;
-    if (!prior) {
-      setError('Load an imported definition before editing it.');
-      return false;
-    }
-    const declared = definitionHeaderVariables(prior.definition);
-    const index = declared.findIndex((variable) => variable.name === name);
-    if (index < 0) {
-      setError(`Variable “${name}” is not declared by this paint kit.`);
-      return false;
-    }
-    if (declared[index]?.value === value) return false;
-    const replacement = declared.map((variable, position) => (
-      position === index ? { ...variable, value } : variable
-    ));
-    const definition = structuredClone(prior.definition) as Record<string, unknown>;
-    const header = definition.header as Record<string, unknown>;
-    // Keep the authored Many<T> shape so the serialized definition stays byte-for-byte.
-    header.variables = Array.isArray(header.variables) ? replacement : replacement[0];
-    commitEdit(prior, snapshotBundle({ ...prior, definition }));
-    return true;
-  }, [commitEdit]);
+  /** Writes one paint-kit header variable. Operation stages bind to these values, so a bound parameter changes without detaching. */
+  const setDefinitionVariable = useCallback((name: string, value: string): boolean => applyEdit((prior) => {
+    // Edited in place in a clone, so the authored Many<T> shape and every other entry stay as they were.
+    const definition = structuredClone(prior.definition);
+    const declared = isRecordValue(definition.header) ? varDefList(definition.header.variables) : [];
+    const variable = declared.find((entry) => entry.name === name);
+    if (!variable) throw new Error(`Variable “${name}” is not declared by this paint kit.`);
+    variable.value = value;
+    return { ...prior, definition };
+  }), [applyEdit]);
 
   const addSticker = useCallback((target: StickerStructureTarget, quad: StickerQuad, baseReference: string) => (
     applyEdit((prior) => addStickerStages(prior, target, quad, baseReference))
@@ -570,6 +391,7 @@ export function useProtoDefEditorSession({
     applyEdit((prior) => moveStickerStages(prior, target, direction))
   ), [applyEdit]);
 
+  /** Points one logical sticker at new artwork without touching stickers that shared it. */
   const setStickerBase = useCallback((target: StickerStructureTarget, baseReference: string) => (
     applyEdit((prior) => setStickerBaseReference(prior, target, baseReference))
   ), [applyEdit]);
@@ -594,6 +416,7 @@ export function useProtoDefEditorSession({
     applyEdit((prior) => equalizeStickerVariantWeights(prior, target))
   ), [applyEdit]);
 
+  /** Gives one texture layer separate RED and BLU artwork, or folds it back to one. */
   const setLayerTeamColors = useCallback((target: Pick<TextureTransformTarget, 'stagePath'>, enabled: boolean) => (
     applyEdit((prior) => setTextureLayerTeamColors(prior, target, enabled))
   ), [applyEdit]);
@@ -611,7 +434,7 @@ export function useProtoDefEditorSession({
     if (!working) return;
     const prior = historyRef.current.undo(working);
     if (!prior) return;
-    publish(prior, prior !== originalRef.current);
+    publish(prior);
   }, [publish]);
 
   const redo = useCallback(() => {
@@ -619,27 +442,21 @@ export function useProtoDefEditorSession({
     if (!working) return;
     const next = historyRef.current.redo(working);
     if (!next) return;
-    publish(next, next !== originalRef.current);
+    publish(next);
   }, [publish]);
 
   const reset = useCallback(() => {
     const baseline = originalRef.current;
     const prior = bundleRef.current;
     if (!baseline || !prior || prior === baseline) return;
-    historyRef.current.record(prior);
-    bundleRef.current = baseline;
-    dirtyRef.current = false;
-    setBundle(baseline);
-    setRevision((value) => value + 1);
-    setDirty(false);
-    setCanUndo(historyRef.current.canUndo);
-    setCanRedo(false);
-    setError(null);
-  }, []);
+    commitEdit(prior, baseline);
+  }, [commitEdit]);
 
+  /** Restores a locally saved working bundle as one undoable edit. */
   const restoreDraft = useCallback((draft: ProtoDefKitBundle): boolean => {
     const baseline = originalRef.current;
-    if (!baseline) {
+    const prior = bundleRef.current;
+    if (!baseline || !prior) {
       setError('Load a war paint before restoring its draft.');
       return false;
     }
@@ -650,7 +467,7 @@ export function useProtoDefEditorSession({
       return false;
     }
     try {
-      commitEdit(baseline, snapshotBundle(draft));
+      commitEdit(prior, snapshotBundle(draft));
       return true;
     } catch (cause) {
       setError(errorMessage(cause));
@@ -658,10 +475,8 @@ export function useProtoDefEditorSession({
     }
   }, [commitEdit]);
 
-  const reload = useCallback(
-    (options: ReloadProtoDefEditorSessionOptions = {}) => load(options.discardEdits === true),
-    [load],
-  );
+  /** Reloads the source kit, unless there are unsaved edits. */
+  const reload = useCallback(() => load(false), [load]);
 
   const serialize = useCallback((options: SerializeProtoDefKitOptions = {}): ProtoDefKitBundleJsonExport | null => {
     const working = bundleRef.current;
@@ -681,7 +496,6 @@ export function useProtoDefEditorSession({
 
   return {
     status,
-    kitId,
     original,
     current,
     bundle,
