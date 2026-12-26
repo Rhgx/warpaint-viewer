@@ -23,7 +23,7 @@ export function useWarpaintExport(inputs: WarpaintExportInputs) {
       // Copied first: a linked texture that reloads during the export frees the URL of its old image.
       const sources = await Promise.all(inputs.items.map(async (item) => (await fetch(item.output)).blob()));
 
-      if (definitions.packageFileCount > 0) {
+      if (definitions.packageMounted) {
         const packaged = await definitions.packageFiles();
         extras.push(...packaged.files);
         for (const path of packaged.failed) unreadable.add(path);

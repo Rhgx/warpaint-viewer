@@ -272,7 +272,7 @@ export function ExportPanel({
     warnings.push(
       `${unresolvedTextureRefs.length} custom texture path${unresolvedTextureRefs.length === 1 ? '' : 's'} `
       + `named by this paint exist in neither the mounted package nor TF2's stock data `
-      + `(for example ${unresolvedTextureRefs[0]}). The source package is incomplete.`,
+      + `(for example ${unresolvedTextureRefs[0]}). TF2 leaves a weapon unpainted when a texture it uses is missing.`,
     );
   }
   const totalBytes = files.reduce((sum, file) => sum + (file.bytes ?? 0), 0);

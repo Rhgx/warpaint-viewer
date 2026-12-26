@@ -109,6 +109,8 @@ export function useWorkbenchRecipes({
 interface UseExportDefinitionsOptions {
   data: DataSource | null;
   selectedKit: PaintkitEntry | null;
+  resolveRecipe: ResolveRecipe;
+  kitHasTeamTextures: boolean;
   exportImportedKitBundle: ReturnType<typeof useCustomDefinitions>['exportKitBundle'];
   sourceProvider: SourceTextureProvider;
   packageGeneration: number;
@@ -119,6 +121,8 @@ interface UseExportDefinitionsOptions {
 export function useExportDefinitions({
   data,
   selectedKit,
+  resolveRecipe,
+  kitHasTeamTextures,
   exportImportedKitBundle,
   sourceProvider,
   packageGeneration,
@@ -131,10 +135,15 @@ export function useExportDefinitions({
     // Counts this paint's package-supplied textures from the recipe, so the count is right on open.
     const pkg = sourceProvider.package;
     const refs = collectTextureRefs(editorRecipes.map((entry) => entry.recipe));
-    const slots = collectSlots(editorRecipes);
-    const specularRefs = slots.flatMap((slot) => slot.specularRef ?? []);
-    const stickerRefs = new Set([...specularRefs, ...slots.filter((slot) => slot.kind === 'sticker').map((slot) => slot.ref)]);
-    const supplied = resolvePackageTextures([...refs, ...specularRefs], (ref) => sourceProvider.packagePathFor(ref));
+    const suppliedFor = (recipes: WearRecipe[]) => {
+      const slots = collectSlots(recipes);
+      const specularRefs = slots.flatMap((slot) => slot.specularRef ?? []);
+      const recipeRefs = collectTextureRefs(recipes.map((entry) => entry.recipe));
+      return {
+        stickerRefs: new Set([...specularRefs, ...slots.filter((slot) => slot.kind === 'sticker').map((slot) => slot.ref)]),
+        supplied: resolvePackageTextures(new Set([...recipeRefs, ...specularRefs]), (ref) => sourceProvider.packagePathFor(ref)),
+      };
+    };
     const unresolvedTextureRefs = refs.filter((ref) => {
       let identity: string;
       // A path that is not a valid texture reference can never resolve.
@@ -153,6 +162,16 @@ export function useExportDefinitions({
       ),
       packageFiles: async () => {
         if (!pkg) return { files: [], failed: [] };
+        // The pack paints every weapon, so it needs the textures of all of them, not only the one shown.
+        const wearIndexes = selectedKit?.perWear ? (data?.manifest.wearLevels ?? []).map((_, index) => index) : [0];
+        const teams = kitHasTeamTextures ? (['red', 'blu'] as const) : (['red'] as const);
+        const resolved = selectedKit ? await Promise.all(selectedKit.weapons.flatMap((weapon) => teams.flatMap((team) => (
+          wearIndexes.map(async (wearIndex) => {
+            const recipe = await resolveRecipe(selectedKit, weapon, team, wearIndex);
+            return recipe ? [{ wearIndex, recipe }] : [];
+          })
+        )))) : [];
+        const { stickerRefs, supplied } = suppliedFor([...editorRecipes, ...resolved.flat()]);
         const { collectPackageFiles } = await import('../export/bundle');
         // Hand-replaced files win over the package copy, as in the viewer.
         const replaced = new Set(Object.keys(manualTextureOverrides).filter(hasExportPath).map(exportPathFor));
@@ -175,11 +194,11 @@ export function useExportDefinitions({
           (path: string) => pkg.read(path),
         );
       },
-      packageFileCount: supplied.length,
+      packageFileCount: suppliedFor(editorRecipes).supplied.length,
       packageMounted: Boolean(pkg),
       unresolvedTextureRefs,
     };
     // packageGeneration marks a mount or removal; the provider keeps its identity across both.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, selectedKit, exportImportedKitBundle, sourceProvider, packageGeneration, editorRecipes, manualTextureOverrides]);
+  }, [data, selectedKit, resolveRecipe, kitHasTeamTextures, exportImportedKitBundle, sourceProvider, packageGeneration, editorRecipes, manualTextureOverrides]);
 }

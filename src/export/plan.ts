@@ -172,10 +172,10 @@ export function sanitizePackName(name: string): string {
  * the entry the viewer draws. Refs the package lacks are stock files and are left out.
  */
 export function resolvePackageTextures(
-  refs: readonly string[],
+  refs: Iterable<string>,
   packagePathFor: (ref: string) => string | undefined,
 ): { ref: string; path: string }[] {
-  return refs.flatMap((ref) => {
+  return [...refs].flatMap((ref) => {
     const path = packagePathFor(ref);
     return path ? [{ ref, path }] : [];
   });

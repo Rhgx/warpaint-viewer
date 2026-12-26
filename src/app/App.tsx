@@ -635,6 +635,8 @@ function MainApp() {
   const exportDefinitions = useExportDefinitions({
     data,
     selectedKit,
+    resolveRecipe,
+    kitHasTeamTextures,
     exportImportedKitBundle,
     sourceProvider,
     packageGeneration,
