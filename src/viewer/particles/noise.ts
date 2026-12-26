@@ -1,6 +1,7 @@
 // Smooth value noise in [-1, 1], standing in for the mathlib noise that Source's noise
 // functions sample. The statistics match (smooth, zero-mean, bounded);
 // the exact field does not, since the closed particles library is not in the SDK.
+import { lerp } from './math';
 
 function hash3(x: number, y: number, z: number): number {
   let h = Math.imul(x, 0x8da6b343) ^ Math.imul(y, 0xd8163841) ^ Math.imul(z, 0xcb1ab31f);
@@ -12,10 +13,6 @@ function hash3(x: number, y: number, z: number): number {
 
 function fade(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
 }
 
 export function noise3(x: number, y: number, z: number): number {

@@ -22,9 +22,8 @@ interface ParticleIndexEntry {
 export type ParticleIndex = Record<string, ParticleIndexEntry>;
 
 // Per-weapon attachment control points in geometry space (raw, uncentered, like the glb
-// vertices). v2 adds an orientation ({pos, quat}); v3 also keeps the parent bone. v1 is
-// bare [x, y, z] and gets the fixed Source-to-glb frame (DEFAULT_ATTACHMENT_QUAT).
-type AttachmentEntryJson = [number, number, number] | {
+// vertices).
+type AttachmentEntryJson = {
   pos: [number, number, number];
   quat: [number, number, number, number];
   bone?: string;
@@ -38,28 +37,25 @@ export interface HitboxJson {
 }
 export type HitboxesJson = Record<string, HitboxJson[]>;
 
-let particleIndexPromise: Promise<ParticleIndex> | null = null;
-let hitboxesPromise: Promise<HitboxesJson> | null = null;
-export function loadHitboxes(): Promise<HitboxesJson> {
-  if (!hitboxesPromise) {
-    const base = import.meta.env.BASE_URL;
-    hitboxesPromise = fetch(`${base}data/effects/hitboxes.json`).then((r) => {
-      if (!r.ok) throw new Error(`hitboxes.json fetch failed: ${r.status}`);
-      return r.json() as Promise<HitboxesJson>;
+const effectJson = new Map<string, Promise<unknown>>();
+/** Loads a file from data/effects once and shares it. A failed load is forgotten so the next call retries. */
+export function loadEffectJson<T>(file: string): Promise<T> {
+  let promise = effectJson.get(file);
+  if (!promise) {
+    promise = fetch(`${import.meta.env.BASE_URL}data/effects/${file}`).then((r) => {
+      if (!r.ok) throw new Error(`${file} fetch failed: ${r.status}`);
+      return r.json();
+    }).catch((cause: unknown) => {
+      effectJson.delete(file);
+      throw cause;
     });
+    effectJson.set(file, promise);
   }
-  return hitboxesPromise;
+  return promise as Promise<T>;
 }
 
 export function loadParticleIndex(): Promise<ParticleIndex> {
-  if (!particleIndexPromise) {
-    const base = import.meta.env.BASE_URL;
-    particleIndexPromise = fetch(`${base}data/effects/particles/index.json`).then((r) => {
-      if (!r.ok) throw new Error(`particles index.json fetch failed: ${r.status}`);
-      return r.json() as Promise<ParticleIndex>;
-    });
-  }
-  return particleIndexPromise;
+  return loadEffectJson('particles/index.json');
 }
 
 const particleTextureCache = new Map<string, Promise<THREE.Texture>>();
@@ -73,6 +69,9 @@ function loadParticleTexture(file: string): Promise<THREE.Texture> {
       t.wrapT = THREE.ClampToEdgeWrapping;
       t.needsUpdate = true;
       return t;
+    }).catch((cause: unknown) => {
+      particleTextureCache.delete(file);
+      throw cause;
     });
     particleTextureCache.set(file, promise);
   }
@@ -112,7 +111,7 @@ export async function resolveParticleTexture(
         return { texture, frames: Math.max(1, entry.frames ?? 1), additive, sheet: entry.sheet ?? null };
       }
     } catch {
-      // fall through to the generated fallback dot
+      warnOnce(`sprite-${materialRef}`, `particle sprite ${materialRef} failed to load, drawing a dot instead`);
     }
   }
   return { texture: dotTexture(), frames: 1, additive: true, sheet: null };
@@ -134,7 +133,7 @@ export function warnOnce(key: string, msg: string) {
   console.warn(`[warpaint-viewer] ${msg}`);
 }
 
-// Frame for v1 bare [x, y, z] attachments: Source +X (forward) maps to glb +Z, +Y (left)
+// Frame for a control point with no attachment: Source +X (forward) maps to glb +Z, +Y (left)
 // to glb -X, and +Z (up) to glb +Y. Stored as a quaternion so all CP math takes one path.
 export const DEFAULT_ATTACHMENT_QUAT = new THREE.Quaternion().setFromRotationMatrix(
   new THREE.Matrix4().set(
@@ -153,14 +152,5 @@ export interface AttachmentAnchor {
 
 export function parseAttachmentEntry(entry: AttachmentEntryJson | undefined): AttachmentAnchor | null {
   if (!entry) return null;
-  if (Array.isArray(entry)) {
-    return { pos: new THREE.Vector3(entry[0], entry[1], entry[2]), quat: DEFAULT_ATTACHMENT_QUAT.clone() };
-  }
-  const p = entry.pos;
-  const q = entry.quat;
-  if (!Array.isArray(p) || p.length < 3) return null;
-  const quat = Array.isArray(q) && q.length >= 4
-    ? new THREE.Quaternion(q[0], q[1], q[2], q[3]).normalize()
-    : DEFAULT_ATTACHMENT_QUAT.clone();
-  return { pos: new THREE.Vector3(p[0], p[1], p[2]), quat, bone: entry.bone };
+  return { pos: new THREE.Vector3(...entry.pos), quat: new THREE.Quaternion(...entry.quat).normalize(), bone: entry.bone };
 }

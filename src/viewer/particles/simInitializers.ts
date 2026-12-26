@@ -13,7 +13,7 @@ export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemI
   switch (init.kind) {
     case 'positionModel': {
       const config = init.positionModel;
-      const anchorCp = host.getCp(config.cp, host);
+      const anchorCp = host.getCp(config.cp);
       if (!host.hitboxes.length) {
         p.pos.copy(anchorCp.worldPos);
         return anchorCp;
@@ -57,7 +57,7 @@ export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemI
       // the 111 u/s launch velocity thus lie in the barrel-and-up plane. Drag (0.3) stalls the
       // particle a dozen units along the barrel, which gives the in-game front-to-back stream.
       const s = init.sphere;
-      const cp = host.getCp(s.cp, host);
+      const cp = host.getCp(s.cp);
       const d = randInUnitBall(tmpV1);
       if (s.biasAbs[0] !== 0) d.x = Math.abs(d.x);
       if (s.biasAbs[1] !== 0) d.y = Math.abs(d.y);
@@ -81,24 +81,9 @@ export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemI
       }
       return cp;
     }
-    case 'velocityRandom': {
-      const s = init.sphere;
-      const cp = host.getCp(s.cp, host);
-      const d = randInUnitBall(tmpV1).normalize();
-      p.vel.addScaledVector(tmpV2.set(d.x, d.z, d.y), lerpExp(s.speedMin, s.speedMax, s.speedExp));
-      if (s.localSpeedMin && s.localSpeedMax) {
-        tmpV3.set(
-          lerp(s.localSpeedMin[0], s.localSpeedMax[0], Math.random()),
-          lerp(s.localSpeedMin[1], s.localSpeedMax[1], Math.random()),
-          lerp(s.localSpeedMin[2], s.localSpeedMax[2], Math.random()),
-        ).applyQuaternion(cp.worldQuat);
-        p.vel.add(tmpV3);
-      }
-      break;
-    }
     case 'offset': {
       const o = init.offset;
-      const cp = host.getCp(o.cp, host);
+      const cp = host.getCp(o.cp);
       tmpV1.set(
         lerp(o.min[0], o.max[0], Math.random()),
         lerp(o.min[1], o.max[1], Math.random()),
@@ -159,7 +144,7 @@ export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemI
     }
     case 'velocityNoise': {
       const n = init.noise;
-      const cp = host.getCp(n.cp, host);
+      const cp = host.getCp(n.cp);
       // One noise sample per axis, each from the same coordinate turned around so the axes differ.
       // Source spatial coordinates are scene (x, z, y).
       const time = p.systemAgeAtSpawn * n.timeScale + n.timeOffset;
@@ -178,7 +163,7 @@ export function applyInitializer(init: ParsedInit, p: SimParticle, host: SystemI
     }
     case 'velocityInherit': {
       const inh = init.inherit;
-      p.vel.addScaledVector(host.getCp(inh.cp, host).vel, inh.scale);
+      p.vel.addScaledVector(host.getCp(inh.cp).vel, inh.scale);
       break;
     }
   }

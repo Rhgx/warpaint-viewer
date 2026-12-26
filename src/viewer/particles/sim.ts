@@ -5,20 +5,15 @@ import type { HitboxJson } from './util';
 import { parseConstraints, parseEmitters, parseFixedOrientation, parseForces, parseInitializers, parseOperators } from './parse';
 import type { ParticleIndex, ParticleSheet } from './util';
 import { colorFromArray, numOr, resolveParticleTexture, warnOnce } from './util';
-import { ControlPoint } from './controlPoint';
-import { applyAdditiveBlending } from './particleRenderer';
+import type { ControlPoint } from './controlPoint';
 import { applyParticleConstraints } from './constraints';
 import { addForce } from './forces';
 import { biasCurve, lerp, smooth } from './math';
 import { releaseOrientedMaterial, releaseParticleMaterial, takeOrientedMaterial, takeParticleMaterial } from './particleMaterialPool';
 import type { SimParticle } from './simShared';
 import { applyInitializer } from './simInitializers';
-import { DEG2RAD, tmpC1, tmpV1, tmpV2 } from './simShared';
+import { tmpC1, tmpV1 } from './simShared';
 
-export { ControlPoint } from './controlPoint';
-export { setParticlePointScale } from './particleRenderer';
-
-const MAX_PARTICLES_CAP = 512;
 // Corner signs of an oriented sprite's quad, in the order its indices expect.
 const QUAD_CORNERS = [-1, -1, 1, -1, -1, 1, 1, 1];
 const accel = new THREE.Vector3();
@@ -37,23 +32,14 @@ interface ParticleAttributes {
 export class SystemInstance {
   readonly name: string;
   readonly children: SystemInstance[] = [];
-  parent: SystemInstance | null = null;
   // Points for sprites that face the camera, a mesh of quads for a fixed orientation.
   object: THREE.Points | THREE.Mesh | null = null;
-  // Dynamic CP overrides over the effect's shared anchored table, written by the parent's
-  // Set-child-control-points op or this system's own Set Control Point Positions op.
-  readonly cpOverrides = new Map<number, ControlPoint>();
+  // Dynamic CP overrides over the effect's shared anchored table, written by this system's own
+  // Set Control Point Positions op.
+  private readonly cpOverrides = new Map<number, ControlPoint>();
 
   private geometry: THREE.BufferGeometry | null = null;
   private material: THREE.ShaderMaterial | null = null;
-  private positions!: Float32Array;
-  private sizes!: Float32Array;
-  private alphas!: Float32Array;
-  private colors!: Float32Array;
-  private frames!: Float32Array;
-  private rotations!: Float32Array;
-  private yaws!: Float32Array;
-  private uvRects!: Float32Array;
   // Handles to the geometry's per-particle attributes, flagged for upload each frame.
   private attributes: ParticleAttributes | null = null;
 
@@ -72,9 +58,6 @@ export class SystemInstance {
   private emitters: EmitterConfig[];
   private hasKillOp: boolean;
   private particles: SimParticle[];
-  // Reused by setChildCps. Kept sorted by spawnIndex and bounded to the prefix an operator
-  // can address, which avoids per-frame filter/sort allocations.
-  private oldestAliveScratch: SimParticle[] = [];
   private slotCount: number;
   private uvRectsDirty = false;
 
@@ -86,36 +69,34 @@ export class SystemInstance {
   geometryToWorld: (point: THREE.Vector3) => THREE.Vector3;
 
   private systemAge = 0;
-  private spawnCounter = 0;
   private emitAccumulators: number[];
-  private instantsFired: boolean[];
   private disposed = false;
 
-  getCp: (index: number, forSystem: SystemInstance) => ControlPoint;
+  private readonly anchoredCp: (index: number) => ControlPoint;
+  readonly getCp = (index: number): ControlPoint => this.cpOverrides.get(index) ?? this.anchoredCp(index);
   private createDynamicCp: (index: number) => ControlPoint;
 
   constructor(
     name: string,
     def: UnusualSystemDef,
     modelRadius: number,
-    getCp: (index: number, forSystem: SystemInstance) => ControlPoint,
+    anchoredCp: (index: number) => ControlPoint,
     createDynamicCp: (index: number) => ControlPoint,
     particleIndex: ParticleIndex,
     hitboxes: HitboxJson[],
     geometryToWorld: (point: THREE.Vector3) => THREE.Vector3,
   ) {
     this.name = name;
-    this.getCp = getCp;
+    this.anchoredCp = anchoredCp;
     this.createDynamicCp = createDynamicCp;
     this.hitboxes = hitboxes;
     this.geometryToWorld = geometryToWorld;
     this.inits = parseInitializers(def.initializers);
     this.ops = parseOperators(def.operators);
-    this.forces = parseForces(def.forces ?? []);
-    this.constraints = parseConstraints(def.constraints ?? []);
+    this.forces = parseForces(def.forces);
+    this.constraints = parseConstraints(def.constraints);
     this.emitters = parseEmitters(def.emitters);
-    // Source particles only die through decay operators. Systems without one (cool's controller
-    // chain, the swirls) hold their population forever once emitted.
+    // Source particles only die through decay operators.
     this.hasKillOp = this.ops.some((o) => o.kind === 'lifespanDecay' || o.kind === 'fadeAndKill');
 
     this.orientationCp = parseFixedOrientation(def.renderers);
@@ -128,17 +109,15 @@ export class SystemInstance {
 
     const wantsParticles = def.renderers.length > 0 || this.emitters.length > 0 || this.inits.length > 0;
     this.slotCount = wantsParticles
-      ? Math.min(Math.max(1, Math.round(numOr(def.attributes.max_particles, 32))), MAX_PARTICLES_CAP)
+      ? Math.max(1, Math.round(numOr(def.attributes.max_particles, 32)))
       : 0;
     this.emitAccumulators = this.emitters.map(() => 0);
-    this.instantsFired = this.emitters.map(() => false);
 
     this.particles = Array.from({ length: this.slotCount }, () => ({
       alive: false,
       age: 0,
       lifetime: 0,
       systemAgeAtSpawn: 0,
-      spawnIndex: 0,
       pos: new THREE.Vector3(),
       vel: new THREE.Vector3(),
       baseRadius: this.defaultRadius,
@@ -154,37 +133,25 @@ export class SystemInstance {
       uvRect: [0, 0, 1, 1],
     }));
 
-    // Missing materials (index.json `missing`) draw nothing, but the simulation still runs for
-    // operators that write child CPs, so only the scene object is skipped.
+    // Missing materials (index.json `missing`) draw nothing.
     const materialRef = def.attributes.material;
     const materialMissing = typeof materialRef === 'string' && particleIndex[materialRef]?.missing === true;
 
     if (def.renderers.length > 0 && this.slotCount > 0 && !materialMissing) {
       const n = this.slotCount * this.vertsPerParticle;
-      this.positions = new Float32Array(n * 3);
-      this.sizes = new Float32Array(n);
-      this.alphas = new Float32Array(n);
-      this.colors = new Float32Array(n * 3);
-      this.frames = new Float32Array(n);
-      this.rotations = new Float32Array(n);
-      this.yaws = new Float32Array(n);
-      this.uvRects = new Float32Array(n * 4);
+      const attributes: ParticleAttributes = {
+        position: new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage),
+        size: new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage),
+        alpha: new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage),
+        color: new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage),
+        frame: new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage),
+        rotation: new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage),
+        yaw: new THREE.BufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage),
+        uvRect: new THREE.BufferAttribute(new Float32Array(n * 4), 4),
+      };
       // Default every slot to the full-texture rect so particles on
       // materials without a sheet (or before one resolves) sample normally.
-      for (let i = 0; i < n; i++) {
-        this.uvRects[i * 4 + 2] = 1;
-        this.uvRects[i * 4 + 3] = 1;
-      }
-      const attributes: ParticleAttributes = {
-        position: new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage),
-        size: new THREE.BufferAttribute(this.sizes, 1).setUsage(THREE.DynamicDrawUsage),
-        alpha: new THREE.BufferAttribute(this.alphas, 1).setUsage(THREE.DynamicDrawUsage),
-        color: new THREE.BufferAttribute(this.colors, 3).setUsage(THREE.DynamicDrawUsage),
-        frame: new THREE.BufferAttribute(this.frames, 1).setUsage(THREE.DynamicDrawUsage),
-        rotation: new THREE.BufferAttribute(this.rotations, 1).setUsage(THREE.DynamicDrawUsage),
-        yaw: new THREE.BufferAttribute(this.yaws, 1).setUsage(THREE.DynamicDrawUsage),
-        uvRect: new THREE.BufferAttribute(this.uvRects, 4),
-      };
+      for (let i = 0; i < n; i++) attributes.uvRect.setXYZW(i, 0, 0, 1, 1);
       this.geometry = new THREE.BufferGeometry();
       this.geometry.setAttribute('position', attributes.position);
       this.geometry.setAttribute('aSize', attributes.size);
@@ -212,20 +179,12 @@ export class SystemInstance {
         if (this.disposed || !this.material) return;
         this.material.uniforms.uMap.value = texture;
         this.material.uniforms.uFrames.value = frames;
-        if (additive) applyAdditiveBlending(this.material);
-        else this.material.blending = THREE.NormalBlending;
-        this.material.needsUpdate = true;
+        if (!additive) this.material.blending = THREE.NormalBlending;
         // Sheets and strip animation never co-occur in the extracted data, so one
         // `sheet` field on the system is unambiguous.
         this.sheet = sheet;
       });
     }
-  }
-
-  // The nearest override of a control point along this system's parent chain: Source propagates
-  // SetControlPoint from a collection to its children.
-  findCpOverride(index: number): ControlPoint | undefined {
-    return this.cpOverrides.get(index) ?? this.parent?.findCpOverride(index);
   }
 
   private addQuads(geometry: THREE.BufferGeometry) {
@@ -251,7 +210,7 @@ export class SystemInstance {
       axisY.set(0, 1, 0);
       return;
     }
-    const quat = this.getCp(this.orientationCp, this).worldQuat;
+    const quat = this.getCp(this.orientationCp).worldQuat;
     axisX.set(0, 1, 0).applyQuaternion(quat);
     axisY.set(0, 0, 1).applyQuaternion(quat);
   }
@@ -266,7 +225,6 @@ export class SystemInstance {
     p.age = 0;
     p.lifetime = 1;
     p.systemAgeAtSpawn = this.systemAge;
-    p.spawnIndex = this.spawnCounter++;
     p.pos.set(0, 0, 0);
     p.vel.set(0, 0, 0);
     p.baseRadius = this.defaultRadius;
@@ -291,7 +249,7 @@ export class SystemInstance {
     // Position initializers are all CP-relative; systems with no position
     // initializer at all (bare emitters) start at CP0.
     if (!anchorCp && p.pos.lengthSq() === 0) {
-      const cp0 = this.getCp(0, this);
+      const cp0 = this.getCp(0);
       p.pos.add(cp0.worldPos);
       anchorCp = cp0;
     }
@@ -308,20 +266,12 @@ export class SystemInstance {
 
     // Apply the path constraint once at spawn so the particle snaps onto the path instead of
     // flashing at its initializer's spawn point for a frame.
-    this.applyConstraints(p);
+    applyParticleConstraints(p, this.constraints, this.getCp);
 
-    if (this.object) {
-      for (let k = 0; k < this.vertsPerParticle; k++) this.uvRects.set(p.uvRect, (slotIndex * this.vertsPerParticle + k) * 4);
+    if (this.attributes) {
+      for (let k = 0; k < this.vertsPerParticle; k++) this.attributes.uvRect.set(p.uvRect, (slotIndex * this.vertsPerParticle + k) * 4);
       this.uvRectsDirty = true;
     }
-  }
-
-  private applyConstraints(p: SimParticle) {
-    applyParticleConstraints(
-      p,
-      this.constraints,
-      (index) => this.getCp(index, this),
-    );
   }
 
   // Carries every alive particle (and children) through a teleport: pos through the full
@@ -336,30 +286,18 @@ export class SystemInstance {
   }
 
   update(dt: number) {
-    if (this.disposed) return;
     this.systemAge += dt;
 
     for (let e = 0; e < this.emitters.length; e++) {
       const em = this.emitters[e];
       if (this.systemAge < em.startTime) continue;
-      if (em.mode === 'instant') {
-        if (!this.instantsFired[e]) {
-          this.instantsFired[e] = true;
-          for (let i = 0; i < em.count; i++) {
-            const idx = this.findDeadSlot();
-            if (idx < 0) break;
-            this.spawnParticle(this.particles[idx], idx);
-          }
-        }
-      } else {
-        if (em.duration > 0 && this.systemAge > em.startTime + em.duration) continue;
-        this.emitAccumulators[e] += em.rate * dt;
-        while (this.emitAccumulators[e] >= 1) {
-          this.emitAccumulators[e] -= 1;
-          const idx = this.findDeadSlot();
-          if (idx < 0) { this.emitAccumulators[e] %= 1; break; }
-          this.spawnParticle(this.particles[idx], idx);
-        }
+      if (em.duration > 0 && this.systemAge > em.startTime + em.duration) continue;
+      this.emitAccumulators[e] += em.rate * dt;
+      while (this.emitAccumulators[e] >= 1) {
+        this.emitAccumulators[e] -= 1;
+        const idx = this.findDeadSlot();
+        if (idx < 0) { this.emitAccumulators[e] %= 1; break; }
+        this.spawnParticle(this.particles[idx], idx);
       }
     }
 
@@ -389,7 +327,7 @@ export class SystemInstance {
           case 'movement': {
             const m = op.movement;
             accel.copy(m.gravity);
-            for (const force of this.forces) addForce(accel, force, p.pos, this.getCp(force.cp, this));
+            for (const force of this.forces) addForce(accel, force, p.pos, this.getCp(force.cp));
             p.vel.addScaledVector(accel, dt);
             // Movement Basic drag is a per-tick factor at a 30 Hz reference (vel *= 1 - drag each tick),
             // not a per-second coefficient.
@@ -398,18 +336,16 @@ export class SystemInstance {
             break;
           }
           case 'fadeAndKill': {
-            // C_OP_FadeAndKill: fade windows are lifetime fractions. A fade-out authored above 1 is
-            // never reached, so the branch below never runs.
             const f = op.fadeAndKill;
             if (lifeFrac <= f.startFadeIn) {
               // Alpha stays at 1 before the fade-in.
             } else if (lifeFrac < f.endFadeIn) {
-              const t = THREE.MathUtils.clamp((lifeFrac - f.startFadeIn) / Math.max(1e-6, f.endFadeIn - f.startFadeIn), 0, 1);
+              const t = (lifeFrac - f.startFadeIn) / (f.endFadeIn - f.startFadeIn);
               alphaScale *= lerp(f.startAlphaFactor, 1, smooth(t));
             } else if (lifeFrac < f.startFadeOut) {
               // Holds at the post-fade-in value, 1.
             } else if (lifeFrac < f.endFadeOut) {
-              const t = THREE.MathUtils.clamp((lifeFrac - f.startFadeOut) / Math.max(1e-6, f.endFadeOut - f.startFadeOut), 0, 1);
+              const t = (lifeFrac - f.startFadeOut) / (f.endFadeOut - f.startFadeOut);
               alphaScale *= lerp(1, f.endAlphaFactor, smooth(t));
             }
             break;
@@ -418,7 +354,7 @@ export class SystemInstance {
             const f = op.fade;
             const t = lerp(f.min, f.max, p.rndFadeIn);
             const T = f.proportional ? t * p.lifetime : t;
-            if (T > 0 && p.age < T) alphaScale *= THREE.MathUtils.clamp(p.age / T, 0, 1);
+            if (T > 0 && p.age < T) alphaScale *= p.age / T;
             break;
           }
           case 'fadeOut': {
@@ -462,12 +398,12 @@ export class SystemInstance {
             // C_OP_PositionLock: particles follow the control point's frame-to-frame motion, fading off
             // between the start and end windows. This keeps the effect glued to the weapon.
             const l = op.lock;
-            const cp = this.getCp(l.cp, this);
+            const cp = this.getCp(l.cp);
             const start = lerp(l.startMin, l.startMax, p.rndLockStart) * p.lifetime;
             const end = lerp(l.endMin, l.endMax, p.rndLockEnd) * p.lifetime;
             let s = 1;
             if (end > start && p.age > start) {
-              s = THREE.MathUtils.clamp(1 - (p.age - start) / Math.max(1e-6, end - start), 0, 1);
+              s = THREE.MathUtils.clamp(1 - (p.age - start) / (end - start), 0, 1);
             }
             // Source takes the previous transform at the particle's creation time, so a particle born
             // this tick, already placed at the moved point, does not follow this tick's move.
@@ -484,122 +420,50 @@ export class SystemInstance {
             if (l.fadeEnd > l.fadeStart && lifeFrac > l.fadeStart) {
               s = THREE.MathUtils.clamp(1 - (lifeFrac - l.fadeStart) / (l.fadeEnd - l.fadeStart), 0, 1);
             }
-            followControlPoint(p, this.getCp(l.cp, this), s, true);
-            break;
-          }
-          case 'rotAxis': {
-            const r = op.rotAxis;
-            const cp = this.getCp(r.cp, this);
-            const axis = r.local
-              ? tmpV1.set(r.axis[0], r.axis[1], r.axis[2]).applyQuaternion(cp.worldQuat)
-              : tmpV1.set(r.axis[0], r.axis[2], r.axis[1]);
-            axis.normalize();
-            tmpV2.subVectors(p.pos, cp.worldPos).applyAxisAngle(axis, r.rate * DEG2RAD * dt);
-            p.pos.copy(cp.worldPos).add(tmpV2);
+            followControlPoint(p, this.getCp(l.cp), s, true);
             break;
           }
           case 'oscillate': {
             // Approximates C_OP_OscillateVector as a sinusoidal wobble. Field 4 is ROTATION, the only
-            // scalar target in these files; field 0 would be position.
+            // target in these files.
             const o = op.oscillate;
             const phase = (o.startPhase + p.rndPhase) * Math.PI * 2;
             if (o.field === 4) {
               const rate = lerp(o.rateMin[0], o.rateMax[0], p.rndPhase);
               const freq = lerp(o.freqMin[0], o.freqMax[0], p.rndPhase);
               p.rotationDeg += Math.sin(phase + p.age * freq * Math.PI * 2) * rate * o.multiplier * dt;
-            } else if (o.field === 0) {
-              for (let axis = 0; axis < 3; axis++) {
-                const rate = lerp(o.rateMin[axis], o.rateMax[axis], p.rndPhase);
-                const freq = lerp(o.freqMin[axis], o.freqMax[axis], p.rndPhase);
-                const v = Math.sin(phase + p.age * freq * Math.PI * 2) * rate * o.multiplier * dt;
-                if (axis === 0) p.pos.x += v;
-                else if (axis === 1) p.pos.z += v; // Source Y -> scene Z
-                else p.pos.y += v;
-              }
             } else {
               warnOnce(`osc-${o.field}`, `Oscillate Vector field ${o.field} not represented`);
             }
             break;
           }
-          case 'maintainPath': {
-            // C_OP_MaintainSequentialPath: distributes the population along the segment between two CPs
-            // and advances it over time so the stream flows start to end. The period uses the lifetime as
-            // the traversal time, an approximation of the SDK's sequential assignment counter.
-            const m = op.maintainPath;
-            const a = this.getCp(m.startCp, this);
-            const b = this.getCp(m.endCp, this);
-            const base = (p.spawnIndex % m.count) / m.count;
-            const flow = p.age / Math.max(0.5, p.lifetime);
-            const tPath = (base + flow) % 1;
-            tmpV1.copy(a.worldPos).lerp(b.worldPos, tPath);
-            p.pos.lerp(tmpV1, THREE.MathUtils.clamp(m.cohesion, 0, 1));
-            break;
-          }
-          default:
-            break;
         }
       }
 
       // Constraints run after every position-affecting operator has ticked
       // for the frame, matching the SDK's constraint pass ordering.
-      this.applyConstraints(p);
+      applyParticleConstraints(p, this.constraints, this.getCp);
 
-      this.writeVertex(i, p, p.baseRadius * radiusMult, p.alphaBase * alphaScale, frameColor, p.rotationDeg * DEG2RAD, p.yawDeg * DEG2RAD);
+      this.writeVertex(i, p, p.baseRadius * radiusMult, p.alphaBase * alphaScale, frameColor, THREE.MathUtils.degToRad(p.rotationDeg), THREE.MathUtils.degToRad(p.yawDeg));
     }
 
-    // Control-point-writing operators run against the post-tick particle
-    // state, feeding the children that tick right after this system. Set Control Point Positions
-    // refreshes the point's motion against the pose it ended last tick at, so the children's
-    // Movement Lock to Control Point and Velocity Inherit see this tick's move.
+    // A control point written here is read from the next tick on.
     for (const op of this.ops) {
-      if (op.kind === 'setChildCps') {
-        const s = op.setChildCps;
-        const needed = s.firstParticle + s.count;
-        const alive = this.oldestAliveScratch;
-        alive.length = 0;
-        for (const particle of this.particles) {
-          if (!particle.alive) continue;
-          let insertAt = alive.length;
-          while (insertAt > 0 && alive[insertAt - 1].spawnIndex > particle.spawnIndex) insertAt--;
-          if (insertAt >= needed) continue;
-          alive.splice(insertAt, 0, particle);
-          if (alive.length > needed) alive.pop();
+      if (op.kind !== 'setCpPositions') continue;
+      const s = op.setCpPositions;
+      // The game sets the reference from its attachment every frame, so one this op overwrites
+      // must not build on its last output.
+      const ref = this.anchoredCp(s.offsetFromCp);
+      for (const e of s.entries) {
+        let cp = this.cpOverrides.get(e.cp);
+        if (!cp) {
+          cp = this.createDynamicCp(e.cp);
+          this.cpOverrides.set(e.cp, cp);
         }
-        for (let k = 0; k < s.count; k++) {
-          const src = alive[s.firstParticle + k];
-          if (!src) break;
-          for (const child of this.children) {
-            let cp = child.cpOverrides.get(s.firstCp + k);
-            if (!cp) {
-              // Inherit the anchored CP's orientation. The SDK only writes positions here unless
-              // 'Set cp orientation' is on, so the frame keeps its previous value.
-              cp = this.createDynamicCp(s.firstCp + k);
-              cp.worldPos.copy(src.pos);
-              cp.prime();
-              child.cpOverrides.set(s.firstCp + k, cp);
-            }
-            cp.worldPos.copy(src.pos);
-          }
-        }
-      } else if (op.kind === 'setCpPositions') {
-        const s = op.setCpPositions;
-        const ref = this.getCp(s.offsetFromCp, this);
-        for (const e of s.entries) {
-          let cp = this.cpOverrides.get(e.cp);
-          if (!cp) {
-            const current = this.getCp(e.cp, this);
-            cp = this.createDynamicCp(e.cp);
-            cp.worldPos.copy(current.worldPos);
-            cp.worldQuat.copy(current.worldQuat);
-            cp.prime();
-            this.cpOverrides.set(e.cp, cp);
-          }
-          tmpV1.set(e.location[0], e.location[1], e.location[2]);
-          if (!s.worldSpace) tmpV1.applyQuaternion(ref.worldQuat);
-          cp.worldPos.copy(ref.worldPos).add(tmpV1);
-          cp.worldQuat.copy(ref.worldQuat);
-          cp.beginFrame(dt);
-        }
+        tmpV1.set(e.location[0], e.location[1], e.location[2]);
+        if (!s.worldSpace) tmpV1.applyQuaternion(ref.worldQuat);
+        cp.worldPos.copy(ref.worldPos).add(tmpV1);
+        cp.worldQuat.copy(ref.worldQuat);
       }
     }
 
@@ -622,23 +486,20 @@ export class SystemInstance {
   }
 
   private writeVertex(i: number, p: SimParticle, radius: number, alpha: number, color: THREE.Color, rotationRad: number, yawRad = 0) {
-    if (!this.positions) return;
+    const { attributes, material } = this;
+    if (!attributes || !material) return;
     // One playthrough of the sprite animation per particle lifetime.
-    const frameCount = this.material ? (this.material.uniforms.uFrames.value as number) : 1;
+    const frameCount = material.uniforms.uFrames.value as number;
     const frame = p.lifetime > 0 ? Math.min(frameCount - 1, (p.age / p.lifetime) * frameCount) : 0;
     const first = i * this.vertsPerParticle;
     for (let v = first; v < first + this.vertsPerParticle; v++) {
-      this.positions[v * 3] = p.pos.x;
-      this.positions[v * 3 + 1] = p.pos.y;
-      this.positions[v * 3 + 2] = p.pos.z;
-      this.sizes[v] = radius * 2;
-      this.alphas[v] = alpha;
-      this.colors[v * 3] = color.r;
-      this.colors[v * 3 + 1] = color.g;
-      this.colors[v * 3 + 2] = color.b;
-      this.frames[v] = frame;
-      this.rotations[v] = rotationRad;
-      this.yaws[v] = yawRad;
+      attributes.position.setXYZ(v, p.pos.x, p.pos.y, p.pos.z);
+      attributes.size.setX(v, radius * 2);
+      attributes.alpha.setX(v, alpha);
+      attributes.color.setXYZ(v, color.r, color.g, color.b);
+      attributes.frame.setX(v, frame);
+      attributes.rotation.setX(v, rotationRad);
+      attributes.yaw.setX(v, yawRad);
     }
   }
 

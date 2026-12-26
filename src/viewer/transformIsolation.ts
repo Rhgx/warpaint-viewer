@@ -30,11 +30,7 @@ export class TransformIsolation {
   } | null = null;
   private transformIsolationMaterial: THREE.MeshPhongMaterial | null = null;
   private transformIsolationMeshes: THREE.Mesh[] = [];
-  private transformIsolationBaseState: {
-    readonly opacity: number;
-    readonly transparent: boolean;
-    readonly depthWrite: boolean;
-  } | null = null;
+  private hostTransparency: { readonly transparent: boolean; readonly materialToken: number } | null = null;
 
   constructor(host: TransformIsolationHost) {
     this.host = host;
@@ -47,15 +43,6 @@ export class TransformIsolation {
     height: number,
     buckets: readonly number[],
   ): void {
-    if (!Number.isSafeInteger(width) || width <= 0
-      || !Number.isSafeInteger(height) || height <= 0
-      || pixels.length < width * height * 4
-      || buckets.length === 0
-      || buckets.some((bucket) => !Number.isInteger(bucket) || bucket < 1 || bucket > 16)) {
-      this.clearTransformIsolation();
-      return;
-    }
-
     const bucketKey = buckets.join(',');
     const prior = this.transformIsolationSource;
     if (this.transformIsolationMaterial && prior?.pixels === pixels
@@ -66,16 +53,12 @@ export class TransformIsolation {
       return;
     }
     const selectedBuckets = new Set(buckets);
-    const maskData = new Uint8Array(width * height * 4);
-    for (let sourceOffset = 0, targetOffset = 0; targetOffset < maskData.length; sourceOffset += 4, targetOffset += 4) {
-      const bucket = Math.floor(pixels[sourceOffset] / 16 + 0.5);
-      const selected = selectedBuckets.has(bucket) ? 255 : 0;
-      maskData[targetOffset] = selected;
-      maskData[targetOffset + 1] = selected;
-      maskData[targetOffset + 2] = selected;
-      maskData[targetOffset + 3] = 255;
+    const maskData = new Uint8Array(width * height);
+    for (let pixel = 0; pixel < maskData.length; pixel += 1) {
+      const bucket = Math.floor(pixels[pixel * 4] / 16 + 0.5);
+      maskData[pixel] = selectedBuckets.has(bucket) ? 255 : 0;
     }
-    const mask = new THREE.DataTexture(maskData, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
+    const mask = new THREE.DataTexture(maskData, width, height, THREE.RedFormat, THREE.UnsignedByteType);
     mask.colorSpace = THREE.NoColorSpace;
     mask.flipY = false;
     mask.generateMipmaps = false;
@@ -91,29 +74,20 @@ export class TransformIsolation {
 
   private applyTransformIsolation(texture: THREE.Texture, mask: THREE.DataTexture): void {
     this.teardownTransformIsolationPass();
-    if (!this.transformIsolationBaseState) {
-      this.transformIsolationBaseState = {
-        opacity: this.host.material.opacity,
-        transparent: this.host.material.transparent,
-        depthWrite: this.host.material.depthWrite,
-      };
+    // A material applied since the last save has replaced the flag isolation set, so save it again.
+    const materialToken = this.host.getMaterialLoadToken();
+    if (this.hostTransparency?.materialToken !== materialToken) {
+      this.hostTransparency = { transparent: this.host.material.transparent, materialToken };
     }
     this.host.contextOpacity.value = TRANSFORM_ISOLATION_CONTEXT_OPACITY;
     this.host.material.transparent = true;
-    this.host.material.depthWrite = true;
     this.host.material.needsUpdate = true;
     this.transformIsolationMaskTexture = mask;
 
     const material = this.host.material.clone();
     material.map = texture;
-    // Sample the editor mask with the model's raw UVs. Three's alphaMap path
-    // can inherit a different UV transform/channel from the weapon material,
-    // which makes paintkit_tool treat a partial group mask as full-surface.
-    material.alphaMap = null;
-    material.alphaTest = 0;
     material.opacity = 1;
     material.transparent = false;
-    material.depthWrite = true;
     material.polygonOffset = true;
     material.polygonOffsetFactor = -1;
     material.polygonOffsetUnits = -1;
@@ -121,6 +95,9 @@ export class TransformIsolation {
     material.onBeforeCompile = (shader, renderer) => {
       compileTf2Material(shader, renderer);
       shader.uniforms.uTf2IsolationContextOpacity = { value: 1 };
+      // Sample the editor mask with the model's raw UVs. Three's alphaMap path
+      // can inherit a different UV transform/channel from the weapon material,
+      // which makes paintkit_tool treat a partial group mask as full-surface.
       shader.uniforms.uTf2IsolationMask = { value: mask };
       shader.vertexShader = shader.vertexShader
         .replace('void main() {', 'varying vec2 vTf2IsolationUv;\nvoid main() {')
@@ -136,8 +113,9 @@ export class TransformIsolation {
   if ( texture2D( uTf2IsolationMask, vTf2IsolationUv ).r < 0.5 ) discard;`,
         );
     };
+    // A lighting preset swaps the environment map without rebuilding this copy.
+    material.onBeforeRender = () => { material.envMap = this.host.material.envMap; };
     material.customProgramCacheKey = () => `${TF2_VERTEXLIT_CACHE_KEY}:transform-isolation`;
-    material.needsUpdate = true;
 
     this.transformIsolationMaterial = material;
     this.rebuildTransformIsolationMeshes();
@@ -146,13 +124,13 @@ export class TransformIsolation {
 
   clearTransformIsolation(): void {
     this.teardownTransformIsolationPass();
-    if (this.transformIsolationBaseState) {
-      this.host.material.opacity = this.transformIsolationBaseState.opacity;
-      this.host.material.transparent = this.transformIsolationBaseState.transparent;
-      this.host.material.depthWrite = this.transformIsolationBaseState.depthWrite;
+    if (this.hostTransparency) {
+      if (this.hostTransparency.materialToken === this.host.getMaterialLoadToken()) {
+        this.host.material.transparent = this.hostTransparency.transparent;
+      }
       this.host.contextOpacity.value = 1;
       this.host.material.needsUpdate = true;
-      this.transformIsolationBaseState = null;
+      this.hostTransparency = null;
     }
     this.host.invalidate();
   }

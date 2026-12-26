@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import type { UnusualSystemDef } from './parse';
-import { ControlPoint, SystemInstance } from './sim';
+import { ControlPoint } from './controlPoint';
+import { SystemInstance } from './sim';
 import type { AttachmentAnchor, AttachmentsJson, HitboxesJson } from './util';
-import { DEFAULT_ATTACHMENT_QUAT, loadHitboxes, loadParticleIndex, parseAttachmentEntry } from './util';
+import { DEFAULT_ATTACHMENT_QUAT, loadEffectJson, loadParticleIndex, parseAttachmentEntry } from './util';
 
-export { setParticlePointScale } from './sim';
+export { setParticlePointScale } from './particleRenderer';
 
 // Unusual weapon effects: a CPU port of the weapon unusual particle systems, driven by the
 // extracted PCF definitions. Particles simulate in WORLD space while control points follow
@@ -37,38 +38,13 @@ interface UnusualBundle {
   systems: Record<string, UnusualSystemDef>;
 }
 
-// Fetched once per (effect, weapon) pair and shared by every instance of it.
-const unusualBundlePromises = new Map<string, Promise<UnusualBundle>>();
 function loadUnusualBundle(effectId: string, weaponKey: string): Promise<UnusualBundle> {
-  const key = `${effectId}/${weaponKey}`;
-  let promise = unusualBundlePromises.get(key);
-  if (!promise) {
-    const base = import.meta.env.BASE_URL;
-    // paintkit_tool is a presentation prop, so its PCFs author no suffixed dispatch. Reuse
-    // c_rocketlauncher's, then bind its CPs to the six spray-can attachments (unusual_0..5).
-    const bundleWeaponKey = weaponKey === 'paintkit_tool' ? 'c_rocketlauncher' : weaponKey;
-    const bundlePath = effectId === 'sparkle'
-      ? 'sparkle.json'
-      : `${effectId}/${bundleWeaponKey}.json`;
-    promise = fetch(`${base}data/effects/unusuals/${bundlePath}`).then((r) => {
-      if (!r.ok) throw new Error(`unusual bundle "${key}" fetch failed: ${r.status}`);
-      return r.json() as Promise<UnusualBundle>;
-    });
-    unusualBundlePromises.set(key, promise);
-  }
-  return promise;
-}
-
-let attachmentsJsonPromise: Promise<AttachmentsJson> | null = null;
-function loadAttachmentsJson(): Promise<AttachmentsJson> {
-  if (!attachmentsJsonPromise) {
-    const base = import.meta.env.BASE_URL;
-    attachmentsJsonPromise = fetch(`${base}data/effects/attachments.json`).then((r) => {
-      if (!r.ok) throw new Error(`attachments.json fetch failed: ${r.status}`);
-      return r.json() as Promise<AttachmentsJson>;
-    });
-  }
-  return attachmentsJsonPromise;
+  // paintkit_tool is a presentation prop, so its PCFs author no suffixed dispatch. Reuse
+  // c_rocketlauncher's, then bind its CPs to the six spray-can attachments (unusual_0..5).
+  const bundleWeaponKey = weaponKey === 'paintkit_tool' ? 'c_rocketlauncher' : weaponKey;
+  return loadEffectJson(effectId === 'sparkle'
+    ? 'unusuals/sparkle.json'
+    : `unusuals/${effectId}/${bundleWeaponKey}.json`);
 }
 
 // Returns at once with an empty Group, then fills in when the unusual bundle, attachments
@@ -95,7 +71,6 @@ export function createUnusualEffect(
   const attachmentMatrix = new THREE.Matrix4();
   const attachmentQuat = new THREE.Quaternion();
   let resolveAttachment: AttachmentTransformResolver | undefined;
-  let anchorDirty = true;
 
   const updateAnchoredCp = (index: number, cp: ControlPoint) => {
     if (cp.anchor && resolveAttachment?.(index, cp.anchor, attachmentMatrix)) {
@@ -124,11 +99,10 @@ export function createUnusualEffect(
   const TELEPORT_DIST = 20; // world units in one frame
   const TELEPORT_ANGLE = THREE.MathUtils.degToRad(45);
 
-  const hitboxesPromise: Promise<HitboxesJson> = id === 'sparkle' ? loadHitboxes() : Promise.resolve({});
-  Promise.all([loadUnusualBundle(id, weaponKey), loadAttachmentsJson(), loadParticleIndex(), hitboxesPromise])
+  const hitboxesPromise: Promise<HitboxesJson> = id === 'sparkle' ? loadEffectJson('hitboxes.json') : Promise.resolve({});
+  Promise.all([loadUnusualBundle(id, weaponKey), loadEffectJson<AttachmentsJson>('attachments.json'), loadParticleIndex(), hitboxesPromise])
     .then(([bundle, attachments, particleIndex, hitboxes]) => {
       if (disposed) return;
-      const systemName = bundle.root;
       const weaponAttachments = attachments[weaponKey] ?? {};
 
       const anchoredCp = (index: number): ControlPoint => {
@@ -146,9 +120,6 @@ export function createUnusualEffect(
         }
         return cp;
       };
-      const getCp = (index: number, forSystem: SystemInstance): ControlPoint => {
-        return forSystem.findCpOverride(index) ?? anchoredCp(index);
-      };
       const createDynamicCp = (index: number): ControlPoint => {
         const src = anchoredCp(index);
         const cp = new ControlPoint(null);
@@ -165,25 +136,19 @@ export function createUnusualEffect(
         const sysDef = bundle.systems[name];
         if (!sysDef) return null;
         const instance = new SystemInstance(
-          name, sysDef, radius, getCp, createDynamicCp, particleIndex,
+          name, sysDef, radius, anchoredCp, createDynamicCp, particleIndex,
           hitboxes[weaponKey] ?? [],
           (point) => point.applyMatrix4(anchorMatrix),
         );
         for (const childName of sysDef.children) {
           const child = build(childName, visited);
-          if (!child) continue;
-          child.parent = instance;
-          instance.children.push(child);
+          if (child) instance.children.push(child);
         }
         return instance;
       };
 
-      const built = build(systemName, new Set());
-      if (!built || disposed) {
-        built?.dispose();
-        return;
-      }
-      root = built;
+      root = build(bundle.root, new Set());
+      if (!root) return;
       const attach = (sys: SystemInstance) => {
         if (sys.object) group.add(sys.object);
         for (const child of sys.children) attach(child);
@@ -200,17 +165,13 @@ export function createUnusualEffect(
       anchorMatrix.copy(matrix);
       anchorQuat.setFromRotationMatrix(matrix);
       resolveAttachment = resolver;
-      anchorDirty = true;
     },
     notifyTeleport() {
       pendingTeleport = true;
     },
     update(dt: number) {
       if (disposed || !root) return;
-      if (anchorDirty) {
-        for (const [index, cp] of anchoredCps) updateAnchoredCp(index, cp);
-        anchorDirty = false;
-      }
+      for (const [index, cp] of anchoredCps) updateAnchoredCp(index, cp);
 
       let teleport = pendingTeleport;
       pendingTeleport = false;

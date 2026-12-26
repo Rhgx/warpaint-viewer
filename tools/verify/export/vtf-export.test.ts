@@ -1,20 +1,12 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { encodeVtf } from '../../../src/export/vtfEncode';
 import { decodeVTF, parseVTFHeader } from '../../lib/vtf-core.mjs';
 
-const FORMAT_BGRA8888 = 12;
 const FORMAT_DXT1 = 13;
 const FORMAT_DXT5 = 15;
 
-interface TestImage {
-  width: number;
-  height: number;
-  pixels: Uint8Array;
-}
-
-function gradientImage(width: number, height: number): TestImage {
+function gradientImage(width: number, height: number) {
   const pixels = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
@@ -28,7 +20,7 @@ function gradientImage(width: number, height: number): TestImage {
   return { width, height, pixels };
 }
 
-function hiddenColorImage(width: number, height: number): TestImage {
+function hiddenColorImage(width: number, height: number) {
   const pixels = new Uint8Array(width * height * 4);
   for (let offset = 0; offset < pixels.length; offset += 4) {
     pixels.set([200, 60, 30, 0], offset);
@@ -36,7 +28,7 @@ function hiddenColorImage(width: number, height: number): TestImage {
   return { width, height, pixels };
 }
 
-function maskImage(): TestImage & { ids: readonly number[] } {
+function maskImage() {
   const width = 128;
   const ids = [48, 64, 80, 96, 128, 160, 176, 192] as const;
   const pixels = new Uint8Array(width * width * 4);
@@ -48,12 +40,6 @@ function maskImage(): TestImage & { ids: readonly number[] } {
     }
   }
   return { width, height: width, pixels, ids };
-}
-
-function mipByteSize(format: number, width: number, height: number): number {
-  if (format === FORMAT_DXT1) return Math.max(1, Math.ceil(width / 4)) * Math.max(1, Math.ceil(height / 4)) * 8;
-  if (format === FORMAT_DXT5) return Math.max(1, Math.ceil(width / 4)) * Math.max(1, Math.ceil(height / 4)) * 16;
-  return width * height * 4;
 }
 
 describe('VTF encoder', () => {
@@ -78,7 +64,6 @@ describe('VTF encoder', () => {
     expect([header.frames, header.faces, header.depth]).toEqual([1, 1, 1]);
     expect(header.headerSize).toBe(88);
     expect(header.imageDataOffset).toBe(88);
-    expect(header.lowResImageDataSize).toBe(0);
     expect(header.flags & 0x2000).toBe(0);
 
     const alphaHeader = parseVTFHeader(encodeVtf(hiddenColorImage(32, 32)));
@@ -91,16 +76,16 @@ describe('VTF encoder', () => {
   });
 
   test('writes the complete mip chain smallest-first', () => {
-    const pixels = new Uint8Array(4 * 4 * 4);
-    for (let offset = 0; offset < pixels.length; offset += 4) pixels.set([40, 80, 120, 255], offset);
-    const file = encodeVtf({ width: 4, height: 4, pixels, format: 'bgra8888' });
+    const file = encodeVtf({ ...gradientImage(4, 4), format: 'bgra8888' });
     const header = parseVTFHeader(file);
     expect(header.mipCount).toBe(3);
-    expect([...file.subarray(header.imageDataOffset, header.imageDataOffset + 4)]).toEqual([120, 80, 40, 255]);
-    const expected = mipByteSize(FORMAT_BGRA8888, 1, 1)
-      + mipByteSize(FORMAT_BGRA8888, 2, 2)
-      + mipByteSize(FORMAT_BGRA8888, 4, 4);
-    expect(file.length).toBe(header.imageDataOffset + expected);
+    // The gradient gives the first pixel of the 1x1, 2x2 and 4x4 levels different colours (BGRA).
+    const firstPixels = [0, 1, 1 + 4].map((pixel) => {
+      const offset = header.imageDataOffset + pixel * 4;
+      return [...file.subarray(offset, offset + 4)];
+    });
+    expect(firstPixels).toEqual([[128, 128, 128, 255], [128, 43, 43, 255], [128, 0, 0, 255]]);
+    expect(file.length).toBe(header.imageDataOffset + (1 + 4 + 16) * 4);
   });
 
   test('preserves RGB underneath zero alpha through every mip', () => {
@@ -110,7 +95,7 @@ describe('VTF encoder', () => {
     for (let level = header.mipCount - 1; level >= 0; level -= 1) {
       const width = Math.max(1, header.width >> level);
       const height = Math.max(1, header.height >> level);
-      const size = mipByteSize(FORMAT_BGRA8888, width, height);
+      const size = width * height * 4;
       for (let index = offset; index < offset + size; index += 4) {
         expect([...file.subarray(index, index + 4)]).toEqual([30, 60, 200, 0]);
       }
@@ -127,14 +112,14 @@ describe('VTF encoder', () => {
       seen.add(decoded.rgba[offset]);
       worst = Math.max(worst, Math.abs(decoded.rgba[offset] - mask.pixels[offset]));
     }
-    expect(seen.size).toBe(new Set(mask.ids).size);
+    expect(seen.size).toBe(mask.ids.length);
     expect(worst).toBeLessThanOrEqual(4);
   });
 });
 
-function noiseImage(width: number, height: number, seed = 1) {
+function noiseImage(width: number, height: number) {
   const pixels = new Uint8Array(width * height * 4);
-  let state = seed;
+  let state = 1;
   for (let i = 0; i < pixels.length; i += 1) {
     state = (state * 1664525 + 1013904223) >>> 0;
     pixels[i] = state >>> 24;
@@ -188,10 +173,8 @@ test('DXT compression preserves artwork quality and alpha ramps', () => {
 });
 
 test('real Valve texture retains format, sampling, mip layout, and quality', (context) => {
-  const fixture = process.env.TF2_VTF_FIXTURE ?? [
-    'staging/materials/patterns/solid_red.vtf',
-    '../../../staging/materials/patterns/solid_red.vtf',
-  ].map(candidate => path.resolve(candidate)).find(candidate => fs.existsSync(candidate));
+  const staged = 'staging/materials/patterns/solid_red.vtf';
+  const fixture = process.env.TF2_VTF_FIXTURE ?? (fs.existsSync(staged) ? staged : undefined);
   if (!fixture) { context.skip('No real VTF fixture'); return; }
   const original = fs.readFileSync(fixture);
   const originalHeader = parseVTFHeader(original);

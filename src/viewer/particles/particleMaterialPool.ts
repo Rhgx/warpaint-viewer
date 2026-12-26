@@ -1,4 +1,3 @@
-// Pooled particle ShaderMaterials, reused across effects so their shader programs stay compiled.
 import * as THREE from 'three';
 
 import {
@@ -28,7 +27,6 @@ export function takeParticleMaterial(): THREE.ShaderMaterial {
   material.uniforms.uMap.value = dotTexture();
   material.uniforms.uFrames.value = 1;
   applyAdditiveBlending(material);
-  material.needsUpdate = true;
   return material;
 }
 
@@ -55,7 +53,6 @@ export function takeOrientedMaterial(): THREE.ShaderMaterial {
   material.uniforms.uMap.value = dotTexture();
   material.uniforms.uFrames.value = 1;
   applyAdditiveBlending(material);
-  material.needsUpdate = true;
   return material;
 }
 

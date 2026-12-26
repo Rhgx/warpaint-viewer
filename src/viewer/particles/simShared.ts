@@ -1,14 +1,11 @@
 // Particle state and module scratch objects shared by the sim and its initializers.
 import * as THREE from 'three';
 
-export const DEG2RAD = Math.PI / 180;
-
 export interface SimParticle {
   alive: boolean;
   age: number;
   lifetime: number;
   systemAgeAtSpawn: number;
-  spawnIndex: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   baseRadius: number;

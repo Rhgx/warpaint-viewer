@@ -14,17 +14,10 @@ const FLAG_TRILINEAR = 0x0002;
 const FLAG_CLAMPS = 0x0004;
 const FLAG_CLAMPT = 0x0008;
 const FLAG_ANISOTROPIC = 0x0010;
-const FLAG_SRGB = 0x0040;
 const FLAG_NOMIP = 0x0100;
 const FLAG_NOLOD = 0x0200;
 const RESOURCE_HIGH_RES = 0x30;
 const RESOURCE_SHEET = 0x10;
-
-function bytesOf(input) {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
-  throw new TypeError('VTF data must be a Uint8Array or ArrayBuffer');
-}
 
 function viewOf(bytes) {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -107,12 +100,10 @@ function getVTFSamplingMetadata(flags) {
     anisotropic: Boolean(flags & FLAG_ANISOTROPIC),
     noMip: Boolean(flags & FLAG_NOMIP),
     noLod: Boolean(flags & FLAG_NOLOD),
-    sRGB: Boolean(flags & FLAG_SRGB),
   };
 }
 
-export function parseVTFHeader(input) {
-  const bytes = bytesOf(input);
+export function parseVTFHeader(bytes) {
   requireRange(bytes, 0, 57, 'VTF header');
   if (bytes[0] !== 0x56 || bytes[1] !== 0x54 || bytes[2] !== 0x46 || bytes[3] !== 0) throw new Error('Not a VTF file');
   const verMajor = u32(bytes, 4);
@@ -135,8 +126,6 @@ export function parseVTFHeader(input) {
   let depth = 1;
   if (verMajor > 7 || (verMajor === 7 && verMinor >= 2)) depth = u16(bytes, 63) || 1;
   let imageDataOffset;
-  let lowResImageDataOffset = null;
-  let lowResImageDataSize = 0;
   if (verMajor > 7 || (verMajor === 7 && verMinor >= 3)) {
     const numResources = u32(bytes, 68);
     requireRange(bytes, 80, numResources * 8, 'VTF resource directory');
@@ -153,19 +142,17 @@ export function parseVTFHeader(input) {
   } else {
     // VTF <= 7.2 lays out the thumbnail immediately after the header, before
     // high-resolution mips. Ignoring it shifts every high-res level.
-    lowResImageDataSize = lowResWidth === 0 || lowResHeight === 0 || lowResFormat === 0xffffffff
+    const lowResImageDataSize = lowResWidth === 0 || lowResHeight === 0 || lowResFormat === 0xffffffff
       ? 0
       : mipByteSize(lowResFormat, lowResWidth, lowResHeight);
     requireRange(bytes, headerSize, lowResImageDataSize, 'VTF low-resolution thumbnail');
-    lowResImageDataOffset = headerSize;
     imageDataOffset = headerSize + lowResImageDataSize;
   }
   if (imageDataOffset < headerSize || imageDataOffset >= bytes.length) throw new Error(`Invalid VTF image-data offset ${imageDataOffset}`);
   const legacySphereFace = Boolean(flags & FLAG_ENVMAP) && (verMajor < 7 || (verMajor === 7 && verMinor < 5)) && firstFrame !== 0xffff;
   const faces = flags & FLAG_ENVMAP ? (legacySphereFace ? 7 : 6) : 1;
   return {
-    verMajor, verMinor, headerSize, width, height, flags, frames, firstFrame, highResFormat, mipCount, depth, faces, imageDataOffset,
-    lowResFormat, lowResWidth, lowResHeight, lowResImageDataOffset, lowResImageDataSize,
+    verMajor, verMinor, headerSize, width, height, flags, frames, highResFormat, mipCount, depth, faces, imageDataOffset,
     sampling: getVTFSamplingMetadata(flags),
   };
 }
@@ -179,11 +166,9 @@ function largestMipOffset(header) {
   return offset;
 }
 
-function decodeUncompressed(format, source, width, height, output) {
-  const info = formatBlockSize(format);
-  if (!info || info.block) throw new Error(`Unsupported uncompressed VTF image format ${format}`);
+function decodeUncompressed(format, bpp, source, width, height, output) {
   for (let pixel = 0; pixel < width * height; pixel += 1) {
-    const sourceOffset = pixel * info.bpp;
+    const sourceOffset = pixel * bpp;
     const outputOffset = pixel * 4;
     let red = 0; let green = 0; let blue = 0; let alpha = 255;
     switch (format) {
@@ -207,7 +192,6 @@ function decodeUncompressed(format, source, width, height, output) {
         blue = ((value >> 11) & 31) * 255 / 31; green = ((value >> 5) & 63) * 255 / 63; red = (value & 31) * 255 / 31;
         break;
       }
-      default: throw new Error(`Unsupported uncompressed VTF image format ${format}`);
     }
     output[outputOffset] = red; output[outputOffset + 1] = green; output[outputOffset + 2] = blue; output[outputOffset + 3] = alpha;
   }
@@ -268,8 +252,7 @@ function decodeDxt(format, source, width, height, output) {
   }
 }
 
-function decodeLargestMipAt(input, header, offset) {
-  const bytes = bytesOf(input);
+function decodeLargestMipAt(bytes, header, offset) {
   const size = mipByteSize(header.highResFormat, header.width, header.height);
   requireRange(bytes, offset, size, `VTF high-resolution mip (format ${header.highResFormat})`);
   const rgba = new Uint8Array(header.width * header.height * 4);
@@ -277,30 +260,30 @@ function decodeLargestMipAt(input, header, offset) {
   const info = formatBlockSize(header.highResFormat);
   if (!info) throw new Error(`Unsupported VTF image format ${header.highResFormat}`);
   if (info.block) decodeDxt(header.highResFormat, source, header.width, header.height, rgba);
-  else decodeUncompressed(header.highResFormat, source, header.width, header.height, rgba);
-  return { width: header.width, height: header.height, rgba, format: header.highResFormat };
+  else decodeUncompressed(header.highResFormat, info.bpp, source, header.width, header.height, rgba);
+  return { width: header.width, height: header.height, rgba };
 }
 
 function assertDimensions(header) {
   if (header.width === 0 || header.height === 0) throw new Error('VTF has zero dimension');
 }
 
-export function decodeVTF(input) {
-  const header = parseVTFHeader(input); assertDimensions(header);
-  return decodeLargestMipAt(input, header, largestMipOffset(header));
+export function decodeVTF(bytes) {
+  const header = parseVTFHeader(bytes); assertDimensions(header);
+  return decodeLargestMipAt(bytes, header, largestMipOffset(header));
 }
 
 function largestMipFrameOffset(header, frameIndex) {
   return largestMipOffset(header) + frameIndex * mipByteSize(header.highResFormat, header.width, header.height) * header.faces * header.depth;
 }
 
-export function decodeVTFAllFrames(input) {
-  const header = parseVTFHeader(input); assertDimensions(header);
-  return Array.from({ length: header.frames }, (_, frame) => decodeLargestMipAt(input, header, largestMipFrameOffset(header, frame)));
+export function decodeVTFAllFrames(bytes) {
+  const header = parseVTFHeader(bytes); assertDimensions(header);
+  return Array.from({ length: header.frames }, (_, frame) => decodeLargestMipAt(bytes, header, largestMipFrameOffset(header, frame)));
 }
 
-function findSheetResourceOffset(input) {
-  const bytes = bytesOf(input); const header = parseVTFHeader(bytes);
+function findSheetResourceOffset(bytes) {
+  const header = parseVTFHeader(bytes);
   if (!(header.verMajor > 7 || (header.verMajor === 7 && header.verMinor >= 3))) return null;
   const resources = u32(bytes, 68);
   for (let resource = 0, offset = 80; resource < resources; resource += 1, offset += 8) {
@@ -331,16 +314,15 @@ function parseSheetBlob(bytes, offset) {
   return { version, sequences };
 }
 
-export function parseVTFSpriteSheet(input) {
-  const bytes = bytesOf(input);
+export function parseVTFSpriteSheet(bytes) {
   const offset = findSheetResourceOffset(bytes);
   if (offset == null) return null;
   try { requireRange(bytes, offset, 4, 'VTF sprite-sheet resource'); return parseSheetBlob(bytes, offset + 4); } catch { return null; }
 }
 
-export function decodeVTFCubemap(input) {
-  const header = parseVTFHeader(input); assertDimensions(header);
+export function decodeVTFCubemap(bytes) {
+  const header = parseVTFHeader(bytes); assertDimensions(header);
   if (header.faces < 6) throw new Error('VTF is not a six-face environment map');
   const first = largestMipOffset(header); const faceSize = mipByteSize(header.highResFormat, header.width, header.height);
-  return Array.from({ length: 6 }, (_, face) => decodeLargestMipAt(input, header, first + face * faceSize));
+  return Array.from({ length: 6 }, (_, face) => decodeLargestMipAt(bytes, header, first + face * faceSize));
 }

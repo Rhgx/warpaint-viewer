@@ -13,8 +13,8 @@ export interface UnusualSystemDef {
   operators: UnusualFunctionEntry[];
   emitters: UnusualFunctionEntry[];
   renderers: UnusualFunctionEntry[];
-  forces?: UnusualFunctionEntry[];
-  constraints?: UnusualFunctionEntry[];
+  forces: UnusualFunctionEntry[];
+  constraints: UnusualFunctionEntry[];
 }
 
 function normalizeParams(params: Record<string, unknown>): Record<string, unknown> {
@@ -28,9 +28,7 @@ function normName(name: string): string {
 }
 
 function boolOr(v: unknown, def: boolean): boolean {
-  if (typeof v === 'boolean') return v;
-  if (typeof v === 'number') return v !== 0;
-  return def;
+  return typeof v === 'boolean' ? v : def;
 }
 
 function arrOr3(v: unknown, def: [number, number, number]): [number, number, number] {
@@ -65,7 +63,6 @@ type RangeConfig = { min: number; max: number; exp: number };
 
 export type ParsedInit =
   | { kind: 'sphere'; sphere: SphereInit }
-  | { kind: 'velocityRandom'; sphere: SphereInit }
   | { kind: 'offset'; offset: { cp: number; min: [number, number, number]; max: [number, number, number]; local: boolean } }
   | { kind: 'positionModel'; positionModel: { cp: number; bboxScale: number; tries: number; bias: [number, number, number] } }
   | { kind: 'lifetime'; range: RangeConfig }
@@ -80,37 +77,26 @@ export type ParsedInit =
   | { kind: 'sequence'; sequenceRange: { min: number; max: number } };
 
 export interface ParsedConstraint {
-  kind: 'pathBetweenCps';
-  path?: {
-    startCp: number;
-    endCp: number;
-    travelTime: number;
-    minDistance: number;
-    maxDistance: number;
-    maxDistanceMiddle: number;
-    maxDistanceEnd: number;
-    midPointPosition: number;
-  };
+  startCp: number;
+  endCp: number;
+  travelTime: number;
+  maxDistance: number;
 }
 
-type FadeConfig = { min: number; max: number; proportional: boolean; ease: boolean };
+type FadeConfig = { min: number; max: number; proportional: boolean };
 
 export type ParsedOp =
   | { kind: 'movement'; movement: { gravity: THREE.Vector3; drag: number } }
   | { kind: 'lifespanDecay' }
-  // Fade times are lifetime fractions, not absolute seconds.
   | { kind: 'fadeAndKill'; fadeAndKill: { startFadeIn: number; endFadeIn: number; startFadeOut: number; endFadeOut: number; startAlphaFactor: number; endAlphaFactor: number } }
   | { kind: 'fadeIn'; fade: FadeConfig }
-  | { kind: 'fadeOut'; fade: FadeConfig }
+  | { kind: 'fadeOut'; fade: FadeConfig & { ease: boolean } }
   | { kind: 'radiusScale'; radiusScale: { start: number; end: number; startTime: number; endTime: number; bias: number; ease: boolean } }
   | { kind: 'colorFade'; colorFade: { color: THREE.Color; start: number; end: number; ease: boolean } }
   | { kind: 'spin'; spin: { rate: number; stopTime: number; rateMin: number } }
   | { kind: 'lock'; lock: { cp: number; startMin: number; startMax: number; endMin: number; endMax: number; lockRot: boolean } }
   | { kind: 'lockToBone'; lockBone: { cp: number; fadeStart: number; fadeEnd: number } }
-  | { kind: 'rotAxis'; rotAxis: { axis: [number, number, number]; rate: number; cp: number; local: boolean } }
   | { kind: 'oscillate'; oscillate: { field: number; rateMin: [number, number, number]; rateMax: [number, number, number]; freqMin: [number, number, number]; freqMax: [number, number, number]; multiplier: number; startPhase: number } }
-  | { kind: 'maintainPath'; maintainPath: { startCp: number; endCp: number; count: number; cohesion: number } }
-  | { kind: 'setChildCps'; setChildCps: { firstCp: number; count: number; firstParticle: number } }
   | { kind: 'setCpPositions'; setCpPositions: { entries: Array<{ cp: number; location: [number, number, number] }>; worldSpace: boolean; offsetFromCp: number } };
 
 export type ParsedForce =
@@ -118,11 +104,9 @@ export type ParsedForce =
   | { kind: 'twist'; cp: number; axis: [number, number, number]; amount: number; local: boolean };
 
 export interface EmitterConfig {
-  mode: 'continuous' | 'instant';
   rate: number;
   duration: number;
   startTime: number;
-  count: number;
 }
 
 export function parseInitializers(list: UnusualFunctionEntry[]): ParsedInit[] {
@@ -244,24 +228,6 @@ export function parseInitializers(list: UnusualFunctionEntry[]): ParsedInit[] {
       case 'velocityinheritfromcontrolpoint':
         out.push({ kind: 'velocityInherit', inherit: { cp: numOr(p.control_point_number, 0), scale: numOr(p.velocity_scale, 1) } });
         break;
-      case 'velocityrandom':
-        out.push({
-          kind: 'velocityRandom',
-          sphere: {
-            cp: numOr(p.control_point_number, 0),
-            distMin: 0, distMax: 0, bias: [1, 1, 1], biasAbs: [0, 0, 0], localBias: false,
-            speedMin: numOr(p.random_speed_min, 0),
-            speedMax: numOr(p.random_speed_max, numOr(p.random_speed_min, 0)),
-            speedExp: 1,
-            localSpeedMin: Array.isArray(p.speed_in_local_coordinate_system_min)
-              ? arrOr3(p.speed_in_local_coordinate_system_min, [0, 0, 0]) : null,
-            localSpeedMax: Array.isArray(p.speed_in_local_coordinate_system_max)
-              ? arrOr3(p.speed_in_local_coordinate_system_max, [0, 0, 0]) : null,
-          },
-        });
-        break;
-      default:
-        break;
     }
   }
   return out;
@@ -281,7 +247,6 @@ export function parseOperators(list: UnusualFunctionEntry[]): ParsedOp[] {
         out.push({ kind: 'lifespanDecay' });
         break;
       case 'alphafadeanddecay':
-      case 'fadeandkill':
         // C_OP_FadeAndKill: doOperate compares the fade times with o = currentTime/timeToLive
         // (a lifetime fraction). The death check uses timeToLive < currentTime, independent of the
         // fade-out window, so fade-outs authored above 1 (energy orb: 2.5/3.0 on a 2.1s life)
@@ -305,7 +270,6 @@ export function parseOperators(list: UnusualFunctionEntry[]): ParsedOp[] {
             min: numOr(p.fade_in_time_min, 0),
             max: numOr(p.fade_in_time_max, numOr(p.fade_in_time_min, 0)),
             proportional: boolOr(p['proportional_0/1'], true),
-            ease: false,
           },
         });
         break;
@@ -369,17 +333,6 @@ export function parseOperators(list: UnusualFunctionEntry[]): ParsedOp[] {
           },
         });
         break;
-      case 'movementrotateparticlearoundaxis':
-        out.push({
-          kind: 'rotAxis',
-          rotAxis: {
-            axis: arrOr3(p.rotation_axis, [0, 0, 1]),
-            rate: numOr(p.rotation_rate, 0),
-            cp: numOr(p.control_point, 0),
-            local: boolOr(p.use_local_space, false),
-          },
-        });
-        break;
       case 'oscillatevector':
         out.push({
           kind: 'oscillate',
@@ -391,27 +344,6 @@ export function parseOperators(list: UnusualFunctionEntry[]): ParsedOp[] {
             freqMax: arrOr3(p.oscillation_frequency_max, [1, 1, 1]),
             multiplier: numOr(p.oscillation_multiplier, 1),
             startPhase: numOr(p.oscillation_start_phase, 0),
-          },
-        });
-        break;
-      case 'movementmaintainpositionalongpath':
-        out.push({
-          kind: 'maintainPath',
-          maintainPath: {
-            startCp: numOr(p.start_control_point_number, 0),
-            endCp: numOr(p.end_control_point_number, 0),
-            count: Math.max(1, Math.round(numOr(p.particles_to_map_from_start_to_end, 1))),
-            cohesion: numOr(p.cohesion_strength, 1),
-          },
-        });
-        break;
-      case 'setchildcontrolpointsfromparticlepositions':
-        out.push({
-          kind: 'setChildCps',
-          setChildCps: {
-            firstCp: numOr(p.first_control_point_to_set, 0),
-            count: Math.max(1, Math.round(numOr(p['#_of_control_points_to_set'], 1))),
-            firstParticle: Math.max(0, Math.round(numOr(p.first_particle_to_copy, 0))),
           },
         });
         break;
@@ -434,8 +366,6 @@ export function parseOperators(list: UnusualFunctionEntry[]): ParsedOp[] {
         });
         break;
       }
-      default:
-        break;
     }
   }
   return out;
@@ -459,8 +389,6 @@ export function parseForces(list: UnusualFunctionEntry[]): ParsedForce[] {
           local: boolOr(p['object_local_space_axis_0/1'], false),
         });
         break;
-      default:
-        break;
     }
   }
   return out;
@@ -483,24 +411,13 @@ export function parseConstraints(list: UnusualFunctionEntry[]): ParsedConstraint
   const out: ParsedConstraint[] = [];
   for (const entry of list) {
     const p = normalizeParams(entry.params);
-    switch (normName(entry.functionName)) {
-      case 'constraindistancetopathbetweentwocontrolpoints':
-        out.push({
-          kind: 'pathBetweenCps',
-          path: {
-            startCp: numOr(p.start_control_point_number, 0),
-            endCp: numOr(p.end_control_point_number, 0),
-            travelTime: Math.max(1e-4, numOr(p.travel_time, 1)),
-            minDistance: numOr(p.minimum_distance, 0),
-            maxDistance: numOr(p.maximum_distance, 100),
-            maxDistanceMiddle: numOr(p.maximum_distance_middle, -1),
-            maxDistanceEnd: numOr(p.maximum_distance_end, -1),
-            midPointPosition: numOr(p.mid_point_position, 0.5),
-          },
-        });
-        break;
-      default:
-        break;
+    if (normName(entry.functionName) === 'constraindistancetopathbetweentwocontrolpoints') {
+      out.push({
+        startCp: numOr(p.start_control_point_number, 0),
+        endCp: numOr(p.end_control_point_number, 0),
+        travelTime: Math.max(1e-4, numOr(p.travel_time, 1)),
+        maxDistance: numOr(p.maximum_distance, 100),
+      });
     }
   }
   return out;
@@ -510,22 +427,11 @@ export function parseEmitters(list: UnusualFunctionEntry[]): EmitterConfig[] {
   const out: EmitterConfig[] = [];
   for (const entry of list) {
     const p = normalizeParams(entry.params);
-    const name = normName(entry.functionName);
-    if (name === 'emitcontinuously') {
+    if (normName(entry.functionName) === 'emitcontinuously') {
       out.push({
-        mode: 'continuous',
         rate: Math.max(0, numOr(p.emission_rate, 0)),
         duration: numOr(p.emission_duration, 0),
         startTime: numOr(p.emission_start_time, 0),
-        count: 0,
-      });
-    } else if (name === 'emitinstantaneously') {
-      out.push({
-        mode: 'instant',
-        rate: 0,
-        duration: 0,
-        startTime: numOr(p.emission_start_time, 0),
-        count: Math.max(0, Math.round(numOr(p.num_to_emit, 0))),
       });
     }
   }

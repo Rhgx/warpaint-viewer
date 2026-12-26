@@ -3,9 +3,9 @@
 // null-terminated ASCII line such as "dmx encoding binary 2 format pcf 1". Other encodings use
 // different index widths and string tables, so parsePCF throws on them.
 
+// The other types (2D and 4D vectors, angles, quaternions, matrices) appear in no TF2 particle file.
 const ATTR_TYPE = {
-  ELEMENT: 1, INT: 2, FLOAT: 3, BOOL: 4, STRING: 5, BINARY: 6, TIME: 7, COLOR: 8,
-  VECTOR2: 9, VECTOR3: 10, VECTOR4: 11, QANGLE: 12, QUATERNION: 13, MATRIX: 14,
+  ELEMENT: 1, INT: 2, FLOAT: 3, BOOL: 4, STRING: 5, BINARY: 6, TIME: 7, COLOR: 8, VECTOR3: 10,
 };
 const ARRAY_TYPE_BASE = 14; // array type N (15..28) holds scalar type (N - 14)
 
@@ -13,10 +13,9 @@ export function parsePCF(buf) {
   const headerEnd = buf.indexOf(0);
   if (headerEnd < 0) throw new Error('PCF: no null-terminated header found');
   const header = buf.toString('ascii', 0, headerEnd);
-  const m = header.match(/dmx encoding binary (\d+) format pcf (\d+)/);
+  const m = header.match(/dmx encoding binary (\d+) format pcf \d+/);
   if (!m) throw new Error(`PCF: unrecognized DMX header: ${JSON.stringify(header)}`);
   const encodingVersion = Number(m[1]);
-  const formatVersion = Number(m[2]);
   if (encodingVersion !== 2) {
     throw new Error(`PCF: unsupported DMX binary encoding version ${encodingVersion} (only version 2 is implemented; header was ${JSON.stringify(header)})`);
   }
@@ -56,8 +55,8 @@ export function parsePCF(buf) {
     const type = str(typeIdx);
     const name = readCString();
     need(16);
-    const guid = buf.subarray(p, p + 16).toString('hex'); p += 16;
-    elements[i] = { type, name, guid, attributes: {} };
+    p += 16;
+    elements[i] = { type, name, attributes: {} };
   }
 
   function readScalar(attrType) {
@@ -80,19 +79,9 @@ export function parsePCF(buf) {
       }
       case ATTR_TYPE.TIME: { need(4); const v = buf.readInt32LE(p); p += 4; return v / 10000; }
       case ATTR_TYPE.COLOR: { need(4); const v = [buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]; p += 4; return v; }
-      case ATTR_TYPE.VECTOR2: { need(8); const v = [buf.readFloatLE(p), buf.readFloatLE(p + 4)]; p += 8; return v; }
       case ATTR_TYPE.VECTOR3: { need(12); const v = [buf.readFloatLE(p), buf.readFloatLE(p + 4), buf.readFloatLE(p + 8)]; p += 12; return v; }
-      case ATTR_TYPE.VECTOR4: { need(16); const v = [buf.readFloatLE(p), buf.readFloatLE(p + 4), buf.readFloatLE(p + 8), buf.readFloatLE(p + 12)]; p += 16; return v; }
-      case ATTR_TYPE.QANGLE: { need(12); const v = [buf.readFloatLE(p), buf.readFloatLE(p + 4), buf.readFloatLE(p + 8)]; p += 12; return v; }
-      case ATTR_TYPE.QUATERNION: { need(16); const v = [buf.readFloatLE(p), buf.readFloatLE(p + 4), buf.readFloatLE(p + 8), buf.readFloatLE(p + 12)]; p += 16; return v; }
-      case ATTR_TYPE.MATRIX: {
-        need(64);
-        const v = new Array(16);
-        for (let i = 0; i < 16; i++) { v[i] = buf.readFloatLE(p); p += 4; }
-        return v;
-      }
       default:
-        throw new Error(`PCF: unknown attribute type ${attrType} at offset ${p}`);
+        throw new Error(`PCF: unsupported attribute type ${attrType} at offset ${p}`);
     }
   }
 
@@ -131,5 +120,5 @@ export function parsePCF(buf) {
     }
   }
 
-  return { encodingVersion, formatVersion, strings, elements, root: elements[0] };
+  return { elements };
 }
