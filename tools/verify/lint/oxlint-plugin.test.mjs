@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, test } from 'vitest';
 
@@ -162,10 +162,9 @@ beforeAll(() => {
     // oxlint exits 1 when it reports errors, so the exit status is not the signal here.
     const report = JSON.parse(run.stdout);
     for (const diagnostic of report.diagnostics) {
-      const rel = (isAbsolute(diagnostic.filename) ? relative(dir, diagnostic.filename) : diagnostic.filename).replaceAll('\\', '/');
-      const suite = rel.split('/')[0];
-      const bucket = results.get(suite);
-      if (!bucket) continue;
+      // oxlint reports paths relative to its cwd.
+      const rel = diagnostic.filename.replaceAll('\\', '/');
+      const bucket = results.get(rel.split('/')[0]);
       const name = basename(rel);
       bucket.set(name, [...(bucket.get(name) ?? []), diagnostic.message]);
     }
@@ -174,12 +173,11 @@ beforeAll(() => {
   }
 });
 
-const messagesFor = (suite) => results.get(suite);
 const flaggedNames = (messages) => [...messages.keys()].sort();
 
 describe('warpaint/no-low-value-comments', () => {
-  test('flags dividers, restated names, long blocks, commented-out code, JSDoc types and empty tags', () => {
-    const messages = messagesFor('comments');
+  test('flags low-value comments, but not why-notes, directives, linked TODOs, licenses or @public tags', () => {
+    const messages = results.get('comments');
     assert.deepEqual(flaggedNames(messages), [
       'commented-out.ts',
       'divider.ts',
@@ -199,33 +197,18 @@ describe('warpaint/no-low-value-comments', () => {
     assert.match(messages.get('todo-unlinked.ts')[0], /Link the issue/u);
     assert.match(messages.get('test-step.ts')[0], /test step label/u);
   });
-
-  test('keeps why-notes, directives, linked TODOs, license headers and @public tags', () => {
-    const messages = messagesFor('comments');
-    for (const name of [
-      'six-lines.ts',
-      'one-line.ts',
-      'directive.ts',
-      'todo-linked.ts',
-      'license.ts',
-      'public-tag.ts',
-      'jsdoc-type.mjs',
-    ]) {
-      assert.equal(messages.has(name), false, `${name} should not be flagged`);
-    }
-  });
 });
 
 describe('warpaint/no-raw-class-values', () => {
   test('flags raw colours and font sizes in class strings, and leaves theme values and plain data alone', () => {
-    const messages = messagesFor('raw');
+    const messages = results.get('raw');
     assert.deepEqual(flaggedNames(messages), ['hex.ts', 'rgb.ts', 'size.ts', 'template.ts']);
   });
 });
 
 describe('warpaint/no-dashes', () => {
-  test('flags em and en dashes in comments, string literals, template text and JSX text', () => {
-    const messages = messagesFor('dashes');
+  test('flags em and en dashes in comments, string literals, template text and JSX text, and leaves hyphens alone', () => {
+    const messages = results.get('dashes');
     assert.deepEqual(flaggedNames(messages), [
       'em-comment.ts',
       'em-string.ts',
@@ -234,31 +217,20 @@ describe('warpaint/no-dashes', () => {
     ]);
     assert.match(messages.get('en-jsx.tsx')[0], /No em or en dashes/u);
   });
-
-  test('leaves hyphens and other punctuation alone', () => {
-    assert.equal(messagesFor('dashes').has('plain-hyphen.ts'), false);
-  });
 });
 
 describe('warpaint/newline-after-imports', () => {
-  test('flags code or a comment that starts on the line directly after the imports', () => {
-    const messages = messagesFor('newline');
+  test('flags code or a comment that starts on the line directly after the imports, and passes files with a blank line, no imports or only imports', () => {
+    const messages = results.get('newline');
     assert.deepEqual(flaggedNames(messages), ['comment-after-imports.ts', 'const-after-imports.ts']);
     assert.match(messages.get('const-after-imports.ts')[0], /blank line after the imports/u);
     assert.match(messages.get('comment-after-imports.ts')[0], /blank line after the imports/u);
   });
-
-  test('leaves files with a blank line, no imports, or only imports alone', () => {
-    const messages = messagesFor('newline');
-    assert.equal(messages.has('blank-after-imports.ts'), false);
-    assert.equal(messages.has('no-imports.ts'), false);
-    assert.equal(messages.has('imports-only.ts'), false);
-  });
 });
 
 describe('warpaint/import-groups', () => {
-  test('flags a missing blank line and a package import after a local one in files with 10 or more imports', () => {
-    const messages = messagesFor('groups');
+  test('flags mixed or unseparated groups, but not in files under 10 imports or with one blank line between groups', () => {
+    const messages = results.get('groups');
     assert.deepEqual(flaggedNames(messages), [
       'comment-no-blank.ts',
       'missing-blank.ts',
@@ -267,12 +239,5 @@ describe('warpaint/import-groups', () => {
     assert.match(messages.get('missing-blank.ts')[0], /one blank line/u);
     assert.match(messages.get('comment-no-blank.ts')[0], /one blank line/u);
     assert.match(messages.get('package-after-local.ts')[0], /Put package imports before local imports/u);
-  });
-
-  test('passes files under 10 imports, one blank line between groups, and a comment with a blank line', () => {
-    const messages = messagesFor('groups');
-    for (const name of ['ten-imports.ts', 'nine-imports.ts', 'comment-between.ts']) {
-      assert.equal(messages.has(name), false, `${name} should not be flagged`);
-    }
   });
 });

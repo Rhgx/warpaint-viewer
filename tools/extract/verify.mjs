@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export function verifyExtraction({ publicDataPath, manifestPaintkits, allTextureRefs, skipped, log = console.log }) {
+export function verifyExtraction({ publicDataPath, allTextureRefs, skipped, log = console.log }) {
   log('\n===== VERIFICATION =====');
   let missingTextures = 0;
   for (const ref of allTextureRefs) {
     if (!fs.existsSync(path.join(publicDataPath, ref))) missingTextures++;
   }
-  log(`textures referenced: ${allTextureRefs.size}, missing PNG on disk: ${missingTextures}`);
+  log(`textures referenced: ${allTextureRefs.size}, missing on disk: ${missingTextures}`);
 
   const recipesRoot = path.join(publicDataPath, 'recipes');
   let recipeBundles = 0;
@@ -29,16 +29,7 @@ export function verifyExtraction({ publicDataPath, manifestPaintkits, allTexture
     }
   }
   log(`recipe bundles on disk: ${recipeBundles}, variants: ${variantCount}, broken texture refs: ${brokenRefs}`);
-
-  const picks = [
-    manifestPaintkits.find((paintkit) => paintkit.weapons.length === 1),
-    manifestPaintkits.find((paintkit) => paintkit.hasTeamTextures && paintkit.weapons.length > 10),
-    manifestPaintkits.find((paintkit) => paintkit.name && /sticker|decal|autumn/i.test(paintkit.name))
-      || manifestPaintkits[0],
-  ].filter(Boolean);
-  for (const paintkit of picks) {
-    log(`  spot-check kit ${paintkit.id} "${paintkit.name}" weapons=${paintkit.weapons.length} team=${paintkit.hasTeamTextures} perWear=${paintkit.perWear}`);
-  }
+  if (brokenRefs) process.exitCode = 1;
 
   log(`skipped weapon/kit resolutions: ${skipped.length}`);
   if (skipped.length) {

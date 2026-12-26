@@ -86,7 +86,9 @@ const noLowValueComments = {
     const { sourceCode } = context;
     const isTypeScript = TS_FILE_PATTERN.test(context.filename);
 
-    // Consecutive `//` lines at one indent read as one comment.
+    const isTrailing = ({ loc: { start } }) => sourceCode.lines[start.line - 1].slice(0, start.column).trim() !== '';
+
+    // Consecutive `//` lines at one indent read as one comment; one after code belongs to its own line.
     const groups = [];
     for (const comment of sourceCode.getAllComments()) {
       const group = groups.at(-1);
@@ -95,7 +97,8 @@ const noLowValueComments = {
         comment.type === 'Line' &&
         previous?.type === 'Line' &&
         previous.loc.end.line === comment.loc.start.line - 1 &&
-        previous.loc.start.column === comment.loc.start.column;
+        previous.loc.start.column === comment.loc.start.column &&
+        !isTrailing(comment);
       if (continues) {
         group.comments.push(comment);
         group.lines.push(...commentLines(comment));
@@ -139,7 +142,7 @@ const noLowValueComments = {
       if (isLine && lines.every((line) => COMMENTED_CODE_PATTERN.test(line))) {
         return 'Delete commented-out code; git keeps the history.';
       }
-      if (restatesNextName(comments.at(-1).loc.end.line, lines)) {
+      if (!isTrailing(comments[0]) && restatesNextName(comments.at(-1).loc.end.line, lines)) {
         return 'Drop the comment; it only repeats the name below it. Say why, or say nothing.';
       }
       if (lines.length > MAX_COMMENT_LINES && !LICENSE_PATTERN.test(text)) {
@@ -163,7 +166,6 @@ const noLowValueComments = {
   },
 };
 
-// Strings and JSX text are copy that users or agents read; comments are checked too.
 const noRawClassValues = {
   meta: {
     type: 'suggestion',
@@ -262,8 +264,6 @@ const newlineAfterImports = {
 
 // Short import blocks read fine unsorted; long ones need package and local modules kept apart.
 const IMPORT_GROUP_MIN_COUNT = 10;
-const LOCAL_SPECIFIER_PATTERN = /^\.\.?\//u;
-const PACKAGE_SPECIFIER_PATTERN = /^[^./]/u;
 
 const importGroups = {
   meta: {
@@ -289,19 +289,18 @@ const importGroups = {
       Program(program) {
         const imports = program.body.filter((statement) => statement.type === 'ImportDeclaration');
         if (imports.length < IMPORT_GROUP_MIN_COUNT) return;
-        const isLocal = (node) => LOCAL_SPECIFIER_PATTERN.test(node.source.value);
-        const isPackage = (node) => PACKAGE_SPECIFIER_PATTERN.test(node.source.value);
+        const isLocal = (node) => node.source.value.startsWith('.');
         const firstLocal = imports.find(isLocal);
         if (firstLocal === undefined) return;
 
         for (const node of imports) {
-          if (isPackage(node) && node.range[0] > firstLocal.range[0]) {
+          if (!isLocal(node) && node.range[0] > firstLocal.range[0]) {
             context.report({ node, message: 'Put package imports before local imports.' });
           }
         }
 
         const lastPackage = imports
-          .filter((node) => isPackage(node) && node.range[0] < firstLocal.range[0])
+          .filter((node) => !isLocal(node) && node.range[0] < firstLocal.range[0])
           .at(-1);
         if (lastPackage === undefined || hasBlankLineBetween(lastPackage, firstLocal)) return;
         context.report({

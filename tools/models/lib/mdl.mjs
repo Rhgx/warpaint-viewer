@@ -12,7 +12,6 @@ export function parseMDL(path) {
   const b = fs.readFileSync(path);
   const id = b.toString('ascii', 0, 4);
   if (id !== 'IDST') throw new Error(`${path}: not an MDL (id=${id})`);
-  const version = b.readInt32LE(4);
   const checksum = b.readInt32LE(8);
   const name = readCStr(b, 12);
   const hullMin = [b.readFloatLE(0x68), b.readFloatLE(0x6c), b.readFloatLE(0x70)];
@@ -25,8 +24,6 @@ export function parseMDL(path) {
 
   const numtextures = b.readInt32LE(0xcc);
   const textureindex = b.readInt32LE(0xd0);
-  const numcdtextures = b.readInt32LE(0xd4);
-  const cdtextureindex = b.readInt32LE(0xd8);
 
   const numskinref = b.readInt32LE(0xdc);
   const numskinfamilies = b.readInt32LE(0xe0);
@@ -45,12 +42,6 @@ export function parseMDL(path) {
     textures.push(readCStr(b, base + sz));
   }
 
-  const cdtextures = [];
-  for (let i = 0; i < numcdtextures; i++) {
-    const p = b.readInt32LE(cdtextureindex + i * 4);
-    cdtextures.push(readCStr(b, p));
-  }
-
   const skins = [];
   for (let f = 0; f < numskinfamilies; f++) {
     const row = [];
@@ -65,22 +56,10 @@ export function parseMDL(path) {
     const base = boneindex + i * 216;
     const sz = b.readInt32LE(base);
     const bname = readCStr(b, base + sz);
-    const parent = b.readInt32LE(base + 4);
-    const pos = [
-      b.readFloatLE(base + 32),
-      b.readFloatLE(base + 36),
-      b.readFloatLE(base + 40),
-    ];
-    const quat = [
-      b.readFloatLE(base + 44),
-      b.readFloatLE(base + 48),
-      b.readFloatLE(base + 52),
-      b.readFloatLE(base + 56),
-    ];
     // poseToBone matrix3x4 at offset 96 (world->bone, i.e. inverse bind)
     const poseToBone = [];
     for (let k = 0; k < 12; k++) poseToBone.push(b.readFloatLE(base + 96 + k * 4));
-    bones.push({ index: i, name: bname, parent, pos, quat, poseToBone });
+    bones.push({ name: bname, poseToBone });
   }
 
   // First hitbox set, the active one for TF2 weapon models.
@@ -102,15 +81,11 @@ export function parseMDL(path) {
   const bodyparts = [];
   for (let i = 0; i < numbodyparts; i++) {
     const base = bodypartindex + i * 16;
-    const sz = b.readInt32LE(base);
-    const bpName = readCStr(b, base + sz);
     const nummodels = b.readInt32LE(base + 4);
-    const bpBaseVal = b.readInt32LE(base + 8);
     const modelindex = b.readInt32LE(base + 12);
     const models = [];
     for (let m = 0; m < nummodels; m++) {
       const mbase = base + modelindex + m * 148;
-      const mname = readCStr(b, mbase);
       const nummeshes = b.readInt32LE(mbase + 72);
       const meshindex = b.readInt32LE(mbase + 76);
       const numvertices = b.readInt32LE(mbase + 80);
@@ -119,22 +94,12 @@ export function parseMDL(path) {
       for (let e = 0; e < nummeshes; e++) {
         const mesh = mbase + meshindex + e * 116;
         const material = b.readInt32LE(mesh);
-        const meshNumVerts = b.readInt32LE(mesh + 8);
         const vertexoffset = b.readInt32LE(mesh + 12); // vertex offset within model
-        const lod0verts = b.readInt32LE(mesh + 52); // numLODVertexes[0]
-        meshes.push({ index: e, material, numvertices: meshNumVerts, vertexoffset, lod0verts });
+        meshes.push({ material, vertexoffset });
       }
-      models.push({
-        index: m,
-        name: mname,
-        nummeshes,
-        numvertices,
-        vertexindex,
-        vertexStart: vertexindex / 48,
-        meshes,
-      });
+      models.push({ numvertices, vertexStart: vertexindex / 48, meshes });
     }
-    bodyparts.push({ index: i, name: bpName, base: bpBaseVal, nummodels, models });
+    bodyparts.push({ models });
   }
 
   // mstudioattachment_t: name, flags, localbone, local[12], unused[8].
@@ -143,17 +108,14 @@ export function parseMDL(path) {
     const base = localattachmentindex + i * 92;
     const sz = b.readInt32LE(base);
     const aname = readCStr(b, base + sz);
-    const flags = b.readUInt32LE(base + 4);
     const localbone = b.readInt32LE(base + 8);
     const local = [];
     for (let k = 0; k < 12; k++) local.push(b.readFloatLE(base + 12 + k * 4));
-    attachments.push({ index: i, name: aname, flags, localbone, local });
+    attachments.push({ name: aname, localbone, local });
   }
 
   return {
-    path, version, checksum, name,
-    textures, cdtextures, skins,
-    numskinref, numskinfamilies,
+    checksum, name, textures, skins,
     bones, bodyparts, attachments, hitboxes, hullMin, hullMax,
   };
 }
@@ -215,12 +177,7 @@ export function rootFrameTransforms(mdl) {
   return { pos, nrm };
 }
 
-// mesh.material indexes the skin ref column; skins[family][col] gives the texture index.
-export function resolveMaterialName(mdl, meshMaterial, skinFamily = 0) {
-  let texIndex = meshMaterial;
-  if (mdl.skins.length > skinFamily && meshMaterial < mdl.numskinref) {
-    texIndex = mdl.skins[skinFamily][meshMaterial];
-  }
-  const tex = mdl.textures[texIndex] ?? mdl.textures[meshMaterial] ?? `material_${meshMaterial}`;
-  return tex.replace(/\\/g, '/');
+// mesh.material indexes the skin ref column; skins[family][col] gives the texture index. Skin family 0 only.
+export function resolveMaterialName(mdl, meshMaterial) {
+  return mdl.textures[mdl.skins[0][meshMaterial]].replace(/\\/g, '/');
 }

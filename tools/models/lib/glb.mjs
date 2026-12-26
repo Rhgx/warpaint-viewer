@@ -19,7 +19,6 @@ export function readGLB(buf) {
 const COMPONENT = {
   FLOAT: 5126,
   UNSIGNED_INT: 5125,
-  UNSIGNED_SHORT: 5123,
 };
 const TARGET = { ARRAY_BUFFER: 34962, ELEMENT_ARRAY_BUFFER: 34963 };
 
@@ -34,30 +33,20 @@ export function buildGLB({ primitives, materials, meta }) {
   const bufferViews = [];
   const accessors = [];
 
-  function pushView(typedArray, target) {
-    const buf = Buffer.from(
-      typedArray.buffer,
-      typedArray.byteOffset,
-      typedArray.byteLength,
-    );
-    const byteOffset = binLength;
-    bin.push({ data: buf, byteOffset });
-    const view = {
-      buffer: 0,
-      byteOffset,
-      byteLength: buf.byteLength,
-    };
-    if (target) view.target = target;
-    bufferViews.push(view);
-    binLength = align4(binLength + buf.byteLength);
-    return bufferViews.length - 1;
+  // Returns the index of the new accessor.
+  function pushAccessor(typedArray, target, fields) {
+    const data = Buffer.from(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
+    bin.push({ data, byteOffset: binLength });
+    bufferViews.push({ buffer: 0, byteOffset: binLength, byteLength: data.byteLength, target });
+    binLength = align4(binLength + data.byteLength);
+    accessors.push({ bufferView: bufferViews.length - 1, ...fields });
+    return accessors.length - 1;
   }
 
   const gltfPrimitives = [];
   for (const p of primitives) {
     const count = p.positions.length / 3;
 
-    // POSITION accessor with min/max
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (let i = 0; i < p.positions.length; i += 3) {
@@ -67,43 +56,20 @@ export function buildGLB({ primitives, materials, meta }) {
       if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
     }
 
-    const posView = pushView(p.positions, TARGET.ARRAY_BUFFER);
-    accessors.push({
-      bufferView: posView,
+    const posAcc = pushAccessor(p.positions, TARGET.ARRAY_BUFFER, {
       componentType: COMPONENT.FLOAT,
       count,
       type: 'VEC3',
       min: [minX, minY, minZ],
       max: [maxX, maxY, maxZ],
     });
-    const posAcc = accessors.length - 1;
-
-    const nrmView = pushView(p.normals, TARGET.ARRAY_BUFFER);
-    accessors.push({
-      bufferView: nrmView,
-      componentType: COMPONENT.FLOAT,
-      count,
-      type: 'VEC3',
-    });
-    const nrmAcc = accessors.length - 1;
-
-    const uvView = pushView(p.uvs, TARGET.ARRAY_BUFFER);
-    accessors.push({
-      bufferView: uvView,
-      componentType: COMPONENT.FLOAT,
-      count,
-      type: 'VEC2',
-    });
-    const uvAcc = accessors.length - 1;
-
-    const idxView = pushView(p.indices, TARGET.ELEMENT_ARRAY_BUFFER);
-    accessors.push({
-      bufferView: idxView,
+    const nrmAcc = pushAccessor(p.normals, TARGET.ARRAY_BUFFER, { componentType: COMPONENT.FLOAT, count, type: 'VEC3' });
+    const uvAcc = pushAccessor(p.uvs, TARGET.ARRAY_BUFFER, { componentType: COMPONENT.FLOAT, count, type: 'VEC2' });
+    const idxAcc = pushAccessor(p.indices, TARGET.ELEMENT_ARRAY_BUFFER, {
       componentType: COMPONENT.UNSIGNED_INT,
       count: p.indices.length,
       type: 'SCALAR',
     });
-    const idxAcc = accessors.length - 1;
 
     gltfPrimitives.push({
       attributes: { POSITION: posAcc, NORMAL: nrmAcc, TEXCOORD_0: uvAcc },
@@ -120,32 +86,25 @@ export function buildGLB({ primitives, materials, meta }) {
     },
     scene: 0,
     scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0, name: meta?.name || 'model' }],
-    meshes: [{ primitives: gltfPrimitives, name: meta?.name || 'model' }],
+    nodes: [{ mesh: 0, name: meta.name }],
+    meshes: [{ primitives: gltfPrimitives, name: meta.name, extras: meta.extras }],
     materials: materials.map((m) => ({ name: m.name })),
     accessors,
     bufferViews,
     buffers: [{ byteLength: binLength }],
   };
-  if (meta?.extras) gltf.meshes[0].extras = meta.extras;
 
-  // Assemble BIN chunk
   const binChunk = Buffer.alloc(binLength);
   for (const b of bin) b.data.copy(binChunk, b.byteOffset);
 
-  // JSON chunk
-  let jsonStr = JSON.stringify(gltf);
-  const jsonBuf = Buffer.from(jsonStr, 'utf8');
+  const jsonBuf = Buffer.from(JSON.stringify(gltf), 'utf8');
   const jsonPadded = Buffer.alloc(align4(jsonBuf.length), 0x20); // pad with spaces
   jsonBuf.copy(jsonPadded);
-
-  const binPadded = Buffer.alloc(align4(binChunk.length), 0x00);
-  binChunk.copy(binPadded);
 
   const header = Buffer.alloc(12);
   header.write('glTF', 0, 'ascii');
   header.writeUInt32LE(2, 4);
-  const totalLength = 12 + 8 + jsonPadded.length + 8 + binPadded.length;
+  const totalLength = 12 + 8 + jsonPadded.length + 8 + binChunk.length;
   header.writeUInt32LE(totalLength, 8);
 
   const jsonHeader = Buffer.alloc(8);
@@ -153,8 +112,8 @@ export function buildGLB({ primitives, materials, meta }) {
   jsonHeader.write('JSON', 4, 'ascii');
 
   const binHeader = Buffer.alloc(8);
-  binHeader.writeUInt32LE(binPadded.length, 0);
+  binHeader.writeUInt32LE(binChunk.length, 0);
   binHeader.write('BIN\0', 4, 'ascii');
 
-  return Buffer.concat([header, jsonHeader, jsonPadded, binHeader, binPadded]);
+  return Buffer.concat([header, jsonHeader, jsonPadded, binHeader, binChunk]);
 }

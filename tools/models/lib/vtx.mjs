@@ -2,25 +2,19 @@
 // origMeshVertID per (bodypart, model, mesh), in MDL order.
 import fs from 'node:fs';
 
-const STRIP_IS_TRILIST = 0x01;
 const STRIP_IS_TRISTRIP = 0x02;
 
 // Strip group vertex (Vertex_t), 9 bytes:
 //   0: byte boneWeightIndex[3]; 3: byte numBones; 4: uint16 origMeshVertID; 6: byte boneID[3]
 const SG_VERT_SIZE = 9;
+const SG_SIZE = 25;
+const STRIP_SIZE = 27;
 
 export function parseVTX(path) {
   const b = fs.readFileSync(path);
-  const version = b.readInt32LE(0);
   const checksum = b.readInt32LE(16);
-  const numLODs = b.readInt32LE(20);
   const numBodyParts = b.readInt32LE(28);
   const bodyPartOffset = b.readInt32LE(32);
-
-  // Strip and StripGroup may carry an 8-byte topology extension; detect which layout applies.
-  const extra = detectExtra(b, numBodyParts, bodyPartOffset);
-  const SG_SIZE = extra ? 33 : 25;
-  const STRIP_SIZE = extra ? 35 : 27;
 
   const bodyparts = [];
   for (let bp = 0; bp < numBodyParts; bp++) {
@@ -30,9 +24,7 @@ export function parseVTX(path) {
     const models = [];
     for (let m = 0; m < numModels; m++) {
       const mBase = bpBase + modelOffset + m * 8;
-      const nLods = b.readInt32LE(mBase);
       const lodOffset = b.readInt32LE(mBase + 4);
-      // LOD0 only
       const lodBase = mBase + lodOffset; // lod index 0
       const numMeshes = b.readInt32LE(lodBase);
       const meshOffset = b.readInt32LE(lodBase + 4);
@@ -61,88 +53,21 @@ export function parseVTX(path) {
             const sIndexOffset = b.readInt32LE(stripBase + 4);
             const sFlags = b.readUInt8(stripBase + 18);
 
-            if (sFlags & STRIP_IS_TRISTRIP) {
-              // triangle strip
-              for (let i = 0; i < sNumIndices - 2; i++) {
-                const a = b.readUInt16LE(idxBase + (sIndexOffset + i) * 2);
-                const b1 = b.readUInt16LE(idxBase + (sIndexOffset + i + 1) * 2);
-                const c = b.readUInt16LE(idxBase + (sIndexOffset + i + 2) * 2);
-                if (a === b1 || b1 === c || a === c) continue;
-                if (i & 1) {
-                  triangles.push(origOf(a), origOf(c), origOf(b1));
-                } else {
-                  triangles.push(origOf(a), origOf(b1), origOf(c));
-                }
-              }
-            } else {
-              // trilist (default)
-              for (let i = 0; i + 2 < sNumIndices; i += 3) {
-                const a = b.readUInt16LE(idxBase + (sIndexOffset + i) * 2);
-                const b1 = b.readUInt16LE(idxBase + (sIndexOffset + i + 1) * 2);
-                const c = b.readUInt16LE(idxBase + (sIndexOffset + i + 2) * 2);
-                triangles.push(origOf(a), origOf(b1), origOf(c));
-              }
+            if (sFlags & STRIP_IS_TRISTRIP) throw new Error(`${path}: triangle strips are not supported`);
+            for (let i = 0; i + 2 < sNumIndices; i += 3) {
+              const a = b.readUInt16LE(idxBase + (sIndexOffset + i) * 2);
+              const b1 = b.readUInt16LE(idxBase + (sIndexOffset + i + 1) * 2);
+              const c = b.readUInt16LE(idxBase + (sIndexOffset + i + 2) * 2);
+              triangles.push(origOf(a), origOf(b1), origOf(c));
             }
           }
         }
-        meshes.push({ index: me, triangles });
+        meshes.push({ triangles });
       }
-      models.push({ index: m, numLODs: nLods, meshes });
+      models.push({ meshes });
     }
-    bodyparts.push({ index: bp, models });
+    bodyparts.push({ models });
   }
 
-  return { version, checksum, numLODs, extra, bodyparts };
-}
-
-// Validate strip parsing under a given `extra` assumption; returns true if consistent.
-function validateExtra(b, numBodyParts, bodyPartOffset, extra) {
-  const SG_SIZE = extra ? 33 : 25;
-  const STRIP_SIZE = extra ? 35 : 27;
-  let checked = 0;
-  for (let bp = 0; bp < numBodyParts; bp++) {
-    const bpBase = bodyPartOffset + bp * 8;
-    const numModels = b.readInt32LE(bpBase);
-    const modelOffset = b.readInt32LE(bpBase + 4);
-    for (let m = 0; m < numModels; m++) {
-      const mBase = bpBase + modelOffset + m * 8;
-      const lodOffset = b.readInt32LE(mBase + 4);
-      const lodBase = mBase + lodOffset;
-      const numMeshes = b.readInt32LE(lodBase);
-      const meshOffset = b.readInt32LE(lodBase + 4);
-      for (let me = 0; me < numMeshes; me++) {
-        const meshBase = lodBase + meshOffset + me * 9;
-        const numStripGroups = b.readInt32LE(meshBase);
-        const sgOffset = b.readInt32LE(meshBase + 4);
-        for (let sg = 0; sg < numStripGroups; sg++) {
-          const sgBase = meshBase + sgOffset + sg * SG_SIZE;
-          const numIndices = b.readInt32LE(sgBase + 8);
-          const numStrips = b.readInt32LE(sgBase + 16);
-          const stripOffset = b.readInt32LE(sgBase + 20);
-          if (numStrips <= 0 || numStrips > 100000) return false;
-          let sumIdx = 0;
-          for (let s = 0; s < numStrips; s++) {
-            const stripBase = sgBase + stripOffset + s * STRIP_SIZE;
-            if (stripBase + STRIP_SIZE > b.length) return false;
-            const sNumIndices = b.readInt32LE(stripBase);
-            const sIndexOffset = b.readInt32LE(stripBase + 4);
-            const sFlags = b.readUInt8(stripBase + 18);
-            if (sNumIndices < 0 || sIndexOffset < 0) return false;
-            if (sIndexOffset + sNumIndices > numIndices) return false;
-            if ((sFlags & (STRIP_IS_TRILIST | STRIP_IS_TRISTRIP)) === 0) return false;
-            sumIdx += sNumIndices;
-            checked++;
-          }
-          if (sumIdx !== numIndices) return false;
-        }
-      }
-    }
-  }
-  return checked > 0;
-}
-
-// Use the extended layout only if the plain one fails validation and the extended one passes.
-function detectExtra(b, numBodyParts, bodyPartOffset) {
-  return !validateExtra(b, numBodyParts, bodyPartOffset, false)
-    && validateExtra(b, numBodyParts, bodyPartOffset, true);
+  return { checksum, bodyparts };
 }
