@@ -11,7 +11,7 @@ const SNAP_CELLS_ACROSS_VIEW = 16;
  * grid grows with zoom until one cell swallows the sticker.
  */
 export function adaptiveSnapStep(zoom: number): number {
-  const target = 1 / (SNAP_CELLS_ACROSS_VIEW * Math.max(zoom, 0.01));
+  const target = 1 / (SNAP_CELLS_ACROSS_VIEW * zoom);
   let best: number = SNAP_LADDER[0];
   for (const step of SNAP_LADDER) {
     if (Math.abs(Math.log(step / target)) < Math.abs(Math.log(best / target))) best = step;

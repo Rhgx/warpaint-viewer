@@ -2,7 +2,6 @@ import {
   MarkerType,
   type Edge,
   type Node,
-  type XYPosition,
 } from '@xyflow/react';
 import type {
   OperationGraph,
@@ -33,12 +32,10 @@ export interface OperationGraphConnection {
 }
 
 export type OperationGraphEditorChange =
-  | { readonly type: 'move'; readonly nodeId: string; readonly position: XYPosition }
-  | { readonly type: 'arrange'; readonly positions: Readonly<Record<string, XYPosition>> }
   | { readonly type: 'connect'; readonly connection: OperationGraphConnection }
   | { readonly type: 'reconnect'; readonly previous: OperationGraphEdge; readonly connection: OperationGraphConnection }
   | { readonly type: 'disconnect'; readonly edge: OperationGraphEdge }
-  | { readonly type: 'add'; readonly kind: OperationStageKind; readonly position?: XYPosition }
+  | { readonly type: 'add'; readonly kind: OperationStageKind }
   | { readonly type: 'duplicate'; readonly nodeId: string }
   | { readonly type: 'delete'; readonly nodeId: string }
   | { readonly type: 'reorder'; readonly nodeId: string; readonly fromIndex: number; readonly toIndex: number };
@@ -48,35 +45,28 @@ export type OperationGraphExportFormat = 'png' | 'vtf';
 export interface OperationGraphEditorProps {
   readonly graph: OperationGraph;
   readonly selectedNodeId?: string;
-  readonly onSelectNode?: (nodeId: string | null) => void;
-  readonly onGraphChange?: (change: OperationGraphEditorChange) => void;
-  readonly onUpdateParameter?: (
+  /** The stages the last commit added: their draft ids, mapped to the ids they have now. */
+  readonly committedStageIds: ReadonlyMap<string, string>;
+  readonly onSelectNode: (nodeId: string | null) => void;
+  readonly onGraphChange: (change: OperationGraphEditorChange) => void;
+  readonly onUpdateParameter: (
     nodeId: string,
     address: OperationGraphParameterAddress,
     value: OperationGraphParameterValue,
   ) => void;
   /** Every texture the viewer can offer, used by the on-node texture pickers. */
-  readonly textureOptions?: readonly GraphComboboxOption[];
-  /** Variables a parameter can bind to; defaults to the snapshot's, but the workbench passes a merged catalogue. */
-  readonly variables?: readonly GraphVariableOption[];
-  readonly onAddNode?: (kind: OperationStageKind, position?: XYPosition) => void;
-  readonly onDeleteNode?: (nodeId: string) => void;
-  readonly onDuplicateNode?: (nodeId: string) => void;
-  readonly onConnect?: (connection: OperationGraphConnection) => void;
-  readonly onReconnect?: (previous: OperationGraphEdge, connection: OperationGraphConnection) => void;
-  readonly onDisconnect?: (edge: OperationGraphEdge) => void;
-  readonly onReorderInput?: (nodeId: string, fromIndex: number, toIndex: number) => void;
-  readonly onAutoArrange?: () => void;
-  readonly onOpenTextureEditor?: (nodeId: string) => void;
-  readonly onOpenSelectEditor?: (nodeId: string) => void;
-  readonly onOpenStickerEditor?: (nodeId: string) => void;
-  readonly onPreviewNode?: (nodeId: string) => string | undefined;
-  readonly onExportNode?: (nodeId: string, format: OperationGraphExportFormat) => void;
+  readonly textureOptions: readonly GraphComboboxOption[];
+  /** Variables a parameter can bind to. */
+  readonly variables: readonly GraphVariableOption[];
+  readonly onOpenTextureEditor: (nodeId: string) => void;
+  readonly onOpenSelectEditor: (nodeId: string) => void;
+  readonly onOpenStickerEditor: (nodeId: string) => void;
+  readonly onPreviewNode: (nodeId: string) => string | undefined;
+  readonly onExportNode: (nodeId: string, format: OperationGraphExportFormat) => void;
   /** Stock paint names by id, listed under a selected operation template. */
-  readonly paintNames?: ReadonlyMap<number, string>;
-  readonly onSelectKit?: (id: number) => void;
-  readonly readOnly?: boolean;
-  readonly className?: string;
+  readonly paintNames: ReadonlyMap<number, string>;
+  readonly onSelectKit: (id: number) => void;
+  readonly readOnly: boolean;
 }
 
 export interface FlowNodeData extends Record<string, unknown> {
@@ -88,16 +78,14 @@ export interface FlowNodeData extends Record<string, unknown> {
   readonly textureOptions: readonly GraphComboboxOption[];
   readonly previewUrl?: string;
   readonly readOnly: boolean;
-  readonly onSelectNode: (nodeId: string) => void;
-  readonly onGraphChange?: (change: OperationGraphEditorChange) => void;
-  readonly onUpdateParameter?: OperationGraphEditorProps['onUpdateParameter'];
-  readonly onReorderInput?: (nodeId: string, fromIndex: number, toIndex: number) => void;
-  readonly onOpenTextureEditor?: (nodeId: string) => void;
-  readonly onOpenSelectEditor?: (nodeId: string) => void;
-  readonly onOpenStickerEditor?: (nodeId: string) => void;
-  readonly onExportNode?: (nodeId: string, format: OperationGraphExportFormat) => void;
-  readonly paintNames?: ReadonlyMap<number, string>;
-  readonly onSelectKit?: (id: number) => void;
+  readonly onGraphChange: (change: OperationGraphEditorChange) => void;
+  readonly onUpdateParameter: OperationGraphEditorProps['onUpdateParameter'];
+  readonly onOpenTextureEditor: (nodeId: string) => void;
+  readonly onOpenSelectEditor: (nodeId: string) => void;
+  readonly onOpenStickerEditor: (nodeId: string) => void;
+  readonly onExportNode: (nodeId: string, format: OperationGraphExportFormat) => void;
+  readonly paintNames: ReadonlyMap<number, string>;
+  readonly onSelectKit: (id: number) => void;
   readonly emphasis: 'normal' | 'active' | 'related' | 'dimmed';
   /** Undefined while no search is typed. */
   readonly searchMatch?: boolean;
@@ -110,7 +98,6 @@ export const NO_ITEMS: readonly never[] = Object.freeze([]);
 export const TEMPLATE_USAGE_LIMIT = 10;
 
 interface FlowEdgeData extends Record<string, unknown> {
-  readonly portType: OperationPortType;
   readonly sourceLabel: string;
   readonly targetLabel: string;
   /** On the traced path of the selected node, so it animates its direction. */
@@ -124,30 +111,18 @@ interface FlowEdgeData extends Record<string, unknown> {
 export type FlowEdge = Edge<FlowEdgeData, 'operation'>;
 
 export const FIT_VIEW_OPTIONS = Object.freeze({ padding: 0.2 });
-// Arrowheads live in a shared SVG <defs> keyed by literal color, so they
-// cannot read the --graph-type-* tokens the lines use. Keep the two in step.
-const PORT_COLORS = Object.freeze({
-  texture: '#3b82b7',
-  mask: '#8c5aaa',
-  unknown: '#7b858f',
-  none: '#7b858f',
-});
+const arrowMarker = (color: string) => Object.freeze({ type: MarkerType.ArrowClosed, width: 13, height: 13, color });
 export const EDGE_ARROW_MARKERS = Object.freeze({
-  texture: Object.freeze({ type: MarkerType.ArrowClosed, width: 13, height: 13, color: PORT_COLORS.texture }),
-  mask: Object.freeze({ type: MarkerType.ArrowClosed, width: 13, height: 13, color: PORT_COLORS.mask }),
-  unknown: Object.freeze({ type: MarkerType.ArrowClosed, width: 13, height: 13, color: PORT_COLORS.unknown }),
-  none: Object.freeze({ type: MarkerType.ArrowClosed, width: 13, height: 13, color: PORT_COLORS.none }),
-});
-export const DEFAULT_EDGE_OPTIONS = Object.freeze({
-  type: 'operation' as const,
-  markerEnd: EDGE_ARROW_MARKERS.unknown,
+  texture: arrowMarker('var(--graph-type-texture)'),
+  mask: arrowMarker('var(--graph-type-mask)'),
+  unknown: arrowMarker('var(--graph-type-unknown)'),
+  none: arrowMarker('var(--graph-type-unknown)'),
 });
 export const CONNECTION_LINE_STYLE = Object.freeze({ strokeWidth: 2 });
 export const CONNECTION_RADIUS = 26;
 export const RECONNECT_RADIUS = 28;
 export const EDGE_INTERACTION_WIDTH = 26;
 export const EDGE_CORNER_RADIUS = 10;
-export const SELECTED_NODE_Z_INDEX = 900;
 // Mirrors the CSS card width. The height is a guess; only used to centre a new card.
 export const NEW_NODE_SIZE = Object.freeze({ width: 246, height: 132 });
 export const PRO_OPTIONS = Object.freeze({ hideAttribution: true });

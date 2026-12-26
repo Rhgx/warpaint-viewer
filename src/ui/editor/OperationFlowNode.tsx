@@ -44,7 +44,7 @@ import {
 } from './operationGraphTypes';
 
 // Sized by hand: react-flow measures and lays out nodes from their real size, so density here is load-bearing.
-const NODE = 'relative grid w-61.5 cursor-default rounded-md border border-strong bg-panel pl-1 text-text shadow-[0_1px_2px_rgb(0_0_0/12%)] transition-[opacity,border-color,box-shadow] duration-120 focus-ring before:pointer-events-none before:absolute before:-inset-y-px before:-left-px before:z-1 before:w-1.25 before:rounded-l-md before:bg-(--graph-kind) hover:border-(--graph-kind)/55 motion-reduce:transition-none data-locked:bg-[color-mix(in_srgb,var(--panel-2)_45%,var(--panel))] data-selected:border-accent data-selected:shadow-pop data-selected:ring-1 data-selected:ring-accent data-[emphasis=dimmed]:opacity-26 data-[search-match=false]:opacity-32 data-[search-match=true]:data-[emphasis=normal]:border-warn/75 data-search-current:data-[emphasis=normal]:border-warn data-search-current:data-[emphasis=normal]:ring-2 data-search-current:data-[emphasis=normal]:ring-warn';
+const NODE = 'relative grid w-61.5 cursor-default rounded-md border border-strong bg-panel pl-1 text-text shadow-[0_1px_2px_rgb(0_0_0/12%)] transition-[opacity,border-color,box-shadow] duration-120 before:pointer-events-none before:absolute before:-inset-y-px before:-left-px before:z-1 before:w-1.25 before:rounded-l-md before:bg-(--graph-kind) hover:border-(--graph-kind)/55 motion-reduce:transition-none data-locked:bg-[color-mix(in_srgb,var(--panel-2)_45%,var(--panel))] data-selected:border-accent data-selected:shadow-pop data-selected:ring-1 data-selected:ring-accent data-[emphasis=dimmed]:opacity-26 data-[search-match=false]:opacity-32 data-[search-match=true]:data-[emphasis=normal]:border-warn/75 data-search-current:data-[emphasis=normal]:border-warn data-search-current:data-[emphasis=normal]:ring-2 data-search-current:data-[emphasis=normal]:ring-warn';
 const NODE_RULE = 'border-t border-border/70';
 const NOTE = `m-0 ${NODE_RULE} px-2 py-1.5 text-9 leading-[1.4] text-dim`;
 const FIELDS = 'grid cursor-default bg-panel-2/30';
@@ -118,32 +118,21 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
     },
   ] : [];
   const templatePaints = templateUsers
-    .map((id) => ({ id, name: data.paintNames?.get(id) ?? String(id) }))
+    .map((id) => ({ id, name: data.paintNames.get(id) ?? String(id) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const nodeDiagnostics = data.diagnostics;
   // Only errors badge the card; warnings fire on ordinary paints and stay in the list.
   const nodeErrors = nodeDiagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-  const summaries = sourceSummary(node);
+  const summaries = [...sourceSummary(node), ...templateRows];
   const inputPorts = visibleInputPorts(node);
-  const updateParameter = data.onUpdateParameter;
-  const parameters = updateParameter ? editableParametersFor(node) : [];
+  const parameters = editableParametersFor(node);
   const primaryParameters = parameters.filter((entry) => entry.primary);
   const advancedParameters = parameters.filter((entry) => !entry.primary);
   const canReorder = !data.readOnly && (node.kind === 'combine_add' || node.kind === 'combine_multiply' || node.kind === 'output');
   const sourceByInput = new Map(connectedEdges.map((edge) => [edge.inputIndex, nodesById.get(edge.source)?.label ?? edge.source]));
 
   const reorderInput = (fromIndex: number, toIndex: number): void => {
-    if (data.onReorderInput) data.onReorderInput(node.id, fromIndex, toIndex);
-    else data.onGraphChange?.({ type: 'reorder', nodeId: node.id, fromIndex, toIndex });
-  };
-
-  const handleSelect = (): void => data.onSelectNode(node.id);
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      handleSelect();
-    }
+    data.onGraphChange({ type: 'reorder', nodeId: node.id, fromIndex, toIndex });
   };
 
   const renderField = (entry: EditableParameter): React.JSX.Element => (
@@ -151,13 +140,13 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
       key={`${entry.address.field}-${entry.address.index ?? 'direct'}`}
       label={entry.meta.label}
       kind={entry.meta.kind}
-      {...(entry.field ? { field: entry.field } : {})}
-      {...(entry.meta.step !== undefined ? { step: entry.meta.step } : {})}
+      field={entry.field}
+      step={entry.meta.step}
       variables={data.variables}
       textureOptions={data.textureOptions}
       readOnly={data.readOnly}
-      primary={entry.primary ?? false}
-      onChange={(value) => updateParameter?.(node.id, entry.address, value)}
+      primary={entry.primary}
+      onChange={(value) => data.onUpdateParameter(node.id, entry.address, value)}
     />
   );
 
@@ -171,11 +160,6 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
       data-search-current={data.searchCurrent ? '' : undefined}
       data-locked={node.locked ? 'true' : undefined}
       data-selected={selected ? 'true' : undefined}
-      tabIndex={0}
-      role="button"
-      aria-label={`${node.label}, ${nodeKindLabel(node.kind)} node`}
-      onClick={handleSelect}
-      onKeyDown={handleKeyDown}
     >
       {node.kind !== 'output' && (
         <Handle
@@ -208,14 +192,14 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
             <PortRow
               key={port.id}
               port={port}
-              {...(sourceByInput.has(port.index) ? { connectedLabel: sourceByInput.get(port.index) } : {})}
+              connectedLabel={sourceByInput.get(port.index)}
               connectable={!data.readOnly}
             />
           ))}
         </div>
       )}
 
-      {(data.previewUrl || summaries.length > 0 || templateRows.length > 0) && (
+      {(data.previewUrl || summaries.length > 0) && (
         <div className={cn('grid gap-0.75 px-2 pt-1.25 pb-1.5', NODE_RULE)}>
           {data.previewUrl && (
             <img className="block max-h-18.5 w-full rounded-xs border border-border bg-panel-2 object-contain" src={data.previewUrl} alt={`${node.label} preview`} draggable={false} />
@@ -226,12 +210,6 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
               <span className={SUMMARY_VALUE} title={summary.value}>{shortTexturePath(summary.value)}</span>
             </div>
           ))}
-          {templateRows.map((row) => (
-            <div className={SUMMARY_ROW} key={row.label}>
-              <span>{row.label}</span>
-              <span className={SUMMARY_VALUE} title={row.value}>{row.value}</span>
-            </div>
-          ))}
         </div>
       )}
 
@@ -240,22 +218,20 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
           className={cn(FIELDS, 'border-t border-border nodrag nowheel')}
           data-slot="graph-node-fields"
           onClick={(event) => event.stopPropagation()}
-          onPointerDown={(event) => event.stopPropagation()}
-          onWheel={(event) => event.stopPropagation()}
         >
           {primaryParameters.map(renderField)}
         </div>
       )}
 
       {selected && advancedParameters.length > 0 && (
-        <div className="cursor-default border-t border-border nodrag nowheel" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+        <div className="cursor-default border-t border-border nodrag nowheel" onClick={(event) => event.stopPropagation()}>
           <Button
             variant="ghost"
             size="inline"
             className="min-h-6 w-full justify-start gap-1.25 rounded-none px-2 py-0 text-left text-9.5 focus-visible:-outline-offset-2"
             data-slot="graph-disclosure"
             aria-expanded={advancedOpen}
-            onClick={(event) => { event.stopPropagation(); setAdvancedOpen((open) => !open); }}
+            onClick={() => setAdvancedOpen((open) => !open)}
           >
             {advancedOpen ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
             <span className="flex-1">Adjustments and Transform</span>
@@ -271,7 +247,6 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
             <li
               className={cn('flex items-start gap-1', diagnostic.severity === 'warning' ? 'text-warn' : 'text-fail')}
               key={`${diagnostic.code}-${diagnostic.message}`}
-              data-severity={diagnostic.severity}
             >
               {diagnostic.severity === 'warning'
                 ? <AlertTriangle className="mt-px flex-none" size={10} aria-hidden />
@@ -289,12 +264,11 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
         <div
           className={cn(NOTE, 'nodrag')}
           onClick={(event) => event.stopPropagation()}
-          onPointerDown={(event) => event.stopPropagation()}
         >
           {templatePaints.slice(0, TEMPLATE_USAGE_LIMIT).map((paint, index) => (
             <span key={paint.id}>
               {index > 0 && ', '}
-              <Button variant="link" size="inline" className="p-0 font-normal" onClick={() => data.onSelectKit?.(paint.id)}>{paint.name}</Button>
+              <Button variant="link" size="inline" className="p-0 font-normal" onClick={() => data.onSelectKit(paint.id)}>{paint.name}</Button>
             </span>
           ))}
           {templatePaints.length > TEMPLATE_USAGE_LIMIT && (
@@ -307,7 +281,7 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
       )}
 
       {selected && canReorder && connectedEdges.length > 1 && (
-        <div className={cn('grid cursor-default gap-0.75 px-2 py-1.5 nodrag', NODE_RULE)} aria-label="Input Order" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+        <div className={cn('grid cursor-default gap-0.75 px-2 py-1.5 nodrag', NODE_RULE)} aria-label="Input Order" onClick={(event) => event.stopPropagation()}>
           <ControlLabel className="text-9">Input Order</ControlLabel>
           {connectedEdges.map((edge, index) => (
             <div className="flex min-w-0 items-center justify-between gap-1.75 text-9.5 text-dim" key={edge.id}>
@@ -322,30 +296,30 @@ function OperationFlowNodeComponent({ data, selected }: NodeProps<FlowNode>): Re
       )}
 
       <div className={cn('flex min-h-6.5 cursor-default items-center gap-1 px-1.75 py-0.75 nodrag empty:hidden', NODE_RULE)}>
-        {node.kind === 'texture_lookup' && data.onOpenTextureEditor && (
-          <Button variant="ghost" size="inline" className={ACTION} onClick={(event) => { event.stopPropagation(); data.onOpenTextureEditor?.(node.id); }}>
+        {node.kind === 'texture_lookup' && (
+          <Button variant="ghost" size="inline" className={ACTION} onClick={(event) => { event.stopPropagation(); data.onOpenTextureEditor(node.id); }}>
             <SlidersHorizontal size={12} /> Transform
           </Button>
         )}
-        {node.kind === 'select' && data.onOpenSelectEditor && (
-          <Button variant="ghost" size="inline" className={ACTION} onClick={(event) => { event.stopPropagation(); data.onOpenSelectEditor?.(node.id); }}>
+        {node.kind === 'select' && (
+          <Button variant="ghost" size="inline" className={ACTION} onClick={(event) => { event.stopPropagation(); data.onOpenSelectEditor(node.id); }}>
             <ExternalLink size={12} /> Groups
           </Button>
         )}
-        {node.kind === 'apply_sticker' && data.onOpenStickerEditor && (
-          <Button variant="ghost" size="inline" className={ACTION} onClick={(event) => { event.stopPropagation(); data.onOpenStickerEditor?.(node.id); }}>
+        {node.kind === 'apply_sticker' && (
+          <Button variant="ghost" size="inline" className={ACTION} onClick={(event) => { event.stopPropagation(); data.onOpenStickerEditor(node.id); }}>
             <ExternalLink size={12} /> Placement
           </Button>
         )}
-        {data.onExportNode && data.previewUrl && (
-          <details className="group/export relative ml-auto" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+        {data.previewUrl && (
+          <details className="group/export relative ml-auto" onClick={(event) => event.stopPropagation()}>
             <summary className="inline-flex min-h-7 cursor-pointer list-none items-center gap-1 rounded-sm border border-transparent px-1.5 text-9.5 text-accent focus-ring hover:border-border hover:bg-panel-2 group-open/export:border-border group-open/export:bg-panel-2 [&::-webkit-details-marker]:hidden" data-slot="graph-export" title="Download this stage's preview"><Download size={12} /> Export</summary>
             <div className="absolute right-0 bottom-[calc(100%+3px)] z-1100 grid w-43 rounded-md border border-strong bg-panel p-1 shadow-pop">
-              <button type="button" className={EXPORT_ITEM} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); data.onExportNode?.(node.id, 'png'); }}>
+              <button type="button" className={EXPORT_ITEM} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); data.onExportNode(node.id, 'png'); }}>
                 <ImageIcon size={13} aria-hidden />
                 <span className="grid gap-px">PNG Image<small className={EXPORT_DETAIL}>Easy to preview or share</small></span>
               </button>
-              <button type="button" className={EXPORT_ITEM} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); data.onExportNode?.(node.id, 'vtf'); }}>
+              <button type="button" className={EXPORT_ITEM} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); data.onExportNode(node.id, 'vtf'); }}>
                 <Package size={13} aria-hidden />
                 <span className="grid gap-px">VTF Texture<small className={EXPORT_DETAIL}>Ready for Source tools</small></span>
               </button>

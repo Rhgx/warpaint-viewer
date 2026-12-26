@@ -32,11 +32,12 @@ import {
   summarizeOperationGraphDiagnostics,
   validateOperationGraph,
   type OperationGraph,
-  type OperationGraphDiagnostic,
   type OperationGraphEditResult,
   type OperationGraphParameterAddress,
   type OperationGraphParameterValue,
+  type OperationGraphRenderLease,
 } from './index';
+import { committedOperationGraphNodeIds } from './committedNodeIds';
 import {
   boundOperationGraphVariable,
   graphNodeOperationPath,
@@ -54,9 +55,10 @@ import type { StickerEditor } from '../sticker/useStickerEditor';
 /** The graph slice of the workbench editor props. */
 type GraphEditorProps = NonNullable<WorkbenchEditorProps['graph']>;
 
-/** Compares stage paths by value; a missing left path never matches. */
-function samePath(left: readonly string[] | undefined, right: readonly string[]): boolean {
-  return left?.join('\0') === right.join('\0');
+/** Compares stage paths. A lone operation_node may be a bare object, which graph paths index as 0 and discovery paths do not. */
+function samePath(left: readonly string[], right: readonly string[]): boolean {
+  const key = (path: readonly string[]): string => path.join('/').replaceAll('/operation_node/0/', '/operation_node/');
+  return key(left) === key(right);
 }
 
 function downloadBytes(bytes: Uint8Array, fileName: string, mimeType: string): void {
@@ -142,15 +144,21 @@ export function useOperationGraphEditor({
   const [operationGraphDraft, setOperationGraphDraft] = useState<{
     readonly revision: number;
     readonly graph: OperationGraph;
-    readonly diagnostics: readonly OperationGraphDiagnostic[];
   } | null>(null);
   const [operationGraphEditError, setOperationGraphEditError] = useState<string | null>(null);
   const [selectedOperationGraphNodeId, setSelectedOperationGraphNodeId] = useState<string | null>(null);
+  const [committedStageIds, setCommittedStageIds] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [operationGraphPreviewUrls, setOperationGraphPreviewUrls] = useState<Record<string, string>>({});
   const operationGraphPreviewUrlLeasesRef = useRef(new Map<string, { url: string; dispose: () => void }>());
   const operationGraph = operationGraphDraft?.revision === editorRevision
     ? operationGraphDraft.graph
     : committedOperationGraph;
+  // Several authored roots resolve to one synthetic combine that holds them in order.
+  const recipeTree = provenanceRecipe?.tree;
+  const recipeRoots = operationGraph && operationGraph.roots.length > 1
+    && recipeTree?.type === 'combine_multiply' && recipeTree.rootCopy
+    ? recipeTree.nodes
+    : recipeTree;
   /** Bindable variables, nearest scope first: operation overrides and paint-kit declarations. */
   const operationGraphVariables = useMemo<GraphVariableOption[]>(() => {
     const options: GraphVariableOption[] = [];
@@ -223,7 +231,6 @@ export function useOperationGraphEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.manifest.textures, operationGraph, operationGraphVariables, packageGeneration, sourceProvider]);
   useEffect(() => {
-    setOperationGraphDraft(null);
     setOperationGraphEditError(null);
   }, [editableKitId, editorRevision]);
 
@@ -244,26 +251,26 @@ export function useOperationGraphEditor({
     if (!operationGraph) return;
     const result = edit(operationGraph);
     if (!result.ok) {
-      const validation = validateOperationGraph(result.graph);
-      setOperationGraphDraft({ revision: editorRevision, graph: result.graph, diagnostics: validation.diagnostics });
       setOperationGraphEditError(summarizeOperationGraphDiagnostics(result.diagnostics));
       return;
     }
     const validation = validateOperationGraph(result.graph);
     onSuccess?.(result.value);
     if (!validation.valid) {
-      setOperationGraphDraft({ revision: editorRevision, graph: result.graph, diagnostics: validation.diagnostics });
+      setOperationGraphDraft({ revision: editorRevision, graph: result.graph });
       setOperationGraphEditError(summarizeOperationGraphDiagnostics(validation.diagnostics));
       return;
     }
     if (replaceOperationGraph(result.graph)) {
-      setOperationGraphDraft(null);
-      setOperationGraphEditError(null);
+      const nodeIds = committedOperationGraphNodeIds(result.graph);
+      setSelectedOperationGraphNodeId((id) => id && (nodeIds.get(id) ?? null));
+      const added = [...nodeIds].filter(([id]) => !committedOperationGraph?.nodes.some((node) => node.id === id));
+      if (added.length > 0) setCommittedStageIds(new Map(added));
       return;
     }
-    setOperationGraphDraft({ revision: editorRevision, graph: result.graph, diagnostics: validation.diagnostics });
+    setOperationGraphDraft({ revision: editorRevision, graph: result.graph });
     setOperationGraphEditError('The valid operation graph could not be serialized.');
-  }, [editorRevision, operationGraph, replaceOperationGraph]);
+  }, [committedOperationGraph, editorRevision, operationGraph, replaceOperationGraph]);
 
   const updateOperationGraphParameter = useCallback((
     nodeId: string,
@@ -276,20 +283,21 @@ export function useOperationGraphEditor({
       const declaredInOperation = varDefList(operationGraph.operationSnapshot?.header.variables)
         .some((variable) => variable.name === bound);
       if (bound && !declaredInOperation) {
-        if (!setDefinitionVariable(bound, String(value.value))) return;
-        setOperationGraphEditError(null);
+        // The write leaves the operation alone, so an unfinished draft carries over to the revision it makes.
+        if (setDefinitionVariable(bound, String(value.value))) {
+          setOperationGraphDraft((draft) => (
+            draft?.revision === editorRevision ? { ...draft, revision: editorRevision + 1 } : draft
+          ));
+        }
         return;
       }
     }
     applyOperationGraphEdit((graph) => setOperationGraphParameter(graph, { nodeId, address, value }));
-  }, [applyOperationGraphEdit, operationGraph, setDefinitionVariable]);
+  }, [applyOperationGraphEdit, editorRevision, operationGraph, setDefinitionVariable]);
 
   const handleOperationGraphChange = useCallback((change: OperationGraphEditorChange): void => {
     if (!operationGraph) return;
     switch (change.type) {
-      case 'move':
-      case 'arrange':
-        return;
       case 'connect':
         applyOperationGraphEdit((graph) => connectOperationGraph(
           graph,
@@ -323,14 +331,7 @@ export function useOperationGraphEditor({
         );
         return;
       case 'delete':
-        applyOperationGraphEdit(
-          (graph) => deleteOperationGraphSubtree(graph, change.nodeId, { allowInvalid: true }),
-          (value) => {
-            if (value.deletedNodeIds.includes(selectedOperationGraphNodeId ?? '')) {
-              setSelectedOperationGraphNodeId(null);
-            }
-          },
-        );
+        applyOperationGraphEdit((graph) => deleteOperationGraphSubtree(graph, change.nodeId, { allowInvalid: true }));
         return;
       case 'reorder': {
         const order = operationGraphChildren(operationGraph, change.nodeId);
@@ -344,7 +345,7 @@ export function useOperationGraphEditor({
         return;
       }
     }
-  }, [applyOperationGraphEdit, operationGraph, selectedOperationGraphNodeId]);
+  }, [applyOperationGraphEdit, operationGraph]);
   useEffect(() => {
     const previewUrlLeases = operationGraphPreviewUrlLeasesRef.current;
     const disposePreviews = () => {
@@ -353,15 +354,10 @@ export function useOperationGraphEditor({
       setOperationGraphPreviewUrls({});
     };
     disposePreviews();
-    if (!operationGraph || paintSubView !== 'graph' || !provenanceRecipe || !engineReady) return;
+    if (!operationGraph || paintSubView !== 'graph' || !recipeRoots || !engineReady) return;
     const compositor = compositorRef.current;
     if (!compositor) return;
     let cancelled = false;
-    const previewNodes = operationGraph.nodes.filter((node) => (
-      node.kind !== 'output'
-      && node.kind !== 'operation_template'
-      && node.kind !== 'invalid'
-    ));
     const render = async (): Promise<void> => {
       let completedBatch: Record<string, string> = {};
       let completedBatchSize = 0;
@@ -372,21 +368,21 @@ export function useOperationGraphEditor({
         completedBatchSize = 0;
         setOperationGraphPreviewUrls((current) => ({ ...current, ...published }));
       };
-      for (const node of previewNodes) {
-        const result = await composeOperationGraphNode(compositor, {
-          graph: operationGraph,
-          nodeId: node.id,
-          recipeRoots: provenanceRecipe.tree,
-          seed: state.seed,
-          dimensions: { width: 256, height: 256 },
-        } as const);
-        if (cancelled) {
-          if (result.ok) result.render.dispose();
-          return;
-        }
-        if (!result.ok) continue;
+      for (const node of operationGraph.nodes) {
+        if (cancelled) return;
+        let stage: OperationGraphRenderLease | undefined;
         try {
-          const urlLease = await operationGraphPreviewObjectUrl(result.render, { maxDimension: 180 });
+          const result = await composeOperationGraphNode(compositor, {
+            graph: operationGraph,
+            nodeId: node.id,
+            recipeRoots,
+            seed: state.seed,
+            dimensions: { width: 256, height: 256 },
+          });
+          if (!result.ok) continue;
+          stage = result.render;
+          if (cancelled) return;
+          const urlLease = await operationGraphPreviewObjectUrl(stage, { maxDimension: 180 });
           if (cancelled) {
             urlLease.dispose();
             return;
@@ -395,30 +391,31 @@ export function useOperationGraphEditor({
           completedBatch[node.id] = urlLease.url;
           completedBatchSize += 1;
           if (completedBatchSize >= 6) publishBatch();
-        } catch {
-          // Individual unsupported previews do not block the rest of the graph.
+        } catch (cause) {
+          // One failed preview does not block the rest of the graph.
+          if (!cancelled) console.warn(`[warpaint-viewer] could not preview graph stage ${node.id}:`, cause);
         } finally {
-          result.render.dispose();
+          stage?.dispose();
         }
       }
       if (!cancelled) publishBatch();
     };
-    void render().catch(() => undefined);
+    void render();
     return () => {
       cancelled = true;
       disposePreviews();
     };
-  }, [compositorRef, editorRevision, engineReady, operationGraph, paintSubView, state.seed, provenanceRecipe]);
+  }, [compositorRef, editorRevision, engineReady, operationGraph, paintSubView, recipeRoots, state.seed]);
 
-  const exportOperationGraphNode = useCallback(async (
+  const exportOperationGraphNode = async (
     nodeId: string,
     format: OperationGraphExportFormat,
   ): Promise<void> => {
-    if (!operationGraph || !provenanceRecipe || !compositorRef.current) return;
+    if (!operationGraph || !recipeRoots || !compositorRef.current) return;
     const result = await composeOperationGraphNode(compositorRef.current, {
       graph: operationGraph,
       nodeId,
-      recipeRoots: provenanceRecipe.tree,
+      recipeRoots,
       seed: state.seed,
       dimensions: { width: 1024, height: 1024 },
     });
@@ -460,7 +457,20 @@ export function useOperationGraphEditor({
     } finally {
       render.dispose();
     }
-  }, [compositorRef, data?.manifest.wearNames, operationGraph, selectedKit?.name, state.seed, state.team, state.wearIndex, state.weaponKey, provenanceRecipe]);
+  };
+
+  const openSelector = (targetIndex: number, view: 'parts' | 'transform'): void => {
+    const groupTarget = groupDiscovery?.targets[targetIndex];
+    const selectorIndex = groupTarget
+      ? editableGroupTargets.findIndex((target) => target.sourceKey === groupTarget.sourceKey)
+      : -1;
+    if (selectorIndex < 0) return;
+    setWeaponBaseLayerActive(false);
+    setActiveEditorSelector(selectorIndex);
+    setPaintSubView(view);
+    setEditorTool('paint');
+  };
+
   const openOperationTextureNode = (nodeId: string): void => {
     const node = operationGraph ? findOperationGraphNode(operationGraph, nodeId) : undefined;
     if (!node || node.kind !== 'texture_lookup') return;
@@ -474,32 +484,12 @@ export function useOperationGraphEditor({
     const targetIndex = transformDiscovery?.targets.findIndex((target) => (
       target !== null && samePath(target.target.stagePath, stagePath)
     )) ?? -1;
-    if (targetIndex < 0 || !groupDiscovery) return;
-    const groupTarget = groupDiscovery.targets[targetIndex];
-    const selectorIndex = groupTarget
-      ? editableGroupTargets.findIndex((target) => target.sourceKey === groupTarget.sourceKey)
-      : -1;
-    if (selectorIndex < 0) return;
-    setWeaponBaseLayerActive(false);
-    setActiveEditorSelector(selectorIndex);
-    setPaintSubView('transform');
-    setEditorTool('paint');
+    openSelector(targetIndex, 'transform');
   };
 
   const openOperationSelectNode = (nodeId: string): void => {
-    const node = operationGraph ? findOperationGraphNode(operationGraph, nodeId) : undefined;
-    if (!node || node.kind !== 'select' || !groupDiscovery) return;
-    const selectNodes = operationGraph?.nodes.filter((candidate) => candidate.kind === 'select') ?? [];
-    const operationIndex = selectNodes.findIndex((candidate) => candidate.id === node.id);
-    const groupTarget = operationIndex >= 0 ? groupDiscovery.targets[operationIndex] : undefined;
-    const selectorIndex = groupTarget
-      ? editableGroupTargets.findIndex((target) => target.sourceKey === groupTarget.sourceKey)
-      : -1;
-    if (selectorIndex < 0) return;
-    setWeaponBaseLayerActive(false);
-    setActiveEditorSelector(selectorIndex);
-    setPaintSubView('parts');
-    setEditorTool('paint');
+    const selectNodes = operationGraph?.nodes.filter((node) => node.kind === 'select') ?? [];
+    openSelector(selectNodes.findIndex((node) => node.id === nodeId), 'parts');
   };
 
   const openOperationStickerNode = (nodeId: string): void => {
@@ -515,7 +505,9 @@ export function useOperationGraphEditor({
 
   const graphEditorProps: GraphEditorProps | undefined = operationGraph ? {
     graph: operationGraph,
-    selectedNodeId: selectedOperationGraphNodeId ?? undefined,
+    // Deleting a stage or undoing its edit can leave a selection that names no node.
+    selectedNodeId: operationGraph.nodes.find((node) => node.id === selectedOperationGraphNodeId)?.id,
+    committedStageIds,
     onSelectNode: setSelectedOperationGraphNodeId,
     onGraphChange: handleOperationGraphChange,
     onUpdateParameter: updateOperationGraphParameter,

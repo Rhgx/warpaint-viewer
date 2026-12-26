@@ -38,13 +38,13 @@ import {
   type OperationGraphEdge,
   type OperationStageKind,
 } from '../../editor/graph';
-import type { GraphVariableOption } from './operationGraphFieldValues';
 import { OperationFlowEdge } from './OperationFlowEdge';
 import { NodeKindIcon, OperationFlowNode } from './OperationFlowNode';
 import {
   canonicalDimension,
   connectionIsValid,
   flowConnectionFromReactFlow,
+  nodeKindLabel,
   portTypeClass,
   portTypeLabel,
   sameFlowNodeData,
@@ -54,16 +54,13 @@ import {
 import {
   CONNECTION_LINE_STYLE,
   CONNECTION_RADIUS,
-  DEFAULT_EDGE_OPTIONS,
   EDGE_ARROW_MARKERS,
-  EDGE_INTERACTION_WIDTH,
   FIT_VIEW_OPTIONS,
   LAYOUT_OPTIONS,
   NEW_NODE_SIZE,
   NO_ITEMS,
   PRO_OPTIONS,
   RECONNECT_RADIUS,
-  SELECTED_NODE_Z_INDEX,
   STAGE_OPTIONS,
   TRACE_OPTIONS,
   type FlowEdge,
@@ -98,27 +95,16 @@ const FOCUS_AFTER_SELECT_MS = 120;
 const FOCUS_MAX_ZOOM = 1.3;
 const GRAPH_MIN_ZOOM = 0.08;
 
-function graphNodeForId(nodes: readonly FlowNode[], nodeId: string | undefined): FlowNode | undefined {
-  return nodeId ? nodes.find((node) => node.id === nodeId) : undefined;
-}
-
 function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Element {
   const {
     graph,
-    selectedNodeId,
+    selectedNodeId: activeNodeId,
+    committedStageIds,
     onSelectNode,
     onGraphChange,
     onUpdateParameter,
     textureOptions,
-    variables: suppliedVariables,
-    onAddNode,
-    onDeleteNode,
-    onDuplicateNode,
-    onConnect,
-    onReconnect,
-    onDisconnect,
-    onReorderInput,
-    onAutoArrange,
+    variables,
     onOpenTextureEditor,
     onOpenSelectEditor,
     onOpenStickerEditor,
@@ -126,11 +112,10 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     onExportNode,
     paintNames,
     onSelectKit,
-    readOnly = false,
+    readOnly,
   } = props;
   const { fitView, screenToFlowPosition, setViewport } = useReactFlow<FlowNode, FlowEdge>();
   const updateNodeInternals = useUpdateNodeInternals();
-  const [localSelectedNodeId, setLocalSelectedNodeId] = useState<string | undefined>(selectedNodeId);
   const [positions, setPositions] = useState<Record<string, XYPosition>>({});
   const [measurements, setMeasurements] = useState<Record<string, { readonly width?: number; readonly height?: number }>>({});
   const pendingMeasurementsRef = useRef<Record<string, { readonly width?: number; readonly height?: number }>>({});
@@ -144,12 +129,12 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
   const canvasRef = useRef<HTMLDivElement>(null);
   const flowWrapperRef = useRef<HTMLDivElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
-  const nodeIdsRef = useRef<string[]>([]);
+  // The edge being moved must not count as occupying the input it leaves.
+  const reconnectingEdgeIdRef = useRef<string | undefined>(undefined);
   const flowNodesRef = useRef<FlowNode[]>([]);
   // Spot for the stage the toolbar is adding; consumed when that stage arrives.
   const placementRef = useRef<XYPosition | null>(null);
   const knownNodeIdsRef = useRef<ReadonlySet<string>>(new Set());
-  const activeNodeId = selectedNodeId ?? localSelectedNodeId;
   const selectedEdge = selectedEdgeId
     ? graph.edges.find((edge) => edge.id === selectedEdgeId)
     : undefined;
@@ -169,19 +154,6 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     () => new Map(graph.nodes.map((node) => [node.id, node])),
     [graph.nodes],
   );
-  const authoredVariables = graph.operationSnapshot?.header.variables;
-  const snapshotVariables = useMemo((): GraphVariableOption[] => {
-    if (authoredVariables === undefined) return [];
-    const declared = Array.isArray(authoredVariables) ? authoredVariables : [authoredVariables];
-    return declared
-      .filter((variable) => Boolean(variable.name))
-      .map((variable) => ({
-        name: variable.name,
-        editable: true,
-        ...(variable.value !== undefined ? { value: variable.value } : {}),
-      }));
-  }, [authoredVariables]);
-  const variables = suppliedVariables ?? snapshotVariables;
   const connectedEdgesByTarget = useMemo(() => {
     const map = new Map<string, OperationGraphEdge[]>();
     for (const edge of graph.edges) {
@@ -232,12 +204,6 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     return new Set([...upstream, ...downstream]);
   }, [activeNodeId, graph, traceMode]);
 
-  const [syncedSelectedNodeId, setSyncedSelectedNodeId] = useState(selectedNodeId);
-  if (syncedSelectedNodeId !== selectedNodeId) {
-    setSyncedSelectedNodeId(selectedNodeId);
-    setLocalSelectedNodeId(selectedNodeId);
-  }
-
   useEffect(() => () => {
     if (measurementFrameRef.current !== null) cancelAnimationFrame(measurementFrameRef.current);
   }, []);
@@ -247,7 +213,7 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     if (!element) return;
     // The panel mounts before the drawer opens, so the first measurement can be zero-size.
     // Re-measuring on every resize recovers from that first frame.
-    const observer = new ResizeObserver(() => updateNodeInternals(nodeIdsRef.current));
+    const observer = new ResizeObserver(() => updateNodeInternals(flowNodesRef.current.map((node) => node.id)));
     observer.observe(element);
     return () => observer.disconnect();
   }, [updateNodeInternals]);
@@ -255,13 +221,15 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
   useEffect(() => {
     if (!addMenuOpen) return;
     const onPointerDown = (event: PointerEvent): void => {
-      // `Node` here is React Flow's node type, so name the DOM one explicitly.
       const target = event.target;
-      if (target instanceof globalThis.Node && addMenuRef.current?.contains(target)) return;
+      if (target instanceof Node && addMenuRef.current?.contains(target)) return;
       setAddMenuOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setAddMenuOpen(false);
+      if (event.key !== 'Escape') return;
+      // Escape should close only the menu, not also the workbench.
+      event.preventDefault();
+      setAddMenuOpen(false);
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown, true);
@@ -270,6 +238,20 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [addMenuOpen]);
+
+  // A committed stage keeps the spot its card had in the draft.
+  const [syncedStageIds, setSyncedStageIds] = useState(committedStageIds);
+  if (syncedStageIds !== committedStageIds) {
+    setSyncedStageIds(committedStageIds);
+    setPositions((current) => {
+      const next = { ...current };
+      for (const [draftId, id] of committedStageIds) {
+        const position = current[draftId];
+        if (position) next[id] = position;
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     const currentIds = new Set(graph.nodes.map((node) => node.id));
@@ -296,53 +278,48 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     });
   }, [graph.nodes, layout]);
 
-  const selectNode = useCallback((nodeId: string | null): void => {
-    setLocalSelectedNodeId(nodeId ?? undefined);
-    onSelectNode?.(nodeId);
-  }, [onSelectNode]);
-
-  const focusNode = useCallback((nodeId: string | undefined): void => {
+  const focusNode = (nodeId: string | undefined): void => {
     if (!nodeId) return;
-    const node = graphNodeForId(flowNodesRef.current, nodeId);
+    const node = flowNodesRef.current.find((candidate) => candidate.id === nodeId);
     if (!node) return;
-    selectNode(nodeId);
+    onSelectNode(nodeId);
     // Selecting opens the stage's fields. React Flow's own measure can lag behind that, so the card itself is read, once it has rendered.
     window.setTimeout(() => {
       const card = canvasRef.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`);
-      const current = graphNodeForId(flowNodesRef.current, nodeId);
+      const current = flowNodesRef.current.find((candidate) => candidate.id === nodeId);
       const canvas = flowWrapperRef.current;
       if (!card || !current || !canvas) return;
       // Centred and capped, as a card's menus scale with the zoom. A card too tall for the cap fits at less.
       void setViewport(getViewportForBounds({ ...current.position, width: card.offsetWidth, height: card.offsetHeight }, canvas.clientWidth, canvas.clientHeight, GRAPH_MIN_ZOOM, FOCUS_MAX_ZOOM, 0.55), { duration: 220 });
     }, FOCUS_AFTER_SELECT_MS);
-  }, [selectNode, setViewport]);
+  };
 
-  const focusSearchMatch = useCallback((index: number): void => {
+  const focusSearchMatch = (index: number): void => {
     if (searchMatchIds.length === 0) return;
     const nextIndex = (index + searchMatchIds.length) % searchMatchIds.length;
     setSearchMatchIndex(nextIndex);
     focusNode(searchMatchIds[nextIndex]);
-  }, [focusNode, searchMatchIds]);
+  };
 
-  const stepSearchMatch = useCallback((direction: -1 | 1): void => {
+  const stepSearchMatch = (direction: -1 | 1): void => {
     const selectedMatchIndex = activeNodeId ? searchMatchIds.indexOf(activeNodeId) : -1;
-    focusSearchMatch((selectedMatchIndex >= 0 ? selectedMatchIndex : searchMatchIndex) + direction);
-  }, [activeNodeId, focusSearchMatch, searchMatchIds, searchMatchIndex]);
+    // With no match selected, the one the counter shows has not been visited yet, so Next goes to it.
+    if (selectedMatchIndex < 0 && direction === 1) focusSearchMatch(searchMatchIndex);
+    else focusSearchMatch((selectedMatchIndex >= 0 ? selectedMatchIndex : searchMatchIndex) + direction);
+  };
 
-  const handleAddNode = useCallback((kind: OperationStageKind): void => {
+  const handleAddNode = (kind: OperationStageKind): void => {
     setAddMenuOpen(false);
     const rect = flowWrapperRef.current?.getBoundingClientRect();
     const centre = rect
       ? screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
       : { x: 0, y: 0 };
-    const position: XYPosition = {
+    placementRef.current = {
       x: centre.x - NEW_NODE_SIZE.width / 2,
       y: centre.y - NEW_NODE_SIZE.height / 2,
     };
-    placementRef.current = position;
-    onAddNode?.(kind, position);
-    if (!onAddNode) onGraphChange?.({ type: 'add', kind, position });
-  }, [onAddNode, onGraphChange, screenToFlowPosition]);
+    onGraphChange({ type: 'add', kind });
+  };
 
   const handleNodeChanges = useCallback((changes: NodeChange<FlowNode>[]): void => {
     const changedNodes = applyNodeChanges(changes, flowNodesRef.current);
@@ -384,16 +361,11 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     }
   }, []);
 
-  const handleNodeDragStop = useCallback((_event: MouseEvent | TouchEvent, node: FlowNode): void => {
-    onGraphChange?.({ type: 'move', nodeId: node.id, position: node.position });
-  }, [onGraphChange]);
-
   const disconnectEdge = useCallback((edge: OperationGraphEdge): void => {
     if (readOnly) return;
     setSelectedEdgeId(undefined);
-    if (onDisconnect) onDisconnect(edge);
-    else onGraphChange?.({ type: 'disconnect', edge });
-  }, [onDisconnect, onGraphChange, readOnly]);
+    onGraphChange({ type: 'disconnect', edge });
+  }, [onGraphChange, readOnly]);
 
   const disconnectEdgeById = useCallback((edgeId: string): void => {
     const edge = graph.edges.find((candidate) => candidate.id === edgeId);
@@ -405,87 +377,79 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
     const normalized = flowConnectionFromReactFlow(connection, graph);
     if (!normalized) return;
     setSelectedEdgeId(undefined);
-    if (onConnect) onConnect(normalized);
-    else onGraphChange?.({ type: 'connect', connection: normalized });
-  }, [graph, onConnect, onGraphChange]);
+    onGraphChange({ type: 'connect', connection: normalized });
+  }, [graph, onGraphChange]);
 
   const handleReconnect = useCallback((oldEdge: FlowEdge, connection: Connection): void => {
     if (!connectionIsValid(connection, graph, oldEdge.id)) return;
     const normalized = flowConnectionFromReactFlow(connection, graph);
     const previous = graph.edges.find((edge) => edge.id === oldEdge.id);
     if (!normalized || !previous) return;
+    // Dropped back where it was: no edit, so no undo step.
+    if (normalized.source === previous.source && normalized.target === previous.target && normalized.inputIndex === previous.inputIndex) return;
     setSelectedEdgeId(undefined);
-    if (onReconnect) onReconnect(previous, normalized);
-    else onGraphChange?.({ type: 'reconnect', previous, connection: normalized });
-  }, [graph, onGraphChange, onReconnect]);
+    onGraphChange({ type: 'reconnect', previous, connection: normalized });
+  }, [graph, onGraphChange]);
 
-  const handleEdgesDelete = useCallback((deletedEdges: FlowEdge[]): void => {
-    for (const deleted of deletedEdges) {
-      const edge = graph.edges.find((candidate) => candidate.id === deleted.id);
-      if (!edge) continue;
-      disconnectEdge(edge);
-    }
-  }, [disconnectEdge, graph.edges]);
-
-  const handleNodesDelete = useCallback((deletedNodes: FlowNode[]): void => {
-    for (const deleted of deletedNodes) {
-      const node = graph.nodes.find((candidate) => candidate.id === deleted.id);
-      if (!node || node.kind === 'output' || node.locked) continue;
-      if (onDeleteNode) onDeleteNode(node.id);
-      else onGraphChange?.({ type: 'delete', nodeId: node.id });
-    }
-  }, [graph.nodes, onDeleteNode, onGraphChange]);
-
-  const arrange = useCallback((): void => {
-    const arranged = layoutOperationGraph(graph, { nodeDimensions, ...LAYOUT_OPTIONS });
-    const next: Record<string, XYPosition> = {};
-    for (const [id, position] of Object.entries(arranged)) next[id] = { x: position.x, y: position.y };
-    setPositions(next);
-    onAutoArrange?.();
-    onGraphChange?.({ type: 'arrange', positions: next });
+  const arrange = (): void => {
+    setPositions(layout);
     void fitView({ padding: 0.2, duration: 250 });
-  }, [fitView, graph, nodeDimensions, onAutoArrange, onGraphChange]);
+  };
 
-  const handleDelete = useCallback((): void => {
+  const handleDelete = (): void => {
     if (readOnly) return;
     if (activeNodeId) {
       const node = graph.nodes.find((candidate) => candidate.id === activeNodeId);
       if (node && node.kind !== 'output' && !node.locked) {
-        onDeleteNode?.(activeNodeId);
-        if (!onDeleteNode) onGraphChange?.({ type: 'delete', nodeId: activeNodeId });
+        onGraphChange({ type: 'delete', nodeId: activeNodeId });
         return;
       }
     }
     if (selectedEdge) disconnectEdge(selectedEdge);
-  }, [activeNodeId, disconnectEdge, graph.nodes, onDeleteNode, onGraphChange, readOnly, selectedEdge]);
+  };
 
-  const handleDuplicate = useCallback((): void => {
+  const handleDuplicate = (): void => {
     if (readOnly || !activeNodeId) return;
     const node = graph.nodes.find((candidate) => candidate.id === activeNodeId);
     if (!node || node.kind === 'output' || node.locked) return;
-    onDuplicateNode?.(activeNodeId);
-    if (!onDuplicateNode) onGraphChange?.({ type: 'duplicate', nodeId: activeNodeId });
-  }, [activeNodeId, graph.nodes, onDuplicateNode, onGraphChange, readOnly]);
+    onGraphChange({ type: 'duplicate', nodeId: activeNodeId });
+  };
+
+  const selectNode = (nodeId: string): void => {
+    setSelectedEdgeId(undefined);
+    onSelectNode(nodeId);
+  };
+
+  const selectEdge = (edgeId: string): void => {
+    onSelectNode(null);
+    setSelectedEdgeId(edgeId);
+  };
 
   const handleCanvasKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     const target = event.target as HTMLElement;
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.tagName === 'BUTTON' || target.isContentEditable) {
       if (event.key === 'Enter' && target.dataset.slot === 'graph-search-input' && searchMatchIds.length > 0) {
         event.preventDefault();
-        const selectedMatchIndex = activeNodeId ? searchMatchIds.indexOf(activeNodeId) : -1;
-        focusSearchMatch(selectedMatchIndex >= 0 ? selectedMatchIndex + 1 : searchMatchIndex);
+        stepSearchMatch(1);
       }
       return;
     }
-    if (event.key === 'Delete' || event.key === 'Backspace') {
+    // React Flow keeps its own selection for these keys, which this controlled canvas does not read.
+    const focusedId = target.matches('.react-flow__node, .react-flow__edge') ? target.dataset.id : undefined;
+    if (focusedId && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      if (target.matches('.react-flow__edge')) selectEdge(focusedId);
+      else selectNode(focusedId);
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
       handleDelete();
+    } else if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLocaleLowerCase() !== 'd') return;
+      event.preventDefault();
+      handleDuplicate();
     } else if (event.key.toLocaleLowerCase() === 'f') {
       event.preventDefault();
       focusNode(activeNodeId);
-    } else if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === 'd') {
-      event.preventDefault();
-      handleDuplicate();
     }
   };
 
@@ -505,16 +469,11 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
       connectedEdges: connectedEdgesByTarget.get(node.id) ?? NO_ITEMS,
       diagnostics: diagnosticsByNode.get(node.id) ?? NO_ITEMS,
       variables,
-      textureOptions: textureOptions ?? NO_ITEMS,
-      ...(onPreviewNode ? (() => {
-        const previewUrl = onPreviewNode(node.id);
-        return previewUrl ? { previewUrl } : {};
-      })() : {}),
+      textureOptions,
+      previewUrl: onPreviewNode(node.id),
       readOnly,
-      onSelectNode: selectNode,
       onGraphChange,
       onUpdateParameter,
-      onReorderInput,
       onOpenTextureEditor,
       onOpenSelectEditor,
       onOpenStickerEditor,
@@ -525,7 +484,7 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
       searchMatch: normalizedQuery ? searchMatches.has(node.id) : undefined,
       searchCurrent: node.id === searchCurrentId,
     };
-  }), [activeNodeId, connectedEdgesByTarget, diagnosticsByNode, graph.nodes, nodesById, normalizedQuery, searchCurrentId, onExportNode, onGraphChange, onOpenSelectEditor, onOpenStickerEditor, onOpenTextureEditor, onPreviewNode, onReorderInput, onSelectKit, onUpdateParameter, paintNames, readOnly, relatedNodes, searchMatches, selectNode, textureOptions, variables]);
+  }), [activeNodeId, connectedEdgesByTarget, diagnosticsByNode, graph.nodes, nodesById, normalizedQuery, searchCurrentId, onExportNode, onGraphChange, onOpenSelectEditor, onOpenStickerEditor, onOpenTextureEditor, onPreviewNode, onSelectKit, onUpdateParameter, paintNames, readOnly, relatedNodes, searchMatches, textureOptions, variables]);
   const [stableNodeData, setStableNodeData] = useState<{ raw: FlowNodeData[]; stable: FlowNodeData[] }>(
     () => ({ raw: [], stable: [] }),
   );
@@ -541,17 +500,15 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
   const flowNodes = useMemo((): FlowNode[] => stableData.map((data): FlowNode => {
     const node = data.graphNode;
     const defaultPosition = layout[node.id] ?? { x: 0, y: 0 };
-    const isActive = data.emphasis === 'active';
     return {
       id: node.id,
       type: 'operation',
       position: positions[node.id] ?? { x: defaultPosition.x, y: defaultPosition.y },
       ...(measurements[node.id] ? { measured: measurements[node.id] } : {}),
       data,
-      selected: isActive,
-      // Selected cards open editors and dropdowns, which must draw over their neighbours.
-      ...(isActive ? { zIndex: SELECTED_NODE_Z_INDEX } : {}),
+      selected: data.emphasis === 'active',
       draggable: !readOnly && node.kind !== 'output',
+      ariaLabel: `${node.label}, ${nodeKindLabel(node.kind)} node`,
     };
   }), [layout, measurements, positions, readOnly, stableData]);
 
@@ -569,9 +526,8 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
       sourceHandle: edge.sourceHandle,
       targetHandle: edge.targetHandle,
       type: 'operation',
-      data: { portType: edge.type, sourceLabel, targetLabel, traced, direct, readOnly, onDisconnect: disconnectEdgeById },
+      data: { sourceLabel, targetLabel, traced, direct, readOnly, onDisconnect: disconnectEdgeById },
       selected,
-      interactionWidth: EDGE_INTERACTION_WIDTH,
       markerEnd: EDGE_ARROW_MARKERS[edge.type],
       ariaLabel: `${sourceLabel} to ${targetLabel}, ${portTypeLabel(edge.type)} connection`,
       className: [
@@ -580,14 +536,12 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
         traced ? 'graph-edge-traced' : '',
         direct ? 'graph-edge-direct' : '',
       ].filter(Boolean).join(' '),
-      animated: false,
     };
   }), [activeNodeId, disconnectEdgeById, graph.edges, nodesById, normalizedQuery, readOnly, relatedNodes, searchMatches, selectedEdgeId]);
 
   useLayoutEffect(() => {
     flowNodesRef.current = flowNodes;
-    nodeIdsRef.current = graph.nodes.map((node) => node.id);
-  }, [flowNodes, graph.nodes]);
+  }, [flowNodes]);
 
   const stageCount = graph.nodes.filter((node) => node.kind !== 'output').length;
   const errorCount = validation.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').length;
@@ -597,7 +551,7 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
       <div className={cn(EDITOR_HEAD, 'bg-panel')} data-slot="graph-toolbar">
         <div className="flex min-w-max items-baseline gap-1.75 @max-[600px]:hidden">
           <strong className={EDITOR_TITLE}>Operation Graph</strong>
-          <span className={cn(EDITOR_NOTE, 'font-normal tabular-nums @max-[800px]:hidden')}>{stageCount} stage{stageCount === 1 ? '' : 's'}</span>
+          <span className={cn(EDITOR_NOTE, '@max-[800px]:hidden')}>{stageCount} stage{stageCount === 1 ? '' : 's'}</span>
           {errorCount > 0 && (
             <span className="inline-flex items-center gap-0.75 self-center text-10 text-fail tabular-nums" title="This draft is not serializable yet">
               <AlertCircle size={12} /> {errorCount}
@@ -693,23 +647,18 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
           onNodesChange={handleNodeChanges}
-          onNodeClick={(_event, node) => { setSelectedEdgeId(undefined); selectNode(node.id); }}
-          onEdgeClick={(_event, edge) => { selectNode(null); setSelectedEdgeId(edge.id); }}
-          onPaneClick={() => { setSelectedEdgeId(undefined); selectNode(null); }}
-          onNodeDragStop={handleNodeDragStop}
+          onNodeClick={(_event, node) => selectNode(node.id)}
+          onEdgeClick={(_event, edge) => selectEdge(edge.id)}
+          onPaneClick={() => { setSelectedEdgeId(undefined); onSelectNode(null); }}
           onConnect={handleConnect}
           onConnectStart={() => { setSelectedEdgeId(undefined); setIsConnecting(true); }}
           onConnectEnd={() => setIsConnecting(false)}
           onReconnect={handleReconnect}
-          onReconnectStart={() => { setSelectedEdgeId(undefined); setIsConnecting(true); }}
-          onReconnectEnd={() => setIsConnecting(false)}
-          onNodesDelete={handleNodesDelete}
-          onEdgesDelete={handleEdgesDelete}
-          isValidConnection={(connection) => connectionIsValid(connection, graph)}
+          onReconnectStart={(_event, edge) => { reconnectingEdgeIdRef.current = edge.id; }}
+          onReconnectEnd={() => { reconnectingEdgeIdRef.current = undefined; }}
+          isValidConnection={(connection) => connectionIsValid(connection, graph, reconnectingEdgeIdRef.current)}
           nodesConnectable={!readOnly}
           nodesDraggable={!readOnly}
-          elementsSelectable
-          edgesFocusable
           edgesReconnectable={!readOnly}
           connectionRadius={CONNECTION_RADIUS}
           reconnectRadius={RECONNECT_RADIUS}
@@ -720,12 +669,11 @@ function OperationGraphCanvas(props: OperationGraphEditorProps): React.JSX.Eleme
           fitViewOptions={FIT_VIEW_OPTIONS}
           minZoom={GRAPH_MIN_ZOOM}
           maxZoom={2.5}
-          defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
           proOptions={PRO_OPTIONS}
         >
-          <Background gap={24} size={1} />
-          <Controls showInteractive={false} position="bottom-left" />
-          <MiniMap position="bottom-right" pannable zoomable maskStrokeWidth={1} />
+          <Background gap={24} />
+          <Controls showInteractive={false} />
+          <MiniMap pannable zoomable maskStrokeWidth={1} />
         </ReactFlow>
       </div>
       <footer className="flex min-h-6 flex-none items-center gap-3 border-t border-border px-3 text-10.5 text-dim">

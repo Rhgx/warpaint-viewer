@@ -94,7 +94,6 @@ export function VisualWarpaintEditorPanel({
 
   const availableParts = Object.entries(groupLabels ?? {})
     .map(([groupId, name]) => ({ groupId: Number(groupId), name }))
-    .filter((part) => Number.isInteger(part.groupId) && part.groupId > 0)
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const boardParts = availableParts.map((part) => {
@@ -174,7 +173,7 @@ export function VisualWarpaintEditorPanel({
       <div className={EDITOR_HEAD}>
         {headerSlot}
         <span className={EDITOR_TITLE}>Parts in {layerLabel}</span>
-        <span className={cn(EDITOR_NOTE, 'font-normal tabular-nums')}>{areaCount} of {availableParts.length}</span>
+        <span className={EDITOR_NOTE}>{areaCount} of {availableParts.length}</span>
         <div className="flex-1" />
         {headerActions}
         {(groupTextureChoices?.length ?? 0) > 1 && (
@@ -220,7 +219,6 @@ export function VisualWarpaintEditorPanel({
           className={cn(EDITOR_BUTTON, 'not-aria-pressed:text-dim')}
           data-slot="editor-layer-map"
           aria-pressed={showLayerMap ?? false}
-          disabled={!onShowLayerMapChange}
           onClick={() => onShowLayerMapChange?.(!(showLayerMap ?? false))}
         >
           <Eye size={13} aria-hidden="true" />
