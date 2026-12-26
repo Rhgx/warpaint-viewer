@@ -9,17 +9,16 @@
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import type { TextureMetadata } from '../data/types';
 import { collectVmtTextureRefs, exportPathFor, formatFor, sanitizePackName, warningsFor } from './plan';
-import { sourceTextureCandidates } from '../source/paths';
+import { sourcePathExtension, sourceTextureCandidates } from '../source/paths';
 import type { ExportCompression, ExportTextureKind } from './plan';
-import { decodeImageExact } from './decodeImage';
-import { encodeVtf, hasTransparency } from './vtfEncode';
+import { decodeImageExact, decodePackageImage } from './decodeImage';
+import { encodeVtf } from './vtfEncode';
 import { writeVpk } from './vpkWrite';
 
 export interface ExportTextureInput {
   /** Viewer texture ref, e.g. "textures/patterns/workshop/mypaint/base.webp". */
   ref: string;
-  /** The replacement image: a Blob, or any URL the browser can fetch. */
-  source: Blob | string;
+  source: Blob;
   kind: ExportTextureKind;
   /** Sampling flags of the file being replaced, so the export keeps them. */
   metadata?: TextureMetadata;
@@ -53,28 +52,9 @@ export interface ExportExtraFile {
   data: Uint8Array;
 }
 
-interface ExportedFile {
-  path: string;
-  bytes: number;
-  format: string;
-  /** The ref this came from, for the panel's file list. */
-  ref?: string;
-}
-
 export interface ExportResult {
   blob: Blob;
   fileName: string;
-  files: ExportedFile[];
-  warnings: string[];
-}
-
-/**
- * Mirrors the encoder's own choice so the file list and README can name the
- * format without the encoder having to report it back.
- */
-function formatLabel(requested: 'auto' | 'bgra8888', pixels: Uint8Array): string {
-  if (requested === 'bgra8888') return 'bgra8888';
-  return hasTransparency(pixels) ? 'dxt5' : 'dxt1';
 }
 
 function describeInstall(options: ExportOptions, packName: string): string {
@@ -98,7 +78,7 @@ function describeInstall(options: ExportOptions, packName: string): string {
 function buildReadme(
   options: ExportOptions,
   packName: string,
-  files: ExportedFile[],
+  files: readonly ExportExtraFile[],
   warnings: string[],
 ): string {
   const lines: string[] = [];
@@ -142,9 +122,7 @@ function buildReadme(
   lines.push(`  ${files.length} file${files.length === 1 ? '' : 's'} total`);
   const byExtension = new Map<string, number>();
   for (const file of files) {
-    const name = file.path.split('/').pop() ?? file.path;
-    const dot = name.lastIndexOf('.');
-    const extension = dot >= 0 ? name.slice(dot + 1).toUpperCase() : 'other';
+    const extension = sourcePathExtension(file.path)?.toUpperCase() ?? 'other';
     byExtension.set(extension, (byExtension.get(extension) ?? 0) + 1);
   }
   const extensionLabels: Record<string, string> = {
@@ -177,35 +155,37 @@ async function encodeTexture(
   input: ExportTextureInput,
   compression: ExportCompression,
   warnings: string[],
-): Promise<{ path: string; data: Uint8Array; format: string }> {
+): Promise<ExportExtraFile> {
   const image = await decodeImageExact(input.source);
-  const path = exportPathFor(input.ref);
   warnings.push(...warningsFor(input.ref, image.width, image.height, input.metadata));
-
-  const original = input.metadata;
-  const requested = formatFor(input.kind, compression);
-  const encoded = encodeVtf({
-    width: image.width,
-    height: image.height,
-    pixels: image.pixels,
-    format: requested,
-    flags: original && {
-      clampS: original.clampS,
-      clampT: original.clampT,
-      pointSample: original.pointSample,
-      trilinear: original.trilinear,
-      anisotropic: original.anisotropic,
-      noMip: original.noMip,
-      noLod: original.noLod,
-    },
+  const data = encodeVtf({
+    ...image,
+    format: formatFor(input.kind, compression),
+    flags: input.metadata,
   });
-  return { path, data: encoded, format: formatLabel(requested, image.pixels) };
+  return { path: exportPathFor(input.ref), data };
 }
 
 /**
- * Copies package textures into the pack byte for byte: no decode and re-encode, so an
- * author's VTF keeps its mip chain, format and flags. A slot the user replaced by hand wins
- * over the package copy, as in the viewer.
+ * The game loads only VTF textures, so a package's other image formats are converted. The
+ * image may be a group map or mask, so its exact values are kept.
+ */
+async function readForPack(
+  path: string,
+  writeAs: string,
+  read: (path: string) => Promise<Uint8Array>,
+  metadata?: TextureMetadata,
+): Promise<Uint8Array> {
+  const data = await read(path);
+  const extension = sourcePathExtension(path);
+  if (!writeAs.endsWith('.vtf') || !extension || extension === 'vtf') return data;
+  return encodeVtf({ ...await decodePackageImage(data, extension), format: 'bgra8888', flags: metadata });
+}
+
+/**
+ * Carries package textures into the pack. A VTF is copied byte for byte, so it keeps the
+ * author's mip chain, format and flags. A slot the user replaced by hand wins over the
+ * package copy, as in the viewer.
  */
 export async function collectPackageFiles(
   entries: readonly {
@@ -213,17 +193,19 @@ export async function collectPackageFiles(
     path: string;
     /** Canonical Source path to emit when fallback matching repaired the layout. */
     writeAs?: string;
+    /** Sampling flags of the file being replaced, for a texture that has to be converted. */
+    metadata?: TextureMetadata;
   }[],
   read: (path: string) => Promise<Uint8Array>,
   skip: ReadonlySet<string>,
 ): Promise<ExportExtraFile[]> {
   const files: ExportExtraFile[] = [];
-  for (const { path, writeAs = path } of entries) {
+  for (const { path, writeAs = path, metadata } of entries) {
     if (skip.has(writeAs)) continue;
     try {
-      files.push({ path: writeAs, data: await read(path) });
+      files.push({ path: writeAs, data: await readForPack(path, writeAs, read, metadata) });
     } catch {
-      // One unreadable entry should not sink the export; the game falls back to its built-in file.
+      // One unreadable entry should not sink the export.
     }
   }
   return files;
@@ -248,9 +230,9 @@ export async function collectMaterialFiles(
     if (taken.has(writeAs)) return null;
     const readFrom = resolve(path);
     if (!readFrom) return null;
-    taken.add(writeAs);
     try {
-      const data = await read(readFrom);
+      const data = await readForPack(readFrom, writeAs, read);
+      taken.add(writeAs);
       files.push({ path: writeAs, data });
       return data;
     } catch {
@@ -277,8 +259,17 @@ export async function collectMaterialFiles(
       continue;
     }
     for (const ref of collectVmtTextureRefs(new TextDecoder().decode(data))) {
-      for (const candidate of sourceTextureCandidates(`materials/${ref}`)) {
-        if (await take(candidate)) break;
+      let writeAs: string;
+      let candidates: string[];
+      try {
+        writeAs = exportPathFor(`materials/${ref}`);
+        candidates = sourceTextureCandidates(`materials/${ref}`);
+      } catch {
+        continue; // Not a path a package can hold, such as one with "..".
+      }
+      if (taken.has(writeAs)) continue;
+      for (const candidate of candidates) {
+        if (await take(candidate, writeAs)) break;
       }
     }
   }
@@ -295,62 +286,32 @@ export async function buildWarpaintExport(
   }
   const packName = sanitizePackName(options.packName);
   const warnings: string[] = [];
-  const files: ExportedFile[] = [];
-  const payload: { path: string; data: Uint8Array }[] = [];
+  const payload: ExportExtraFile[] = [];
   const payloadPaths = new Set<string>();
-  const addPayload = (
-    entry: { path: string; data: Uint8Array },
-    file: ExportedFile,
-  ): void => {
+  const addPayload = (entry: ExportExtraFile): void => {
     // Inputs are added before extras, so a hand-edited texture wins when collectors converge on
     // one Source path. Duplicates would also make the ZIP ambiguous and make writeVpk() throw.
     const identity = entry.path.replace(/\\/g, '/').toLowerCase();
     if (payloadPaths.has(identity)) return;
     payloadPaths.add(identity);
     payload.push(entry);
-    files.push(file);
   };
 
-  for (const input of inputs) {
-    const encoded = await encodeTexture(input, options.compression, warnings);
-    addPayload(
-      { path: encoded.path, data: encoded.data },
-      { path: encoded.path, bytes: encoded.data.length, format: encoded.format, ref: input.ref },
-    );
-  }
-  for (const extra of extras) {
-    addPayload(
-      { path: extra.path, data: extra.data },
-      { path: extra.path, bytes: extra.data.length, format: 'file' },
-    );
-  }
+  for (const input of inputs) addPayload(await encodeTexture(input, options.compression, warnings));
+  for (const extra of extras) addPayload(extra);
 
-  const readme = buildReadme(options, packName, files, warnings);
-
+  const writer = new ZipWriter(new BlobWriter('application/zip'));
+  let readmePath = `${packName}/README.txt`;
   if (options.container === 'vpk') {
     // A README inside a VPK is invisible to most installers, so the VPK ships in a zip beside
     // its instructions.
-    const vpk = writeVpk(payload);
-    const writer = new ZipWriter(new BlobWriter('application/zip'));
-    await writer.add(`${packName}.vpk`, new Uint8ArrayReader(vpk));
-    await writer.add('README.txt', new TextReader(readme));
-    return {
-      blob: await writer.close(),
-      fileName: `${packName}.zip`,
-      files,
-      warnings,
-    };
+    await writer.add(`${packName}.vpk`, new Uint8ArrayReader(writeVpk(payload)));
+    readmePath = 'README.txt';
+  } else {
+    for (const entry of payload) {
+      await writer.add(`${packName}/${entry.path}`, new Uint8ArrayReader(entry.data));
+    }
   }
-
-  const writer = new ZipWriter(new BlobWriter('application/zip'));
-  for (const entry of payload) {
-    await writer.add(`${packName}/${entry.path}`, new Uint8ArrayReader(entry.data));
-  }
-  await writer.add(`${packName}/README.txt`, new TextReader(readme));
-  return {
-    blob: await writer.close(),
-    fileName: `${packName}.zip`,
-    files,
-    warnings,
-  };
+  await writer.add(readmePath, new TextReader(buildReadme(options, packName, payload, warnings)));
+  return { blob: await writer.close(), fileName: `${packName}.zip` };
 }

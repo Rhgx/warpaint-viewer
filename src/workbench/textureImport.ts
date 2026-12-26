@@ -115,7 +115,7 @@ export async function mergeAlpha(
   colorUrl: string,
   alphaUrl: string,
 ): Promise<string> {
-  const color = await decodeImageExact(colorUrl);
+  const color = await decodeImageExact(await (await fetch(colorUrl)).blob());
   const { pixels: mask } = await decodeImageThumbnailExact(alphaUrl, color.width, color.height);
   const png = await processInWorker(
     { kind: 'merge-alpha', color, mask },

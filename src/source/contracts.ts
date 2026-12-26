@@ -4,8 +4,6 @@ export interface SourceEntry {
   path: string;
   /** Uncompressed byte length. */
   size: number;
-  /** Compressed byte length when the container exposes it. */
-  compressedSize?: number;
   /** Unsigned CRC-32 from the container directory, when available. */
   crc32?: number;
 }
@@ -17,7 +15,6 @@ export type SourcePackageFormat = 'zip' | 'vpk';
  * using canonical Source paths, irrespective of the backing archive format.
  */
 export interface SourcePackage {
-  readonly id: string;
   readonly name: string;
   readonly format: SourcePackageFormat;
   readonly entries: ReadonlyMap<string, SourceEntry>;
@@ -63,7 +60,6 @@ export class SourcePackageError extends Error {
   readonly name = 'SourcePackageError';
   readonly code: string;
   readonly path: string | undefined;
-  readonly cause: unknown;
 
   constructor(
     code: string,
@@ -71,10 +67,9 @@ export class SourcePackageError extends Error {
     path?: string,
     cause?: unknown,
   ) {
-    super(message);
+    super(message, { cause });
     this.code = code;
     this.path = path;
-    this.cause = cause;
   }
 }
 

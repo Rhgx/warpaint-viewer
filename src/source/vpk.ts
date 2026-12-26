@@ -6,54 +6,36 @@
 import type { SourceEntry, SourcePackage, SourcePackageOpenResult } from './contracts'
 import { SourcePackageError } from './contracts'
 import { normalizeSourcePath } from './paths'
-import { crc32Chunks } from './crc32'
-export { crc32 } from './crc32'
+import { crc32 } from './crc32'
 import { VpkTreeReader } from './vpkParser'
 
-const VPK_SIGNATURE = 0x55aa1234
-const DIRECTORY_ARCHIVE_INDEX = 0x7fff
+export const VPK_SIGNATURE = 0x55aa1234
+export const DIRECTORY_ARCHIVE_INDEX = 0x7fff
 const VPK_V1_HEADER_SIZE = 12
 const VPK_V2_HEADER_SIZE = 28
 const MEBIBYTE = 1024 * 1024
 const EMPTY_BYTES = new Uint8Array(0)
 
-interface VpkSourcePackageLimits {
-  /** Total bytes across the directory VPK and every selected numbered segment. */
-  maxPackageBytes: number
-  /** Maximum size of any one selected directory or numbered VPK file. */
-  maxFileBytes: number
-  /** Maximum number of VPK files accepted in one multipart selection. */
-  maxFiles: number
-  maxTreeBytes: number
-  maxEntries: number
-  maxPreloadBytesPerEntry: number
-  /** Maximum uncompressed bytes returned by one lazy entry read. */
-  maxEntryBytes: number
-}
-
 /**
  * Source's normal multipart target is roughly 200 MiB per segment, so these
- * defaults allow ordinary texture mods while bounding all browser work.
+ * limits allow ordinary texture mods while bounding all browser work.
  */
-const DEFAULT_VPK_SOURCE_PACKAGE_LIMITS: Readonly<VpkSourcePackageLimits> = {
+const LIMITS = {
+  /** Total bytes across the directory VPK and every selected numbered segment. */
   maxPackageBytes: 512 * MEBIBYTE,
+  /** Maximum size of any one selected directory or numbered VPK file. */
   maxFileBytes: 256 * MEBIBYTE,
+  /** Maximum number of VPK files accepted in one multipart selection. */
   maxFiles: 64,
   maxTreeBytes: 16 * MEBIBYTE,
   maxEntries: 50_000,
   maxPreloadBytesPerEntry: 8 * MEBIBYTE,
+  /** Maximum uncompressed bytes returned by one lazy entry read. */
   maxEntryBytes: 128 * MEBIBYTE,
 }
 
-export type VpkOpenOptions = Partial<VpkSourcePackageLimits>
-
-export interface VpkSourceEntry extends SourceEntry {
+interface VpkRecord extends SourceEntry {
   readonly crc32: number
-  readonly preloadBytes: number
-  readonly archiveIndex: number
-}
-
-interface VpkRecord extends VpkSourceEntry {
   readonly offset: number
   readonly preload: Uint8Array
   readonly dataFile: File
@@ -61,14 +43,11 @@ interface VpkRecord extends VpkSourceEntry {
 }
 
 interface VpkHeader {
-  readonly version: 1 | 2
   readonly treeSize: number
   readonly treeStart: number
   readonly dataStart: number
   readonly embeddedDataSize: number
 }
-
-type Limits = Readonly<VpkSourcePackageLimits>
 
 /** Error codes are stable enough for the UI to turn into helpful diagnostics. */
 type VpkErrorCode =
@@ -91,11 +70,8 @@ type VpkErrorCode =
   | 'vpk-disposed'
 
 class VpkPackageError extends SourcePackageError {
-  readonly missingSegments?: readonly string[]
-
-  constructor(code: VpkErrorCode, message: string, options?: { path?: string; missingSegments?: readonly string[] }) {
-    super(code, message, options?.path)
-    this.missingSegments = options?.missingSegments
+  constructor(code: VpkErrorCode, message: string, path?: string) {
+    super(code, message, path)
   }
 }
 
@@ -104,21 +80,18 @@ class VpkPackageError extends SourcePackageError {
  * The package owns no object URLs, so dispose only makes future reads fail and
  * releases its in-memory index/preload slices.
  */
-export class VpkSourcePackage implements SourcePackage {
+class VpkSourcePackage implements SourcePackage {
   readonly format = 'vpk' as const
-  readonly id: string
   readonly name: string
-  readonly entries: ReadonlyMap<string, VpkSourceEntry>
+  readonly entries: ReadonlyMap<string, SourceEntry>
   /** Always false: VPK entries keep their real Source paths. */
   readonly rootIsMaterials = false
 
   #records: Map<string, VpkRecord>
   #disposed = false
 
-  constructor(name: string, directoryFile: File, records: Map<string, VpkRecord>) {
+  constructor(name: string, records: Map<string, VpkRecord>) {
     this.name = name
-    const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)
-    this.id = `vpk:${directoryFile.name}:${directoryFile.size}:${directoryFile.lastModified}:${random}`
     this.#records = records
     this.entries = records
   }
@@ -138,31 +111,30 @@ export class VpkSourcePackage implements SourcePackage {
     try {
       normalized = normalizeSourcePath(path)
     } catch (error) {
-      throw new VpkPackageError('vpk-path', `Invalid VPK entry path: ${String(error)}`, { path })
+      throw new VpkPackageError('vpk-path', `Invalid VPK entry path: ${String(error)}`, path)
     }
 
     const record = this.#records.get(normalized)
     if (!record) {
-      throw new VpkPackageError('vpk-invalid-input', `VPK does not contain “${normalized}”.`, { path: normalized })
+      throw new VpkPackageError('vpk-invalid-input', `VPK does not contain “${normalized}”.`, normalized)
     }
 
-    const archiveLength = record.size - record.preloadBytes
+    const archiveLength = record.size - record.preload.byteLength
     const archive = archiveLength === 0
       ? EMPTY_BYTES
       : await readFileRange(record.dataFile, record.dataBaseOffset + record.offset, archiveLength, normalized)
     this.#assertActive()
-    const actualCrc32 = crc32Chunks(record.preload, archive)
+    const actualCrc32 = crc32(record.preload, archive)
     if (actualCrc32 !== record.crc32) {
       throw new VpkPackageError(
         'vpk-crc-mismatch',
         `CRC32 mismatch for “${normalized}” (expected ${formatCrc32(record.crc32)}, got ${formatCrc32(actualCrc32)}).`,
-        { path: normalized },
+        normalized,
       )
     }
 
     // Validate before allocating the combined buffer, so corrupt entries cost no second allocation.
-    if (archiveLength > 0) return joinBytes(record.preload, archive)
-    return record.preload.slice()
+    return joinBytes(record.preload, archive)
   }
 
   dispose(): void {
@@ -182,85 +154,50 @@ export class VpkSourcePackage implements SourcePackage {
  * Opens a standalone directory VPK or a complete multipart selection. Selecting
  * a numbered archive without its matching _dir.vpk is rejected before mounting.
  */
-export async function openVpkPackage(files: readonly File[], options: VpkOpenOptions = {}): Promise<VpkSourcePackage> {
-  const limits = resolveLimits(options)
-  const vpkFiles = files.filter((file) => file.name.toLowerCase().endsWith('.vpk'))
-  if (vpkFiles.length === 0) {
-    throw new VpkPackageError('vpk-invalid-input', 'Select at least one .vpk file.')
-  }
-  validateSelectedFiles(vpkFiles, limits)
+export async function openVpkSourcePackage(files: readonly File[]): Promise<SourcePackageOpenResult> {
+  validateSelectedFiles(files)
 
-  const nameIndex = indexFilesByName(vpkFiles)
-  const directoryCandidates = vpkFiles.filter((file) => /_dir\.vpk$/i.test(file.name))
+  const nameIndex = indexFilesByName(files)
+  const directoryCandidates = files.filter((file) => /_dir\.vpk$/i.test(file.name))
   if (directoryCandidates.length > 1) {
     throw new VpkPackageError('vpk-multiple-directories', 'Select exactly one _dir.vpk directory file at a time.')
   }
-  if (directoryCandidates.length === 0 && vpkFiles.length > 1) {
+  if (directoryCandidates.length === 0 && files.length > 1) {
     throw new VpkPackageError('vpk-missing-directory', 'Multipart VPK imports require their matching _dir.vpk file.')
   }
-  if (directoryCandidates.length === 0 && /_\d{3}\.vpk$/i.test(vpkFiles[0].name)) {
+  if (directoryCandidates.length === 0 && /_\d{3}\.vpk$/i.test(files[0].name)) {
     throw new VpkPackageError('vpk-missing-directory', 'This appears to be a numbered VPK archive segment. Select its matching _dir.vpk file as well.')
   }
 
-  const directoryFile = directoryCandidates[0] ?? vpkFiles[0]
+  const directoryFile = directoryCandidates[0] ?? files[0]
   const packageName = packageNameFromDirectoryFile(directoryFile.name)
-  const header = await readVpkHeader(directoryFile, limits)
+  const header = await readVpkHeader(directoryFile)
   const tree = await readFileRange(directoryFile, header.treeStart, header.treeSize, directoryFile.name)
-  const records = parseTree(tree, header, directoryFile, nameIndex, packageName, limits)
+  const records = parseTree(tree, header, directoryFile, nameIndex, packageName)
 
-  return new VpkSourcePackage(packageName, directoryFile, records)
+  // VPK parsing reports no non-fatal diagnostics.
+  return { package: new VpkSourcePackage(packageName, records), diagnostics: [] }
 }
 
-/** VPK parsing reports no non-fatal diagnostics. */
-export async function openVpkSourcePackage(
-  files: readonly File[],
-  options: VpkOpenOptions = {},
-): Promise<SourcePackageOpenResult> {
-  return { package: await openVpkPackage(files, options), diagnostics: [] }
-}
-
-function resolveLimits(options: VpkOpenOptions): Limits {
-  const configured = { ...DEFAULT_VPK_SOURCE_PACKAGE_LIMITS, ...options }
-  return {
-    maxPackageBytes: validateLimit(configured.maxPackageBytes, 'maxPackageBytes'),
-    maxFileBytes: validateLimit(configured.maxFileBytes, 'maxFileBytes'),
-    maxFiles: validateLimit(configured.maxFiles, 'maxFiles'),
-    maxTreeBytes: validateLimit(configured.maxTreeBytes, 'maxTreeBytes'),
-    maxEntries: validateLimit(configured.maxEntries, 'maxEntries'),
-    maxPreloadBytesPerEntry: validateLimit(configured.maxPreloadBytesPerEntry, 'maxPreloadBytesPerEntry'),
-    maxEntryBytes: validateLimit(configured.maxEntryBytes, 'maxEntryBytes'),
-  }
-}
-
-function validateLimit(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new VpkPackageError('vpk-invalid-input', `${name} must be a positive safe integer.`)
-  }
-  return value
-}
-
-function validateSelectedFiles(files: readonly File[], limits: Limits): void {
-  if (files.length > limits.maxFiles) {
-    throw new VpkPackageError('vpk-too-many-files', `VPK imports may contain at most ${limits.maxFiles.toLocaleString()} selected files.`)
+function validateSelectedFiles(files: readonly File[]): void {
+  if (files.length > LIMITS.maxFiles) {
+    throw new VpkPackageError('vpk-too-many-files', `VPK imports may contain at most ${LIMITS.maxFiles.toLocaleString()} selected files.`)
   }
 
   let packageBytes = 0
   for (const file of files) {
-    if (!Number.isSafeInteger(file.size) || file.size < 0) {
-      throw new VpkPackageError('vpk-invalid-input', `“${file.name}” has an invalid file size.`)
-    }
-    if (file.size > limits.maxFileBytes) {
+    if (file.size > LIMITS.maxFileBytes) {
       throw new VpkPackageError(
         'vpk-file-too-large',
-        `“${file.name}” (${formatBytes(file.size)}) exceeds the ${formatBytes(limits.maxFileBytes)} per-file VPK limit.`,
-        { path: file.name },
+        `“${file.name}” (${formatBytes(file.size)}) exceeds the ${formatBytes(LIMITS.maxFileBytes)} per-file VPK limit.`,
+        file.name,
       )
     }
-    packageBytes = checkedAdd(packageBytes, file.size, 'selected VPK package')
-    if (packageBytes > limits.maxPackageBytes) {
+    packageBytes += file.size
+    if (packageBytes > LIMITS.maxPackageBytes) {
       throw new VpkPackageError(
         'vpk-package-too-large',
-        `The selected VPK files exceed the ${formatBytes(limits.maxPackageBytes)} package limit.`,
+        `The selected VPK files exceed the ${formatBytes(LIMITS.maxPackageBytes)} package limit.`,
       )
     }
   }
@@ -278,7 +215,7 @@ function indexFilesByName(files: readonly File[]): ReadonlyMap<string, File> {
   return index
 }
 
-async function readVpkHeader(file: File, limits: Limits): Promise<VpkHeader> {
+async function readVpkHeader(file: File): Promise<VpkHeader> {
   if (file.size < VPK_V1_HEADER_SIZE) {
     throw new VpkPackageError('vpk-truncated-header', `“${file.name}” is too small to be a VPK directory file.`)
   }
@@ -300,21 +237,20 @@ async function readVpkHeader(file: File, limits: Limits): Promise<VpkHeader> {
   }
 
   const treeSize = view.getUint32(8, true)
-  if (treeSize > limits.maxTreeBytes) {
+  if (treeSize > LIMITS.maxTreeBytes) {
     throw new VpkPackageError('vpk-invalid-tree', `The VPK directory tree (${treeSize.toLocaleString()} bytes) exceeds the configured limit.`)
   }
 
   const treeStart = headerSize
-  const dataStart = checkedAdd(treeStart, treeSize, 'directory tree')
+  const dataStart = treeStart + treeSize
   let embeddedDataSize = file.size - dataStart
   if (version === 2) {
     const fileDataSectionSize = view.getUint32(12, true)
     const archiveMd5SectionSize = view.getUint32(16, true)
     const otherMd5SectionSize = view.getUint32(20, true)
     const signatureSectionSize = view.getUint32(24, true)
-    const declaredEnd = checkedAdd(dataStart, fileDataSectionSize, 'VPK file data section')
-    const finalEnd = checkedAdd(checkedAdd(checkedAdd(declaredEnd, archiveMd5SectionSize, 'VPK archive MD5 section'), otherMd5SectionSize, 'VPK other MD5 section'), signatureSectionSize, 'VPK signature section')
-    if (finalEnd > file.size) {
+    const sectionsEnd = dataStart + fileDataSectionSize + archiveMd5SectionSize + otherMd5SectionSize + signatureSectionSize
+    if (sectionsEnd > file.size) {
       throw new VpkPackageError('vpk-invalid-tree', `“${file.name}” declares VPK v2 sections outside the file bounds.`)
     }
     embeddedDataSize = fileDataSectionSize
@@ -323,7 +259,7 @@ async function readVpkHeader(file: File, limits: Limits): Promise<VpkHeader> {
     throw new VpkPackageError('vpk-invalid-tree', `“${file.name}” declares a directory tree outside the file bounds.`)
   }
 
-  return { version, treeSize, treeStart, dataStart, embeddedDataSize }
+  return { treeSize, treeStart, dataStart, embeddedDataSize }
 }
 
 function parseTree(
@@ -332,12 +268,8 @@ function parseTree(
   directoryFile: File,
   fileIndex: ReadonlyMap<string, File>,
   packageName: string,
-  limits: Limits,
 ): Map<string, VpkRecord> {
-  const reader = new VpkTreeReader(
-    tree,
-    (message) => new VpkPackageError('vpk-invalid-tree', message),
-  )
+  const reader = new VpkTreeReader(tree)
   const records = new Map<string, VpkRecord>()
   const missingSegments = new Set<string>()
 
@@ -350,8 +282,8 @@ function parseTree(
       while (true) {
         const filename = reader.string('filename')
         if (filename === '') break
-        if (records.size >= limits.maxEntries) {
-          throw new VpkPackageError('vpk-entry-limit', `The VPK contains more than ${limits.maxEntries.toLocaleString()} entries.`)
+        if (records.size >= LIMITS.maxEntries) {
+          throw new VpkPackageError('vpk-entry-limit', `The VPK contains more than ${LIMITS.maxEntries.toLocaleString()} entries.`)
         }
 
         const crc = reader.uint32('entry CRC32')
@@ -363,11 +295,11 @@ function parseTree(
         if (terminator !== 0xffff) {
           throw new VpkPackageError('vpk-invalid-tree', `VPK entry “${filename}” has an invalid 0x${terminator.toString(16)} terminator.`)
         }
-        if (preloadBytes > limits.maxPreloadBytesPerEntry) {
+        if (preloadBytes > LIMITS.maxPreloadBytesPerEntry) {
           throw new VpkPackageError('vpk-entry-range', `VPK entry “${filename}” preload data exceeds the configured limit.`)
         }
-        const size = checkedAdd(preloadBytes, archiveLength, `VPK entry “${filename}”`)
-        if (size > limits.maxEntryBytes) {
+        const size = preloadBytes + archiveLength
+        if (size > LIMITS.maxEntryBytes) {
           throw new VpkPackageError('vpk-entry-range', `VPK entry “${filename}” (${size.toLocaleString()} bytes) exceeds the configured limit.`)
         }
         const preload = reader.bytes(preloadBytes, `preload data for “${filename}”`)
@@ -399,9 +331,9 @@ function parseTree(
         }
 
         if (records.has(path)) {
-          throw new VpkPackageError('vpk-duplicate-path', `VPK contains duplicate normalized path “${path}”.`, { path })
+          throw new VpkPackageError('vpk-duplicate-path', `VPK contains duplicate normalized path “${path}”.`, path)
         }
-        records.set(path, { path, size, crc32: crc, preloadBytes, archiveIndex, offset, preload, dataFile, dataBaseOffset })
+        records.set(path, { path, size, crc32: crc, offset, preload, dataFile, dataBaseOffset })
       }
     }
   }
@@ -411,7 +343,7 @@ function parseTree(
   }
   if (missingSegments.size > 0) {
     const names = [...missingSegments].sort()
-    throw new VpkPackageError('vpk-missing-segments', `The VPK is missing ${names.length === 1 ? 'archive segment' : 'archive segments'}: ${names.join(', ')}.`, { missingSegments: names })
+    throw new VpkPackageError('vpk-missing-segments', `The VPK is missing ${names.length === 1 ? 'archive segment' : 'archive segments'}: ${names.join(', ')}.`)
   }
   return records
 }
@@ -423,7 +355,7 @@ function buildVpkPath(directory: string, filename: string, extension: string): s
   try {
     return normalizeSourcePath(rawPath)
   } catch (error) {
-    throw new VpkPackageError('vpk-path', `VPK contains unsafe path “${rawPath}”: ${String(error)}`, { path: rawPath })
+    throw new VpkPackageError('vpk-path', `VPK contains unsafe path “${rawPath}”: ${String(error)}`, rawPath)
   }
 }
 
@@ -434,24 +366,16 @@ function packageNameFromDirectoryFile(name: string): string {
 }
 
 function assertRange(offset: number, length: number, fileSize: number, path: string): void {
-  if (checkedAdd(offset, length, `VPK entry “${path}”`) > fileSize) {
-    throw new VpkPackageError('vpk-entry-range', `VPK entry “${path}” points outside its archive file.`, { path })
+  if (offset + length > fileSize) {
+    throw new VpkPackageError('vpk-entry-range', `VPK entry “${path}” points outside its archive file.`, path)
   }
-}
-
-function checkedAdd(left: number, right: number, context: string): number {
-  const sum = left + right
-  if (!Number.isSafeInteger(sum)) {
-    throw new VpkPackageError('vpk-entry-range', `${context} exceeds the maximum safe file range.`)
-  }
-  return sum
 }
 
 async function readFileRange(file: File, offset: number, length: number, path: string): Promise<Uint8Array> {
   assertRange(offset, length, file.size, path)
   const buffer = await file.slice(offset, offset + length).arrayBuffer()
   if (buffer.byteLength !== length) {
-    throw new VpkPackageError('vpk-entry-range', `Could not read the complete requested range for “${path}”.`, { path })
+    throw new VpkPackageError('vpk-entry-range', `Could not read the complete requested range for “${path}”.`, path)
   }
   return new Uint8Array(buffer)
 }
@@ -469,6 +393,5 @@ function formatCrc32(value: number): string {
 }
 
 function formatBytes(value: number): string {
-  if (value < MEBIBYTE) return `${Math.ceil(value / 1024).toLocaleString()} KiB`
   return `${(value / MEBIBYTE).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`
 }

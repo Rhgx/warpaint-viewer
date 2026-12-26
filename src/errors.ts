@@ -32,16 +32,14 @@ export class AppError extends Error {
   readonly technicalDetail: string | undefined;
   readonly path: string | undefined;
   readonly location: SourceDiagnosticLocation | undefined;
-  override readonly cause: unknown;
 
   constructor(code: AppErrorCode, userMessage: string, options: AppErrorOptions = {}) {
-    super(options.technicalDetail ?? userMessage);
+    super(options.technicalDetail ?? userMessage, { cause: options.cause });
     this.code = code;
     this.userMessage = userMessage;
     this.technicalDetail = options.technicalDetail;
     this.path = options.path;
     this.location = options.location;
-    this.cause = options.cause;
   }
 }
 

@@ -58,7 +58,7 @@ interface MipLevel {
   pixels: Uint8Array;
 }
 
-export function hasTransparency(pixels: Uint8Array): boolean {
+function hasTransparency(pixels: Uint8Array): boolean {
   for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 255) return true;
   return false;
 }

@@ -1,6 +1,3 @@
-// Verifies that editor export produces one re-importable ZIP, preserves source
-// files, and replaces the selected kit's JSON fragments in place.
-
 import assert from 'node:assert/strict';
 import { BlobReader, TextWriter, Uint8ArrayWriter, ZipReader } from '@zip.js/zip.js';
 import { test } from 'vitest';
@@ -27,9 +24,8 @@ async function unzip(blob: Blob): Promise<Map<string, string | Uint8Array>> {
   }
 }
 
-function fixturePackage(id: string, name: string, files: ReadonlyMap<string, Uint8Array>): SourcePackage {
+function fixturePackage(name: string, files: ReadonlyMap<string, Uint8Array>): SourcePackage {
   return {
-    id,
     name,
     format: 'zip',
     rootIsMaterials: false,
@@ -65,7 +61,7 @@ function singleOperationBundle(kit: ProtoDefKitMessages): ProtoDefKitBundle {
 const encoder = new TextEncoder();
 
 test('a JSON package export preserves other files and replaces the kit fragments in place', async () => {
-  const sourcePackage = fixturePackage('fixture', 'Fixture.zip', new Map([
+  const sourcePackage = fixturePackage('Fixture.zip', new Map([
     ['materials/patterns/sample.vtf', new Uint8Array([1, 2, 3, 4])],
     ['defs/custom_operation.json', encoder.encode(`${JSON.stringify(original.operation)}
 `)],
@@ -79,6 +75,7 @@ test('a JSON package export preserves other files and replaces the kit fragments
   assert.deepEqual([...exported.replacedPaths].sort(), ['defs/custom_definition.json', 'defs/custom_operation.json']);
   assert.deepEqual(exported.addedPaths, []);
   const files = await unzip(exported.blob);
+  assert.match(String(files.get('defs/custom_operation.json')), /patterns\/edited/);
   assert.deepEqual(files.get('materials/patterns/sample.vtf'), new Uint8Array([1, 2, 3, 4]));
   assert.deepEqual(files.get('readme.txt'), encoder.encode('keep me'));
 });
@@ -87,23 +84,14 @@ test('a package proto_defs container is replaced with the edited kit spliced int
   const { full, fullBytes, options } = shippedProtoDefs();
   const armyGuns = extractKitMessages(full, 435);
   assert.ok(armyGuns, 'Army Guns should exist in the shipped definition container');
-  // Local clone: the shared decoded container must stay untouched.
-  const editedContainerKit = structuredClone(armyGuns);
-  const replaceFirstTexture = (value: unknown): boolean => {
-    if (!value || typeof value !== 'object') return false;
-    if (!Array.isArray(value) && 'texture' in value && value.texture && typeof value.texture === 'object'
-      && 'string' in value.texture && typeof value.texture.string === 'string') {
-      value.texture.string = 'patterns/editor_package_export_probe';
-      return true;
-    }
-    return Object.values(value).some(replaceFirstTexture);
-  };
-  assert.equal(replaceFirstTexture(editedContainerKit.operation), true, 'fixture operation should contain a texture reference');
-  const vpdPackage = fixturePackage('vpd-fixture', 'Container.zip', new Map([
+  const editedKit: ProtoDefKitMessages = JSON.parse(
+    JSON.stringify(armyGuns).replace('patterns/solid_offwhite', 'patterns/editor_package_export_probe'),
+  );
+  const vpdPackage = fixturePackage('Container.zip', new Map([
     ['scripts/protodefs/proto_defs.vpd', fullBytes],
     ['materials/patterns/keep.vtf', new Uint8Array([9, 8, 7])],
   ]));
-  const vpdExport = await exportEditedPackage(singleOperationBundle(editedContainerKit), { package: vpdPackage });
+  const vpdExport = await exportEditedPackage(singleOperationBundle(editedKit), { package: vpdPackage });
   assert.deepEqual(vpdExport.replacedPaths, ['scripts/protodefs/proto_defs.vpd']);
   const vpdOutput = await unzip(vpdExport.blob);
   assert.deepEqual(vpdOutput.get('materials/patterns/keep.vtf'), new Uint8Array([9, 8, 7]));

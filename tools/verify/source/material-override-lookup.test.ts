@@ -6,7 +6,6 @@ import { indexPackageMaterialPaths, packageHasMaterialOverride } from '../../../
 function fixturePackage(paths: readonly string[]): SourcePackage {
   const entries = new Map(paths.map((path) => [path, { path, size: 1 }]));
   return {
-    id: 'materials',
     name: 'materials.zip',
     format: 'zip',
     entries,

@@ -16,7 +16,6 @@ test('a VTF bound by filename keeps its sampling flags', async () => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
   const path = 'materials/foo.vtf';
   const loose: SourcePackage = {
-    id: 'loose',
     name: 'loose.zip',
     format: 'zip',
     entries: new Map([[path, { path, size: 0 }]]),

@@ -5,8 +5,9 @@
  * bytes plus the tree size whatever the version says, so a v1 file extracts shifted and empty.
  */
 
-import { crc32 } from '../source/vpk';
+import { crc32 } from '../source/crc32';
 import { normalizeSourcePath, sourcePathExtension } from '../source/paths';
+import { DIRECTORY_ARCHIVE_INDEX, VPK_SIGNATURE } from '../source/vpk';
 
 export interface VpkFileEntry {
   /** Source-relative path, e.g. "materials/patterns/mypaint/base.vtf". */
@@ -14,16 +15,12 @@ export interface VpkFileEntry {
   data: Uint8Array;
 }
 
-const VPK_SIGNATURE = 0x55aa1234;
 const VPK_VERSION = 2;
 // signature + version + treeSize, then v2's four section sizes.
 const VPK_HEADER_SIZE = 28;
 // Checksum sections are optional and only read by an explicit integrity check, so they are left
 // empty rather than bundling an MD5 implementation.
 const FILE_DATA_SECTION_SIZE_OFFSET = 12;
-// Entries point into the directory file itself, not a numbered _NNN.vpk segment
-// (vpk.ts DIRECTORY_ARCHIVE_INDEX).
-const DIRECTORY_ARCHIVE_INDEX = 0x7fff;
 const ENTRY_TERMINATOR = 0xffff;
 // Written verbatim: vpk.ts maps this exact string to the archive root.
 const ROOT_DIRECTORY = ' ';
@@ -81,7 +78,6 @@ export function writeVpk(files: readonly VpkFileEntry[]): Uint8Array {
 function groupEntries(files: readonly VpkFileEntry[]): ExtensionGroup[] {
   // extension -> directory -> stem -> entry
   const byExtension = new Map<string, Map<string, Map<string, TreeEntry>>>();
-  const seenPaths = new Set<string>();
 
   for (const file of files) {
     let normalized: string;
@@ -90,11 +86,6 @@ function groupEntries(files: readonly VpkFileEntry[]): ExtensionGroup[] {
     } catch (error) {
       throw new Error(`Invalid VPK entry path "${file.path}": ${error instanceof Error ? error.message : String(error)}`);
     }
-
-    if (seenPaths.has(normalized)) {
-      throw new Error(`Duplicate VPK entry path "${normalized}".`);
-    }
-    seenPaths.add(normalized);
 
     // sourcePathExtension() also rejects dotfiles such as "materials/.vtf", which doubles as the
     // empty-name check.
@@ -107,9 +98,6 @@ function groupEntries(files: readonly VpkFileEntry[]): ExtensionGroup[] {
     const filename = slashIndex === -1 ? normalized : normalized.slice(slashIndex + 1);
     const directory = slashIndex === -1 ? ROOT_DIRECTORY : normalized.slice(0, slashIndex);
     const stem = filename.slice(0, filename.length - extension.length - 1);
-    if (!stem) {
-      throw new Error(`VPK entries must have a non-empty file name, got "${normalized}".`);
-    }
 
     let byDirectory = byExtension.get(extension);
     if (!byDirectory) {
@@ -120,6 +108,9 @@ function groupEntries(files: readonly VpkFileEntry[]): ExtensionGroup[] {
     if (!byStem) {
       byStem = new Map();
       byDirectory.set(directory, byStem);
+    }
+    if (byStem.has(stem)) {
+      throw new Error(`Duplicate VPK entry path "${normalized}".`);
     }
     byStem.set(stem, { stem, data: file.data, crc: crc32(file.data) });
   }
@@ -182,6 +173,7 @@ function writeTree(
         writeCString(entry.stem);
         view.setUint32(treeCursor, entry.crc, true); treeCursor += 4;
         view.setUint16(treeCursor, 0, true); treeCursor += 2; // preloadBytes: this writer never preloads
+        // The data is in this file, not a numbered _NNN.vpk segment.
         view.setUint16(treeCursor, DIRECTORY_ARCHIVE_INDEX, true); treeCursor += 2;
         // Relative to dataStart; the reader adds dataBaseOffset (vpk.ts).
         view.setUint32(treeCursor, dataOffset, true); treeCursor += 4;

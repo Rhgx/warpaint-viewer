@@ -1,10 +1,6 @@
 const CRC32_TABLE = buildCrc32Table();
 
-export function crc32(bytes: Uint8Array): number {
-  return crc32Chunks(bytes);
-}
-
-export function crc32Chunks(...chunks: readonly Uint8Array[]): number {
+export function crc32(...chunks: readonly Uint8Array[]): number {
   let value = 0xffffffff;
   for (const bytes of chunks) {
     for (const byte of bytes) value = CRC32_TABLE[(value ^ byte) & 0xff] ^ (value >>> 8);

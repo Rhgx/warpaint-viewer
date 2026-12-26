@@ -11,42 +11,20 @@ import { isSupportedTexturePath, normalizeSourcePath } from './paths';
 
 const MEBIBYTE = 1024 * 1024;
 
-export interface ZipSourcePackageLimits {
+/** Conservative limits for an untrusted browser upload. */
+const LIMITS = {
   /** Limits central-directory work before any entry is decompressed. */
-  maxArchiveBytes: number;
-  maxEntries: number;
-  maxEntryBytes: number;
-  maxTotalExpandedBytes: number;
-  /** Reports unusually dense entries; expanded-byte limits provide the hard bound. */
-  maxCompressionRatio: number;
-}
-
-/** Conservative defaults for an untrusted browser upload. */
-const DEFAULT_ZIP_SOURCE_PACKAGE_LIMITS: Readonly<ZipSourcePackageLimits> = {
   maxArchiveBytes: 512 * MEBIBYTE,
   maxEntries: 10_000,
   maxEntryBytes: 128 * MEBIBYTE,
   maxTotalExpandedBytes: 512 * MEBIBYTE,
+  /** Reports unusually dense entries; expanded-byte limits provide the hard bound. */
   maxCompressionRatio: 200,
 };
 
-interface IndexedZipEntry {
-  source: SourceEntry;
-  zipEntry: FileEntry;
-}
-
-function packageId(file: File): string {
-  const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
-  return `zip:${file.name}:${file.size}:${file.lastModified}:${random}`;
-}
-
-function sourceError(code: string, message: string, path?: string, cause?: unknown): SourcePackageError {
-  return new SourcePackageError(code, message, path, cause);
-}
-
 function ensureFiniteNonNegative(value: number, label: string, path: string): number {
   if (!Number.isFinite(value) || value < 0) {
-    throw sourceError('invalid-entry-size', `${label} is invalid.`, path);
+    throw new SourcePackageError('invalid-entry-size', `${label} is invalid.`, path);
   }
   return value;
 }
@@ -58,54 +36,33 @@ function isHarmlessMetadataPath(path: string): boolean {
 /**
  * Finds the first `materials` directory component in an archive path.
  * A trailing component only counts for an explicit directory entry, so a file
- * that merely happens to be named `materials` is left alone.
+ * that merely happens to be named `materials` is left alone. Returns -1 when there is none.
  */
-function materialsComponentIndex(path: string, isDirectoryEntry: boolean): number | undefined {
+function materialsComponentIndex(path: string, isDirectoryEntry: boolean): number {
   const components = path.split('/');
-  for (let index = 0; index < components.length; index += 1) {
-    if (components[index] !== 'materials') continue;
-    if (index === components.length - 1 && !isDirectoryEntry) continue;
-    return index;
-  }
-  return undefined;
-}
-
-function resolveLimits(configuredLimits: Partial<ZipSourcePackageLimits>): ZipSourcePackageLimits {
-  const limits = { ...DEFAULT_ZIP_SOURCE_PACKAGE_LIMITS, ...configuredLimits };
-  for (const [name, value] of Object.entries(limits)) {
-    if (!Number.isSafeInteger(value) || value <= 0) {
-      throw sourceError('invalid-limit', `${name} must be a positive safe integer.`);
-    }
-  }
-  return limits;
+  return (isDirectoryEntry ? components : components.slice(0, -1)).indexOf('materials');
 }
 
 class ZipSourcePackage implements SourcePackage {
   readonly format = 'zip' as const;
   readonly entries: ReadonlyMap<string, SourceEntry>;
-  readonly id: string;
   readonly name: string;
   readonly rootIsMaterials: boolean;
   #disposed = false;
   private readonly reader: ZipReader<Blob>;
-  private readonly indexedEntries: ReadonlyMap<string, IndexedZipEntry>;
-  private readonly limits: ZipSourcePackageLimits;
+  private readonly zipEntries: ReadonlyMap<string, FileEntry>;
 
   constructor(
-    id: string,
     name: string,
     reader: ZipReader<Blob>,
-    indexedEntries: ReadonlyMap<string, IndexedZipEntry>,
+    zipEntries: ReadonlyMap<string, FileEntry>,
     entries: ReadonlyMap<string, SourceEntry>,
-    limits: ZipSourcePackageLimits,
     rootIsMaterials: boolean,
   ) {
-    this.id = id;
     this.name = name;
     this.reader = reader;
-    this.indexedEntries = indexedEntries;
+    this.zipEntries = zipEntries;
     this.entries = entries;
-    this.limits = limits;
     this.rootIsMaterials = rootIsMaterials;
   }
 
@@ -119,29 +76,29 @@ class ZipSourcePackage implements SourcePackage {
 
   async read(path: string): Promise<Uint8Array> {
     if (this.#disposed) {
-      throw sourceError('package-disposed', 'This Source package has been removed.');
+      throw new SourcePackageError('package-disposed', 'This Source package has been removed.');
     }
     const canonicalPath = normalizeSourcePath(path);
-    const indexed = this.indexedEntries.get(canonicalPath);
-    if (!indexed) {
-      throw sourceError('entry-not-found', 'The requested Source asset is not in this package.', canonicalPath);
+    const zipEntry = this.zipEntries.get(canonicalPath);
+    if (!zipEntry) {
+      throw new SourcePackageError('entry-not-found', 'The requested Source asset is not in this package.', canonicalPath);
     }
 
     try {
-      const bytes = await indexed.zipEntry.getData(new Uint8ArrayWriter(), {
+      const bytes = await zipEntry.getData(new Uint8ArrayWriter(), {
         checkAmbiguity: true,
         checkSignature: true,
       });
       if (this.#disposed) {
-        throw sourceError('package-disposed', 'This Source package was removed while its entry was being read.', canonicalPath);
+        throw new SourcePackageError('package-disposed', 'This Source package was removed while its entry was being read.', canonicalPath);
       }
-      if (bytes.byteLength !== indexed.source.size || bytes.byteLength > this.limits.maxEntryBytes) {
-        throw sourceError('entry-size-mismatch', 'Extracted entry size does not match its validated archive metadata.', canonicalPath);
+      if (bytes.byteLength !== zipEntry.uncompressedSize) {
+        throw new SourcePackageError('entry-size-mismatch', 'Extracted entry size does not match its validated archive metadata.', canonicalPath);
       }
       return bytes;
     } catch (error) {
       if (error instanceof SourcePackageError) throw error;
-      throw sourceError('entry-read-failed', 'Could not read this ZIP entry.', canonicalPath, error);
+      throw new SourcePackageError('entry-read-failed', 'Could not read this ZIP entry.', canonicalPath, error);
     }
   }
 
@@ -156,13 +113,9 @@ class ZipSourcePackage implements SourcePackage {
  * Validates a Source-root ZIP central directory without inflating its files.
  * The returned package keeps the supplied File open and extracts only on read.
  */
-export async function openZipSourcePackage(
-  file: File,
-  configuredLimits: Partial<ZipSourcePackageLimits> = {},
-): Promise<SourcePackageOpenResult> {
-  const limits = resolveLimits(configuredLimits);
-  if (file.size > limits.maxArchiveBytes) {
-    throw sourceError('archive-too-large', `ZIP files may not exceed ${limits.maxArchiveBytes} bytes.`, file.name);
+export async function openZipSourcePackage(file: File): Promise<SourcePackageOpenResult> {
+  if (file.size > LIMITS.maxArchiveBytes) {
+    throw new SourcePackageError('archive-too-large', `ZIP files may not exceed ${LIMITS.maxArchiveBytes} bytes.`, file.name);
   }
 
   const reader = new ZipReader(new BlobReader(file), { strictness: 'strict' });
@@ -172,8 +125,8 @@ export async function openZipSourcePackage(
       strictness: 'strict',
       maxAppendedDataSize: 0,
     });
-    if (entries.length > limits.maxEntries) {
-      throw sourceError('too-many-entries', `ZIP files may contain at most ${limits.maxEntries.toLocaleString()} entries.`, file.name);
+    if (entries.length > LIMITS.maxEntries) {
+      throw new SourcePackageError('too-many-entries', `ZIP files may contain at most ${LIMITS.maxEntries.toLocaleString()} entries.`, file.name);
     }
 
     // Mod ZIPs wrap the Source tree in one or more descriptive folders, and may bundle
@@ -187,18 +140,21 @@ export async function openZipSourcePackage(
     const materialRootPrefixes = new Set<string>();
     for (const { entry, path } of normalizedArchivePaths) {
       const materialIndex = materialsComponentIndex(path, entry.directory);
-      if (materialIndex === undefined) continue;
+      if (materialIndex === -1) continue;
       materialRootPrefixes.add(path.split('/').slice(0, materialIndex).join('/'));
     }
     const hasMaterialsRoot = materialRootPrefixes.size > 0;
     const mergesMaterialRoots = materialRootPrefixes.size > 1;
-    const roots = new Set(normalizedArchivePaths.map(({ path }) => path.split('/')[0]));
-    const onlyRoot = roots.size === 1 ? roots.values().next().value as string | undefined : undefined;
+    // A loose file at the root counts as '', since only a directory can be a wrapper.
+    const roots = new Set(normalizedArchivePaths.map(({ entry, path }) => (
+      entry.directory || path.includes('/') ? path.split('/')[0] : ''
+    )));
+    const onlyRoot = roots.size === 1 ? roots.values().next().value : undefined;
 
     // A single materials/ root is itself the wrapper (empty when materials/ sits at the
     // archive root). Otherwise a shared outer folder is still stripped from non-material
     // files such as readmes.
-    const wrapperRoot: string | undefined = materialRootPrefixes.size === 1
+    const wrapperRoot = materialRootPrefixes.size === 1
       ? materialRootPrefixes.values().next().value || undefined
       : onlyRoot;
 
@@ -208,13 +164,12 @@ export async function openZipSourcePackage(
     const hasAnySupportedTexture = normalizedArchivePaths.some(({ entry, path }) => !entry.directory && isSupportedTexturePath(path));
     const rootIsMaterials = !hasMaterialsRoot && hasAnySupportedTexture;
     if (!hasMaterialsRoot && !rootIsMaterials) {
-      throw sourceError('missing-materials-root', 'ZIP packages must contain materials/ at some depth, or otherwise ship recognizable texture files at their root.', file.name);
+      throw new SourcePackageError('missing-materials-root', 'ZIP packages must contain materials/ at some depth, or otherwise ship recognizable texture files at their root.', file.name);
     }
 
     const diagnostics: SourceDiagnostic[] = [];
     const sourceEntries = new Map<string, SourceEntry>();
-    const indexedEntries = new Map<string, IndexedZipEntry>();
-    const normalizedPaths = new Set<string>();
+    const zipEntries = new Map<string, FileEntry>();
     let totalExpandedBytes = 0;
     let ignoredMetadataEntries = 0;
     let deduplicatedMaterialEntryCount = 0;
@@ -228,7 +183,6 @@ export async function openZipSourcePackage(
         ignoredMetadataEntries += 1;
         continue;
       }
-      if (wrapperRoot && archivePath === wrapperRoot && entry.directory) continue;
       const strippedPath = wrapperRoot && archivePath.startsWith(`${wrapperRoot}/`)
         ? archivePath.slice(wrapperRoot.length + 1)
         : archivePath;
@@ -237,26 +191,26 @@ export async function openZipSourcePackage(
       // discard any variant wrapper and overlay the path from materials/ downward.
       const canonicalPath = rootIsMaterials
         ? `materials/${strippedPath}`
-        : materialIndex === undefined
+        : materialIndex === -1
           ? strippedPath
           : strippedPath.split('/').slice(materialIndex).join('/');
       if (entry.encrypted) {
-        throw sourceError('encrypted-entry', 'Encrypted ZIP entries are not supported.', entry.filename);
+        throw new SourcePackageError('encrypted-entry', 'Encrypted ZIP entries are not supported.', entry.filename);
       }
       // Only files take part in collision detection; overlaid trees repeat directory entries.
       if (entry.directory) continue;
 
       const size = ensureFiniteNonNegative(entry.uncompressedSize, 'Uncompressed entry size', entry.filename);
       const compressedSize = ensureFiniteNonNegative(entry.compressedSize, 'Compressed entry size', entry.filename);
-      if (size > limits.maxEntryBytes) {
-        throw sourceError('entry-too-large', `ZIP entries may not exceed ${limits.maxEntryBytes} bytes when expanded.`, entry.filename);
+      if (size > LIMITS.maxEntryBytes) {
+        throw new SourcePackageError('entry-too-large', `ZIP entries may not exceed ${LIMITS.maxEntryBytes} bytes when expanded.`, entry.filename);
       }
       totalExpandedBytes += size;
-      if (totalExpandedBytes > limits.maxTotalExpandedBytes) {
-        throw sourceError('expanded-size-limit', `ZIP files may not expand beyond ${limits.maxTotalExpandedBytes} bytes.`, file.name);
+      if (totalExpandedBytes > LIMITS.maxTotalExpandedBytes) {
+        throw new SourcePackageError('expanded-size-limit', `ZIP files may not expand beyond ${LIMITS.maxTotalExpandedBytes} bytes.`, file.name);
       }
       const compressionRatio = compressedSize === 0 ? (size === 0 ? 1 : Infinity) : size / compressedSize;
-      if (compressionRatio > limits.maxCompressionRatio) {
+      if (compressionRatio > LIMITS.maxCompressionRatio) {
         highCompressionEntryCount += 1;
         if (compressionRatio > highestCompressionRatio) {
           highestCompressionRatio = compressionRatio;
@@ -266,28 +220,26 @@ export async function openZipSourcePackage(
       const source: SourceEntry = {
         path: canonicalPath,
         size,
-        compressedSize,
         crc32: (entry.crc32 ?? 0) >>> 0,
       };
-      if (normalizedPaths.has(canonicalPath)) {
-        const existing = sourceEntries.get(canonicalPath);
+      const existing = sourceEntries.get(canonicalPath);
+      if (existing) {
         // Variant bundles repeat shared textures in each materials/ tree. Matching size and CRC
         // mean identical bytes, so either copy behaves the same.
         if (
           mergesMaterialRoots &&
           canonicalPath.startsWith('materials/') &&
-          existing?.size === source.size &&
+          existing.size === source.size &&
           existing.crc32 === source.crc32
         ) {
           deduplicatedMaterialEntryCount += 1;
           firstDeduplicatedMaterialPath ??= canonicalPath;
           continue;
         }
-        throw sourceError('duplicate-path', 'ZIP contains conflicting files at the same path after merging its materials/ directories.', canonicalPath);
+        throw new SourcePackageError('duplicate-path', 'ZIP contains conflicting files at the same path after merging its materials/ directories.', canonicalPath);
       }
-      normalizedPaths.add(canonicalPath);
       sourceEntries.set(canonicalPath, source);
-      indexedEntries.set(canonicalPath, { source, zipEntry: entry });
+      zipEntries.set(canonicalPath, entry);
     }
 
     if (wrapperRoot) {
@@ -366,12 +318,10 @@ export async function openZipSourcePackage(
     }
     return {
       package: new ZipSourcePackage(
-        packageId(file),
         file.name,
         reader,
-        indexedEntries,
+        zipEntries,
         sourceEntries,
-        limits,
         rootIsMaterials,
       ),
       diagnostics,
@@ -380,6 +330,6 @@ export async function openZipSourcePackage(
   } catch (error) {
     await reader.close().catch(() => undefined);
     if (error instanceof SourcePackageError) throw error;
-    throw sourceError('invalid-zip', 'Could not read this ZIP archive.', file.name, error);
+    throw new SourcePackageError('invalid-zip', 'Could not read this ZIP archive.', file.name, error);
   }
 }

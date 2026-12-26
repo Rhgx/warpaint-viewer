@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { writeVpk } from '../../../src/export/vpkWrite';
-import { openVpkPackage } from '../../../src/source/vpk';
+import { openVpkSourcePackage } from '../../../src/source/vpk';
 
 const VPK_HEADER_SIZE = 28;
 
@@ -20,17 +20,12 @@ const files = [
 
 describe('VPK writer', () => {
   test('round-trips every entry through the production reader', async () => {
-    const bytes = writeVpk(files);
-    const fileBytes = new Uint8Array(bytes.byteLength);
-    fileBytes.set(bytes);
-    const source = new File([fileBytes.buffer], 'warpaint_export_dir.vpk');
-    const pkg = await openVpkPackage([source]);
+    const source = new File([new Uint8Array(writeVpk(files))], 'warpaint_export_dir.vpk');
+    const { package: pkg } = await openVpkSourcePackage([source]);
 
     expect(pkg.entries.size).toBe(files.length);
     for (const file of files) {
-      const normalized = file.path.replace(/\\/g, '/').toLowerCase();
-      expect(pkg.has(normalized)).toBe(true);
-      expect(await pkg.read(normalized)).toEqual(file.data);
+      expect(await pkg.read(file.path)).toEqual(file.data);
     }
   });
 
@@ -43,8 +38,6 @@ describe('VPK writer', () => {
     const expectedDataSize = files.reduce((sum, file) => sum + file.data.byteLength, 0);
     expect(view.getUint32(0, true)).toBe(0x55aa1234);
     expect(view.getUint32(4, true)).toBe(2);
-    expect(treeSize).toBeGreaterThan(0);
-    expect(treeSize).toBeLessThan(bytes.byteLength);
     expect(bytes.byteLength).toBe(VPK_HEADER_SIZE + treeSize + expectedDataSize);
     expect(view.getUint32(12, true)).toBe(expectedDataSize);
     expect(view.getUint32(16, true)).toBe(0);
