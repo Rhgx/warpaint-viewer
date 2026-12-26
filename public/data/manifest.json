@@ -17057,6 +17057,450 @@
    "noMip": false,
    "noLod": false
   },
+  "textures/models/items/paintkit_tool/paintkit_tool.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/weapons/c_models/c_flamethrower/c_flamethrower_blue.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/weapons/c_models/c_knife/c_knife.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/weapons/c_models/c_medigun/c_medigun_blue.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/weapons/c_models/c_rocketlauncher/c_rocketlauncher.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/weapons/c_models/c_ubersaw/c_ubersaw.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_amputator/c_amputator_blue.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_atom_launcher/c_atom_launcher.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_back_scratcher/c_back_scratcher.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_bazaar_sniper/c_bazaar_sniper.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_claidheamohmor/c_claidheamohmor.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_claidheamohmor/c_claidheamohmor_blu.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_crusaders_crossbow/c_crusaders_crossbow.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_crusaders_crossbow/c_crusaders_crossbow_blue.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_degreaser/c_degreaser_blue.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_degreaser/c_degreaser_red.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_demo_cannon/c_demo_cannon.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_demo_sultan_sword/c_demo_sultan_sword.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_detonator/c_detonator_blue.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_gatling_gun/c_gatling_gun.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_holymackerel/c_holymackerel.webp": {
+   "width": 1024,
+   "height": 1024,
+   "mipCount": 11,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_jag/c_jag.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_powerjack/c_powerjack_blue.webp": {
+   "width": 1024,
+   "height": 1024,
+   "mipCount": 11,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_powerjack/c_powerjack_red.webp": {
+   "width": 1024,
+   "height": 1024,
+   "mipCount": 11,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_reserve_shooter/c_reserve_shooter.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_riding_crop/c_riding_crop.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_russian_riot/c_russian_riot.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_scorch_shot/c_scorch_shot.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_scorch_shot/c_scorch_shot_blue.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_soda_popper/c_soda_popper.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_tele_shotgun/c_tele_shotgun.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_tele_shotgun/c_tele_shotgun_blue.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/workshop/weapons/c_models/c_winger_pistol/c_winger_pistol.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/models/player/items/all_class/yeti_hardhat/p_yeti_hardhat_ao.webp": {
+   "width": 512,
+   "height": 512,
+   "mipCount": 10,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/patterns/burn_marks.webp": {
+   "width": 1024,
+   "height": 1024,
+   "mipCount": 11,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/patterns/paint_strokes.webp": {
+   "width": 1024,
+   "height": 1024,
+   "mipCount": 11,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
+  "textures/patterns/solid_gold_02.webp": {
+   "width": 2048,
+   "height": 2048,
+   "mipCount": 12,
+   "clampS": false,
+   "clampT": false,
+   "pointSample": false,
+   "trilinear": false,
+   "anisotropic": false,
+   "noMip": false,
+   "noLod": false
+  },
   "textures/models/weapons/c_models/c_pistol/p_pistol_ao.webp": {
    "width": 2048,
    "height": 2048,
@@ -27531,7 +27975,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3688608202/3688608202_metal_wear.webp": {
    "width": 2048,
@@ -27675,7 +28120,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3674640778/3674640778_p.webp": {
    "width": 2048,
@@ -27711,7 +28157,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3674640778/3674640778_wp02.webp": {
    "width": 2048,
@@ -27783,7 +28230,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3696227552/3696227552_metal_wear.webp": {
    "width": 1024,
@@ -27975,8 +28423,7 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false,
-   "border": true
+   "noLod": false
   },
   "textures/patterns/workshop/summer_2026/3473432802/3473432802_primary_red.webp": {
    "width": 2048,
@@ -28133,7 +28580,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3405898400/3405898400_brass.webp": {
    "width": 1024,
@@ -28157,8 +28605,7 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false,
-   "border": true
+   "noLod": false
   },
   "textures/patterns/workshop/summer_2026/3405898400/3405898400_brass_2.webp": {
    "width": 1024,
@@ -28243,7 +28690,8 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false
+   "noLod": false,
+   "border": true
   },
   "textures/patterns/workshop/summer_2026/3467689408/3467689408_crate_pattern_wear.webp": {
    "width": 1024,
@@ -28567,8 +29015,7 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false,
-   "border": true
+   "noLod": false
   },
   "textures/patterns/powerhouse/water.webp": {
    "width": 2048,
@@ -28580,8 +29027,7 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false,
-   "border": true
+   "noLod": false
   },
   "textures/patterns/powerhouse/supersniper_red.webp": {
    "width": 1024,
@@ -28677,8 +29123,7 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false,
-   "border": true
+   "noLod": false
   },
   "textures/models/weapons/c_models/c_stickybomb_launcher/c_stickybomb_launcher.webp": {
    "width": 2048,
@@ -28690,8 +29135,7 @@
    "trilinear": false,
    "anisotropic": false,
    "noMip": false,
-   "noLod": false,
-   "border": true
+   "noLod": false
   },
   "textures/models/weapons/c_models/c_wrench/c_wrench.webp": {
    "width": 2048,
