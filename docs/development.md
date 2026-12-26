@@ -32,7 +32,7 @@ Requires Node 22.15+. Install dependencies with `npm install`, then:
 | `VITE_BASE_PATH` | Base URL path for Vite builds (defaults to `/`; GitHub Pages sets `/<repo>/`) |
 | `VITE_TEXTURE_URL` | External base URL for `public/data/textures/` (when unset, textures load from `public/data/textures/`) |
 | `VITE_PERF_MARKS` | Set to `1` during builds to emit `wpv:*` `performance.mark` entries and expose `__perfPaint` / `__showcase` hooks |
-| `BROWSER_PATH` | Path to a Chromium, Chrome, or Edge executable for `verify:selftest` and `verify:e2e` (auto-detected if unset) |
+| `BROWSER_PATH` | Path to a Chromium, Chrome, or Edge executable for `verify:selftest`, `verify:e2e` and `verify:perf` (auto-detected if unset) |
 | `SELFTEST_TIMEOUT_MS` | Timeout in milliseconds for `npm run verify:selftest` (default `90000`) |
 
 ## Game data and texture hosting

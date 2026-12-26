@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BlobReader, TextWriter, ZipReader } from '@zip.js/zip.js';
+import { BlobReader, Uint8ArrayWriter, ZipReader } from '@zip.js/zip.js';
 
 import type { Manifest } from '../../src/data/types';
 import { decodeProtoDefs } from '../../src/protodefs/decoder';
@@ -38,19 +38,25 @@ export function shippedProtoDefs(): ReturnType<typeof loadShippedProtoDefs> {
   return shipped;
 }
 
-export async function fixtureFragments(filePath: string): Promise<Array<{ name: string; text: string }>> {
-  const reader = new ZipReader(new BlobReader(new Blob([fs.readFileSync(filePath)])));
+/** The files of a ZIP, by path. */
+export async function unzip(blob: Blob): Promise<Map<string, Uint8Array>> {
+  const reader = new ZipReader(new BlobReader(blob));
   try {
-    const entries = await reader.getEntries();
-    return await Promise.all(entries
-      .filter((entry) => !entry.directory && 'getData' in entry && entry.filename.toLowerCase().endsWith('.json'))
-      .map(async (entry) => {
-        if (!('getData' in entry)) throw new Error(`Fixture entry ${entry.filename} cannot be read.`);
-        return { name: entry.filename, text: await entry.getData(new TextWriter()) };
-      }));
+    const files = new Map<string, Uint8Array>();
+    for (const entry of await reader.getEntries()) {
+      if (!entry.directory) files.set(entry.filename, await entry.getData(new Uint8ArrayWriter()));
+    }
+    return files;
   } finally {
     await reader.close();
   }
+}
+
+export async function fixtureFragments(filePath: string): Promise<Array<{ name: string; text: string }>> {
+  const files = await unzip(new Blob([fs.readFileSync(filePath)]));
+  return [...files]
+    .filter(([name]) => name.toLowerCase().endsWith('.json'))
+    .map(([name, bytes]) => ({ name, text: new TextDecoder().decode(bytes) }));
 }
 
 /** Reads a nested field of an untyped message (mutation results are plain records), or undefined. */

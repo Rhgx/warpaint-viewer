@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 
 import { MISC_VPK, TEXTURES_VPK } from '../lib/vpk.mjs';
 
@@ -32,7 +31,6 @@ export function loadExtractState(statePath) {
 }
 
 export function saveExtractState(statePath, state) {
-  fs.mkdirSync(path.dirname(statePath), { recursive: true });
   fs.writeFileSync(statePath, JSON.stringify(state));
 }
 

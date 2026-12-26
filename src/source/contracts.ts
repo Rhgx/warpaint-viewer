@@ -37,10 +37,7 @@ export interface SourceDiagnosticLocation {
   column: number;
 }
 
-/**
- * Suitable for direct display by import UIs. Error fields and stability rules
- * are documented in docs/error-codes.md.
- */
+/** Suitable for direct display by import UIs. docs/error-codes.md has the rules for error codes. */
 export interface SourceDiagnostic {
   id: string;
   level: SourceDiagnosticLevel;
@@ -97,6 +94,8 @@ export interface SourcePackageSummary {
 export interface SourcePackageState {
   status: 'empty' | 'importing' | 'mounted';
   summary?: SourcePackageSummary;
+  /** File name shown while an import runs. */
+  importingName?: string;
   diagnostics: SourceDiagnostic[];
   onImport: (files: File[]) => void;
   onRemove: () => void;

@@ -3,11 +3,6 @@ export const BSP_MAP_LIGHTING = {
   "daylight": {
     "label": "Badlands",
     "map": "cp_badlands",
-    "sampleOrigin": [
-      0,
-      0,
-      364
-    ],
     "captureAngles": [
       0,
       45,
@@ -93,11 +88,6 @@ export const BSP_MAP_LIGHTING = {
   "overcast": {
     "label": "Sawmill",
     "map": "koth_sawmill",
-    "sampleOrigin": [
-      511.677,
-      -4.29442,
-      160.25
-    ],
     "captureAngles": [
       0,
       225,
@@ -183,11 +173,6 @@ export const BSP_MAP_LIGHTING = {
   "indoors": {
     "label": "2Fort",
     "map": "ctf_2fort",
-    "sampleOrigin": [
-      -592,
-      3328,
-      -65.111
-    ],
     "captureAngles": [
       0,
       338,
@@ -313,11 +298,6 @@ export const BSP_MAP_LIGHTING = {
   "night": {
     "label": "Harvest Event",
     "map": "koth_harvest_event",
-    "sampleOrigin": [
-      0,
-      0,
-      104.25
-    ],
     "captureAngles": [
       0,
       45,

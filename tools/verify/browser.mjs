@@ -115,7 +115,6 @@ export async function connectCdp(url, onEvent) {
   return { send, close: () => ws.close() };
 }
 
-/** Terminates a process and its descendants cross-platform. */
 export function stopProcessTree(child) {
   if (child.pid == null) return;
   if (process.platform === 'win32') {

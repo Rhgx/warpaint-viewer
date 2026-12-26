@@ -1,5 +1,5 @@
 import type { RgbaImageDataLike } from './groupSampling';
-import { decodeImageExact, decodeImageThumbnailExact } from '../../export/decodeImage';
+import { decodeImageExact } from '../../export/decodeImage';
 
 const LAYER_COLOR_THUMBNAIL_SIDE = 32;
 
@@ -13,11 +13,8 @@ export async function loadRgbaImageData(url: string): Promise<ImageData> {
 
 /** Decode a fixed 32x32 colour thumbnail, never a full paint texture; that is enough to pick a legible layer cue. */
 export async function loadRgbaThumbnail(url: string): Promise<RgbaImageDataLike> {
-  const decoded = await decodeImageThumbnailExact(
-    url,
-    LAYER_COLOR_THUMBNAIL_SIDE,
-    LAYER_COLOR_THUMBNAIL_SIDE,
-  );
+  const blob = await (await fetch(url)).blob();
+  const decoded = await decodeImageExact(blob, LAYER_COLOR_THUMBNAIL_SIDE, LAYER_COLOR_THUMBNAIL_SIDE);
   return { width: decoded.width, height: decoded.height, data: decoded.pixels };
 }
 

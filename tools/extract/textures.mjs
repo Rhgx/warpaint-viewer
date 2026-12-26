@@ -46,7 +46,6 @@ export async function extractAndDecodeTextures({
   log(`[textures] ${wanted.length} referenced, ${missing.length} not present in vpks`);
 
   const stagingMaterials = path.join(stagingPath, 'extracted');
-  fs.mkdirSync(stagingMaterials, { recursive: true });
   const fromTextures = wanted.filter((item) => item.src === 'tex' && !item.skipExtraction).map((item) => item.vpk);
   const fromMisc = wanted.filter((item) => item.src === 'misc' && !item.skipExtraction).map((item) => item.vpk);
   log(`[textures] extracting ${fromTextures.length} from textures.vpk, ${fromMisc.length} from misc.vpk ...`);

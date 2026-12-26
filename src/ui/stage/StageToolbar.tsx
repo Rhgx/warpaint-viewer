@@ -78,7 +78,7 @@ export function StageToolbar({
   workbenchOpen: boolean;
   editingMode: Exclude<ControlsEditingMode, 'showcase'>;
   onToggleWorkbench: () => void;
-  onPreloadWorkbench?: PreloadIntent;
+  onPreloadWorkbench: PreloadIntent;
   captureFormat: 'image' | 'animated';
   saveLabel: string;
   onSave: () => Promise<void | boolean>;

@@ -44,7 +44,7 @@ export function loadRoot() {
 
 // Parse the proto_defs.vpd container. Little-endian. Repeated blocks until EOF:
 //   int32 defType; int32 numDefs; repeat numDefs: int32 size; byte[size] payload
-// Returns { byType: { [defType]: [ {size, buffer} ] } }.
+// Returns { byType: { [defType]: [ {buffer} ] } }.
 export function parseContainer(vpdPath) {
   const buf = fs.readFileSync(vpdPath);
   const byType = {};
@@ -63,7 +63,7 @@ export function parseContainer(vpdPath) {
       }
       const payload = buf.subarray(off, off + size);
       off += size;
-      list.push({ size, buffer: payload });
+      list.push({ buffer: payload });
     }
   }
   return { byType };

@@ -17,7 +17,7 @@ import {
   buildIndex, resolveRecipe, WEAPON_SLOTS, texturePublicPath,
 } from '../lib/resolve.mjs';
 import {
-  readItemsGameKV, indexItemsByName, paintkitIndexOf, paintkitDisplayName,
+  readItemsGameKV, indexItemsByName, fromItemOrPrefabs, paintkitIndexOf, paintkitDisplayName,
 } from '../lib/items-game.mjs';
 import { listVPK, TEXTURES_VPK, MISC_VPK, TF_DIR } from '../lib/vpk.mjs';
 import { buildBundle } from '../lib/recipe-pack.mjs';
@@ -121,21 +121,12 @@ function buildCollectionMap(itemsGame, locEnglish, locProto) {
   return { byPaintkit: map, machineByDisplay };
 }
 
-// Resolve a scalar field on an item, following its prefab chain (first prefab wins, recursive).
-function resolveItemField(itemsGame, node, field, seen = new Set()) {
-  if (!node || typeof node !== 'object') return undefined;
-  const direct = kvGet(node, field);
-  if (direct !== undefined && typeof direct !== 'object') return direct;
-  const prefabStr = kvGet(node, 'prefab');
-  if (!prefabStr) return undefined;
-  for (const pn of String(prefabStr).trim().split(/\s+/)) {
-    if (seen.has(pn)) continue;
-    seen.add(pn);
-    const pf = kvGet(itemsGame.prefabs, pn);
-    const v = resolveItemField(itemsGame, pf, field, seen);
-    if (v !== undefined) return v;
-  }
-  return undefined;
+// Resolve a scalar field on an item, following its prefab chain.
+function resolveItemField(itemsGame, item, field) {
+  return fromItemOrPrefabs(item, itemsGame.prefabs, (entry) => {
+    const value = kvGet(entry, field);
+    return typeof value === 'object' ? undefined : value;
+  });
 }
 
 function modelStem(modelPath) {
@@ -187,7 +178,7 @@ function stepProtodefsBase(byType) {
     chunks.push(header);
     for (const block of list) {
       const size = Buffer.alloc(4);
-      size.writeInt32LE(block.size, 0);
+      size.writeInt32LE(block.buffer.length, 0);
       chunks.push(size, block.buffer);
     }
   }
@@ -513,7 +504,7 @@ async function main() {
   }
 
   if (run('verify')) {
-    verifyExtraction({ publicDataPath: PUBLIC_DATA, manifestPaintkits, allTextureRefs, skipped, log });
+    verifyExtraction({ publicDataPath: PUBLIC_DATA, allTextureRefs, skipped, log });
   }
 }
 

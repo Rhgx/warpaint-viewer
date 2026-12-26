@@ -74,7 +74,7 @@ export function useSourcePackage(
   enabled = WORKSHOP_ENABLED,
 ) {
   const [activityRevision, setActivityRevision] = useState(0);
-  const [state, setState] = useState<Pick<SourcePackageState, 'status' | 'diagnostics' | 'summary'>>({ status: 'empty', diagnostics: [] });
+  const [state, setState] = useState<Pick<SourcePackageState, 'status' | 'diagnostics' | 'summary' | 'importingName'>>({ status: 'empty', diagnostics: [] });
   const [suggestedPaintkitId, setSuggestedPaintkitId] = useState<number | undefined>();
   const importOperationRef = useRef(0);
   const importingRef = useRef(false);
@@ -106,8 +106,7 @@ export function useSourcePackage(
     const operation = ++importOperationRef.current;
     importingRef.current = true;
     hookDiagnosticRef.current = null;
-    const format = files.some((file) => file.name.toLowerCase().endsWith('.vpk')) ? 'vpk' : 'zip';
-    setState({ status: 'importing', summary: { name: files[0]?.name ?? 'package', format, entryCount: 0, materialsByExtension: [], usedCount: 0, fallbackCount: 0, nameMatchedCount: 0, ambiguousNameCount: 0, materialCount: 0, appliedMaterialPaths: [] }, diagnostics: [] });
+    setState({ status: 'importing', importingName: files[0].name, diagnostics: [] });
     void (async () => {
       try {
         const zips = files.filter((file) => file.name.toLowerCase().endsWith('.zip'));

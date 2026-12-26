@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { Matrix4, Quaternion } from 'three';
 
-import { readItemsGameKV } from '../lib/items-game.mjs';
+import { fromItemOrPrefabs, readItemsGameKV } from '../lib/items-game.mjs';
 import { kvGet } from '../lib/kv.mjs';
 import { decodeVTFAllFrames } from '../lib/vtf.mjs';
 import { extractBatch, MISC_VPK, TEXTURES_VPK } from '../lib/vpk.mjs';
@@ -35,21 +35,6 @@ const LIGHTWARP = 'materials/models/buildables/sentry1/sentry1_lightwarp';
 const DATA_PREFIX = 'stat-clock/';
 
 const log = (...args) => console.log('[stat-clock]', ...args);
-
-function stringList(value) {
-  return typeof value === 'string' ? value.split(/\s+/).filter(Boolean) : [];
-}
-
-function fromItemOrPrefabs(item, prefabs, read) {
-  const own = read(item);
-  if (own !== undefined) return own;
-  for (const name of stringList(kvGet(item, 'prefab'))) {
-    const prefab = kvGet(prefabs, name);
-    const inherited = prefab && fromItemOrPrefabs(prefab, prefabs, read);
-    if (inherited !== undefined) return inherited;
-  }
-  return undefined;
-}
 
 function staticAttr(name) {
   return (item) => {
@@ -128,7 +113,6 @@ function scrollOf(vmtBody) {
 async function main() {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
-  fs.mkdirSync(STAGING, { recursive: true });
 
   const vmts = [`${CRAFTING}/stat_clock.vmt`, `${CRAFTING}/stat_clock_red_happy.vmt`, `${DIAL}000.vmt`];
   extractBatch(MISC_VPK, vmts, STAGING);

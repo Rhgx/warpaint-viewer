@@ -22,6 +22,20 @@ export function indexItemsByName(items) {
   return byName;
 }
 
+// Read a value from an item, else from its prefabs in order, each searched the same way.
+export function fromItemOrPrefabs(item, prefabs, read) {
+  const own = read(item);
+  if (own !== undefined) return own;
+  const names = kvGet(item, 'prefab');
+  if (typeof names !== 'string') return undefined;
+  for (const name of names.trim().split(/\s+/)) {
+    const prefab = kvGet(prefabs, name);
+    const inherited = prefab && fromItemOrPrefabs(prefab, prefabs, read);
+    if (inherited !== undefined) return inherited;
+  }
+  return undefined;
+}
+
 // Paintkit defindex from static_attrs, then attributes. Each may hold the value directly or under "value".
 export function paintkitIndexOf(item) {
   for (const key of ['static_attrs', 'attributes']) {

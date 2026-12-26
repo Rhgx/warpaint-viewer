@@ -281,8 +281,12 @@ export class SourceTextureProvider {
       });
     }
     // A stock texture the package omits is normal and resolves to the built-in. Warn only
-    // when neither side has the input, since it will not be drawn.
-    const unresolvable = material.missingTextures.filter((ref) => !this.hasBuiltIn(ref));
+    // when neither side has the input, since it will not be drawn. A name that several package
+    // files share is not missing: the package panel counts it as ambiguous.
+    const unresolvable = material.textureRefs.filter((ref) => {
+      const binding = this.#bind(pkg, ref);
+      return !binding?.path && !binding?.nameMatches && !this.hasBuiltIn(ref);
+    });
     const envmapTexture = material.material.envmapTexture;
     const missingEnvmap = envmapTexture && unresolvable.includes(envmapTexture)
       ? envmapTexture

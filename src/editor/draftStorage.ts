@@ -12,7 +12,7 @@ const CUSTOM_SOURCE_VERSION = 1;
 
 export type CustomSourceFileKind = 'package' | 'definitions';
 
-export interface CustomSourceFileRecord {
+interface CustomSourceFileRecord {
   version: typeof CUSTOM_SOURCE_VERSION;
   key: CustomSourceFileKind;
   savedAt: number;
@@ -93,7 +93,7 @@ export function parseEditorDraftRecord(value: unknown, expectedKey: string): Edi
 export function parseCustomSourceFileRecord(
   value: unknown,
   expectedKey: CustomSourceFileKind,
-): CustomSourceFileRecord | null {
+): File[] | null {
   if (!isRecord(value)
     || value.version !== CUSTOM_SOURCE_VERSION
     || value.key !== expectedKey
@@ -103,12 +103,7 @@ export function parseCustomSourceFileRecord(
     || value.files.length === 0
     || !value.files.every((file) => file instanceof File)) return null;
 
-  return {
-    version: CUSTOM_SOURCE_VERSION,
-    key: expectedKey,
-    savedAt: value.savedAt,
-    files: value.files,
-  };
+  return value.files;
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -177,7 +172,7 @@ export async function readCustomSourceFiles(key: CustomSourceFileKind): Promise<
   const value: unknown = await requestResult(
     database.transaction(CUSTOM_SOURCE_STORE_NAME).objectStore(CUSTOM_SOURCE_STORE_NAME).get(key),
   );
-  return parseCustomSourceFileRecord(value, key)?.files ?? null;
+  return parseCustomSourceFileRecord(value, key);
 }
 
 export function writeCustomSourceFiles(key: CustomSourceFileKind, files: File[]): Promise<void> {

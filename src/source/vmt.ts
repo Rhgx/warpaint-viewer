@@ -3,7 +3,7 @@ import type { KvBlock, KvValue } from '../../tools/lib/kv.d.mts';
 import type { WeaponMaterial } from '../data/types';
 import { texturePublicPath } from '../protodefs/values';
 import type { SourcePackage } from './contracts';
-import { isSupportedTexturePath, sourcePathExtension, sourceTextureCandidates, sourceTextureIdentity } from './paths';
+import { sourcePathExtension, sourceTextureIdentity } from './paths';
 
 // Runtime VMT support for imported packages. The stock weapon materials are baked into
 // manifest.json by tools/extract/warpaints.mjs, but community packs ship replacement VMTs
@@ -128,7 +128,6 @@ function mapWeaponMaterial({ shader: shaderKey, body }: Vmt): ParsedVmt {
     lightwarpTexture: texturePublicPath(lightwarpTexture),
     halfLambert: vmtBool(body, '$halflambert'),
     baseMapAlphaPhongMask: vmtBool(body, '$basemapalphaphongmask'),
-    baseMapAlphaEnvmapMask: vmtBool(body, '$basealphaenvmapmask'),
     normalMapAlphaEnvmapMask: vmtBool(body, '$normalmapalphaenvmapmask'),
     phongAlbedoTint: vmtBool(body, '$phongalbedotint'),
     phongTint: vmtColor(body, '$phongtint'),
@@ -242,7 +241,7 @@ function vmtPathFor(reference: string): string {
 /**
  * Where a package would place this weapon's material, most specific first. A war paint's
  * material override is what the game loads for a painted weapon, so it ranks first; the
- * rest mirror the paths tools/extract/warpaints.mjs resolves.
+ * rest are the usual places for a weapon material.
  */
 function weaponMaterialPaths(weaponKey: string, materialOverrideId?: string): string[] {
   const references = materialOverrideId ? [materialOverrideId] : [];
@@ -306,39 +305,11 @@ function vmtFilenameIndex(pkg: SourcePackage): Map<string, string[]> {
   return index;
 }
 
-/**
- * Whether the package can serve this texture, by exact path or, for a package with no
- * materials/ tree, by file name, as SourceTextureProvider will look it up.
- */
-function packageHasTexture(pkg: SourcePackage, ref: string, textureStems: Set<string> | null): boolean {
-  let candidates: string[];
-  try { candidates = sourceTextureCandidates(ref); }
-  catch { return true; }
-  if (candidates.some((candidate) => pkg.has(candidate))) return true;
-  if (!textureStems) return false;
-  const identity = candidates[0];
-  const filename = identity.slice(identity.lastIndexOf('/') + 1);
-  return textureStems.has(filename.slice(0, filename.lastIndexOf('.')));
-}
-
-function textureStemIndex(pkg: SourcePackage): Set<string> {
-  const stems = new Set<string>();
-  for (const path of pkg.entries.keys()) {
-    if (!isSupportedTexturePath(path)) continue;
-    // isSupportedTexturePath guarantees a dot that is neither first nor last in the filename.
-    const filename = path.slice(path.lastIndexOf('/') + 1);
-    stems.add(filename.slice(0, filename.lastIndexOf('.')));
-  }
-  return stems;
-}
-
 export interface PackageMaterial extends ParsedVmt {
   /** Canonical package path the material was read from. */
   path: string;
   /** True when the file was bound by name because no exact path matched. */
   nameMatched: boolean;
-  /** Texture refs this material names that the package does not provide. */
-  missingTextures: string[];
 }
 
 export type PackageMaterialLookup =
@@ -374,9 +345,7 @@ export async function readPackageWeaponMaterial(
 
   try {
     const parsed = mapWeaponMaterial(await readPackageVmt(pkg, path));
-    const textureStems = pkg.rootIsMaterials ? textureStemIndex(pkg) : null;
-    const missingTextures = parsed.textureRefs.filter((ref) => !packageHasTexture(pkg, ref, textureStems));
-    return { status: 'found', material: { ...parsed, path, nameMatched, missingTextures } };
+    return { status: 'found', material: { ...parsed, path, nameMatched } };
   } catch (cause) {
     return { status: 'failed', path, message: cause instanceof Error ? cause.message : 'Could not read this material.' };
   }

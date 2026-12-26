@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { BlobReader, TextWriter, ZipReader } from '@zip.js/zip.js';
 import { test } from 'vitest';
 import { exportEditedPackage } from '../../../src/editor/export/packageExport';
 import { normalizeProtoDefFragments } from '../../../src/protodefs/jsonFragments';
 import type { ProtoDefKitBundle } from '../../../src/protodefs/types';
 import type { SourcePackage } from '../../../src/source/contracts';
+import { unzip } from '../fixtures';
 
 const encoder = new TextEncoder();
 
@@ -31,14 +31,9 @@ function packageOf(files: Record<string, string>): SourcePackage {
   };
 }
 
-async function unzip(blob: Blob): Promise<Record<string, string>> {
-  const reader = new ZipReader(new BlobReader(blob));
-  const files: Record<string, string> = {};
-  for (const entry of await reader.getEntries()) {
-    if (!entry.directory) files[entry.filename] = await entry.getData(new TextWriter());
-  }
-  await reader.close();
-  return files;
+async function unzipText(blob: Blob): Promise<Record<string, string>> {
+  const files = await unzip(blob);
+  return Object.fromEntries([...files].map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]));
 }
 
 test('a paint that only shares ids with the package is added beside its paint, not written over it', async () => {
@@ -47,7 +42,7 @@ test('a paint that only shares ids with the package is added beside its paint, n
     'definitions/paint__definition.json': definitionText('paint_a'),
     'misc/headerless.json': '{"operation_node": [{}]}',
   };
-  const exported = await unzip((await exportEditedPackage(bundleOf('paint_b'), { package: packageOf(files), name: 'Paint' })).blob);
+  const exported = await unzipText((await exportEditedPackage(bundleOf('paint_b'), { package: packageOf(files), name: 'Paint' })).blob);
 
   const { 'definitions/paint__operation_2.json': operation, 'definitions/paint__definition_2.json': definition, ...rest } = exported;
   assert.deepEqual(rest, files);
@@ -58,7 +53,7 @@ test('a paint that only shares ids with the package is added beside its paint, n
 
 test('a paint loaded from the package replaces its own files', async () => {
   const files = { 'defs/operation.json': operationText, 'defs/definition.json': definitionText('paint_a') };
-  const exported = await unzip((await exportEditedPackage(bundleOf('paint_a'), { package: packageOf(files), name: 'Paint' })).blob);
+  const exported = await unzipText((await exportEditedPackage(bundleOf('paint_a'), { package: packageOf(files), name: 'Paint' })).blob);
 
   assert.deepEqual(Object.keys(exported).sort(), Object.keys(files).sort());
   assert.equal(JSON.parse(exported['defs/definition.json']).header.defindex, 900_000_002);

@@ -20,8 +20,6 @@ import { SECTION_TITLE } from '../primitives/textStyles';
 import { EYE_ICON, EYE_OFF_ICON, PercentInput, Section, SliderRow, ValueSlider } from './ShowcaseControls';
 import { describeProblem } from './showcaseSettings';
 
-// The selected weapon's controls: paint, transform, pose, parts, and actions.
-
 const SIZE_SLIDER = { min: 50, max: 150 };
 
 /** Typed sizes may go past the slider. */

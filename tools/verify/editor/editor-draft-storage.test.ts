@@ -71,7 +71,7 @@ test('custom source records retain the imported files for the matching source', 
     files: [file],
   };
 
-  assert.deepEqual(parseCustomSourceFileRecord(record, 'package'), record);
+  assert.deepEqual(parseCustomSourceFileRecord(record, 'package'), [file]);
   assert.equal(parseCustomSourceFileRecord(record, 'definitions'), null);
   assert.equal(parseCustomSourceFileRecord({ ...record, files: [] }, 'package'), null);
   assert.equal(parseCustomSourceFileRecord({ ...record, files: ['not a file'] }, 'package'), null);

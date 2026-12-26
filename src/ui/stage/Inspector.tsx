@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 
 import type { PreloadIntent } from '../../hooks/useIntentPreload';
 import {
-  Control, CONTROL, ControlLabel, CopySeedButton, IconSelectField, SeedInput, SelectField, SwatchSelectField, TeamToggle, WearSliderField,
+  Control, CONTROL, ControlLabel, CopySeedButton, HexInput, IconSelectField, SeedInput, SelectField, SwatchSelectField, TeamToggle, WearSliderField,
 } from '../common/controls';
 import type { IconOption, Option, SwatchOption } from '../common/controls';
 import { LIGHTING_PRESET_OPTIONS } from '../../viewer/lighting/lightingPresetIds';
@@ -21,7 +21,6 @@ import { TURNTABLE_FORMATS, turntablePlaybackFps } from '../../export/turntableF
 import { matchesMobileLayout, TOUCH_ONLY_DEVICE } from '../../device';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
-import { Input } from '../primitives/Input';
 import { InlineNotice } from '../primitives/Notice';
 import { PanelSection, PanelSectionHeader } from '../primitives/PanelSection';
 import { Slider } from '../primitives/Slider';
@@ -162,37 +161,9 @@ function SeedField({
   );
 }
 
-// Hex readout for the turntable color; commits only on a full #rrggbb match.
-function TurntableColorHexField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [draft, setDraft] = useState(value);
-  const [syncedValue, setSyncedValue] = useState(value);
-  if (syncedValue !== value) {
-    setSyncedValue(value);
-    setDraft(value);
-  }
-
-  return (
-    <Input
-      className="h-6.5 min-h-0 min-w-0 flex-1 px-1.25 py-0 font-mono text-10.5 font-light tabular-nums touch:h-control"
-      value={draft}
-      maxLength={7}
-      spellCheck={false}
-      aria-label="Turntable color hex"
-      onChange={(event) => {
-        const next = event.currentTarget.value;
-        setDraft(next);
-        if (/^#[0-9a-f]{6}$/i.test(next)) onChange(next.toLowerCase());
-      }}
-      onBlur={() => {
-        if (!/^#[0-9a-f]{6}$/i.test(draft)) setDraft(value);
-      }}
-    />
-  );
-}
-
 export const Inspector = memo(function Inspector({
   previewControls,
-  firstPersonActive = false,
+  firstPersonActive,
   manifest,
   weaponOptions,
   onPreloadWeapon,
@@ -211,11 +182,11 @@ export const Inspector = memo(function Inspector({
   onToggleLightingPanel,
   onSelectLight,
 }: {
-  previewControls?: ReactNode;
-  firstPersonActive?: boolean;
+  previewControls: ReactNode;
+  firstPersonActive: boolean;
   manifest: Manifest;
   weaponOptions: IconOption[];
-  onPreloadWeapon?: PreloadIntent;
+  onPreloadWeapon: PreloadIntent;
   hasTeamTextures: boolean;
   state: ControlsState;
   turntableFormats: TurntableFormat[];
@@ -492,7 +463,9 @@ export const Inspector = memo(function Inspector({
                   aria-label="Background color picker"
                   onChange={(event) => onChange({ turntableColor: event.currentTarget.value })}
                 />
-                <TurntableColorHexField
+                <HexInput
+                  className="h-6.5 min-h-0 min-w-0 flex-1 px-1.25 py-0 font-mono text-10.5 font-light tabular-nums touch:h-control"
+                  ariaLabel="Turntable color hex"
                   value={state.turntableColor}
                   onChange={(turntableColor) => onChange({ turntableColor })}
                 />

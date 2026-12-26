@@ -66,7 +66,6 @@ function convert(vpkRel) {
 
   const xform = rootFrameTransforms(mdl);
 
-  // One primitive per material. Bodygroup 0 (submodel 0) and skin family 0 only.
   const groups = new Map(); // materialName -> { positions:[], normals:[], uvs:[], indices:[], vmap:Map }
 
   function groupFor(name) {
@@ -88,10 +87,9 @@ function convert(vpkRel) {
     for (let mi = 0; mi < model.meshes.length; mi++) {
       const mesh = model.meshes[mi];
       const vtxMesh = vtxModel.meshes[mi];
-      const matName = resolveMaterialName(mdl, mesh.material, 0);
+      const matName = resolveMaterialName(mdl, mesh.material);
       const g = groupFor(matName);
 
-      // Global VVD index base for this mesh.
       const meshVertBase = model.vertexStart + mesh.vertexoffset;
 
       // Dedupe by global VVD index. origMeshVertID restarts per mesh, so keying by it welded
@@ -127,7 +125,6 @@ function convert(vpkRel) {
   // Flip winding when most triangles disagree with their shading normals, so glTF front faces are CCW.
   for (const [, g] of groups) fixWinding(g);
 
-  // Build GLB primitives.
   const materialNames = [...groups.keys()];
   const primitives = [...groups.values()].map((g, i) => ({
     material: i,

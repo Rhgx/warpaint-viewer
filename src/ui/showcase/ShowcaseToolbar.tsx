@@ -7,8 +7,6 @@ import { Toolbar, ToolbarButton, ToolbarDivider } from '../primitives/Toolbar';
 import { ControlsHelpModal } from '../stage/ControlsHelpModal';
 import { useBusy } from './useBusy';
 
-// The board toolbar: undo, redo, export, clear, controls reference and close.
-
 export function ShowcaseToolbar({ board, onClose, hasItems, canUndo, canRedo, onSave, onCopy, onAddImage }: {
   board: ShowcaseBoard | null;
   onClose: () => void;

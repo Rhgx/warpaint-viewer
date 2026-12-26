@@ -29,7 +29,6 @@ test('community fragment packs resolve', (context) => {
   if (!fs.existsSync(dir)) {
     assert.ok(!process.env.TF2_FRAGMENT_DIR, `Missing fragment directory: ${dir}`);
     context.skip('No community fragment fixtures');
-    return;
   }
   const { options, baseBytes } = shippedProtoDefs();
 

@@ -163,11 +163,7 @@ export function multiplyAffine3x4(a, b) {
 // c_demo_sultan_sword -90 deg), so the bind mesh is re-expressed through the root's poseToBone.
 // Melee blades run along +Y, as authored. Shared by mdl2gltf.mjs and attachments.mjs.
 export function rootFrameTransforms(mdl) {
-  const ptb = mdl.bones[0]?.poseToBone;
-  if (!ptb) {
-    return { pos: (v) => v, nrm: (v) => v };
-  }
-  const m = ptb; // row-major 3x4: rows [r0 r1 r2], col 3 = translation
+  const m = mdl.bones[0].poseToBone; // row-major 3x4: rows [r0 r1 r2], col 3 = translation
   const pos = (v) => applyMat3x4(m, v);
   const nrm = (v) => [
     m[0] * v[0] + m[1] * v[1] + m[2] * v[2],

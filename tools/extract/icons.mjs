@@ -68,7 +68,6 @@ export async function extractInventoryIcons({
 }) {
   const textures = listVPK(TEXTURES_VPK);
   const stagingDirectory = path.join(stagingPath, 'extracted');
-  fs.mkdirSync(stagingDirectory, { recursive: true });
   const jobs = [];
   for (const weapon of weaponRegistry.values()) {
     const item = kvGet(itemsGame.items, String(weapon.itemDefIndex));

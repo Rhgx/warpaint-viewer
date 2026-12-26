@@ -15,7 +15,6 @@ export interface WeaponMaterial {
   lightwarpTexture?: string | null;
   halfLambert?: boolean;
   baseMapAlphaPhongMask?: boolean;
-  baseMapAlphaEnvmapMask?: boolean;
   normalMapAlphaEnvmapMask?: boolean;
   phongAlbedoTint?: boolean;
   phongTint?: [number, number, number] | null;
@@ -166,7 +165,7 @@ export interface OperationTemplateData {
 export interface Manifest {
   generatedAt: string;
   /**
-   * TF2 PatchVersion the shipped game data came from (steam.inf), or null if unreadable.
+   * TF2 PatchVersion the shipped game data came from (steam.inf), or null if steam.inf names none.
    * The export builder shows it so players on a newer build can supply their own files.
    */
   gameBuild?: string | null;

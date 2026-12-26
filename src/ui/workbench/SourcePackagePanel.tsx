@@ -61,7 +61,7 @@ function ImportPicker({
 
 /** Package tab content for every state; import diagnostics show in all of them, since a failed import may mount nothing. */
 export function SourcePackagePanel({ state }: { state: SourcePackageState }) {
-  const { status, summary, diagnostics, onRemove } = state;
+  const { status, summary, importingName, diagnostics, onRemove } = state;
   const [confirmRemove, armRemove] = useArmedConfirm();
   const hasProblems = diagnostics.some((diagnostic) => diagnostic.level !== 'info');
 
@@ -87,7 +87,7 @@ export function SourcePackagePanel({ state }: { state: SourcePackageState }) {
         <div className="flex min-h-6.25 items-center gap-1.75">
           <LoaderCircle className="animate-spin motion-reduce:animate-none" size={13} />
           <span className={PACKAGE_NAME}>
-            Reading {summary?.name ?? 'package'}...
+            Reading {importingName}...
           </span>
         </div>
       )}

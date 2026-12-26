@@ -320,7 +320,6 @@ export function WearSliderField({
       >
         <Slider.Control className="flex h-5.5 cursor-pointer touch-none items-center">
           <Slider.Track className="relative h-1 w-full rounded-xs bg-border">
-            {/* The fill takes the wear color of the current stop. */}
             <Slider.Indicator className="h-full rounded-xs bg-(--wear-color) [transition:width_140ms_ease,background-color_140ms_ease]" />
             {WEAR_COLORS.map((color, index) => (
               <span
@@ -373,10 +372,6 @@ export function CopySeedButton({ seed, ...props }: ComponentProps<typeof Button>
   );
 }
 
-/**
- * Single-line seed input with an adjacent Randomize button (and optional Copy button).
- * Keeps the numeric field unobstructed while giving each action a full-size hit target.
- */
 export function SeedInput({
   className,
   randomizeLabel,
@@ -413,6 +408,44 @@ export function SeedInput({
         />
       )}
     </div>
+  );
+}
+
+/** Hex color entry that commits only on a full #rrggbb match; an incomplete draft reverts on blur. */
+export function HexInput({
+  value,
+  onChange,
+  className,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  className: string;
+  ariaLabel: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [syncedValue, setSyncedValue] = useState(value);
+  if (syncedValue !== value) {
+    setSyncedValue(value);
+    setDraft(value);
+  }
+
+  return (
+    <Input
+      className={className}
+      value={draft}
+      maxLength={7}
+      spellCheck={false}
+      aria-label={ariaLabel}
+      onChange={(event) => {
+        const next = event.currentTarget.value;
+        setDraft(next);
+        if (/^#[0-9a-f]{6}$/i.test(next)) onChange(next.toLowerCase());
+      }}
+      onBlur={() => {
+        if (!/^#[0-9a-f]{6}$/i.test(draft)) setDraft(value);
+      }}
+    />
   );
 }
 

@@ -15,17 +15,11 @@ import type { NormalizedProtoDefFragment } from '../../protodefs/jsonFragments';
 import type { ProtoDefJsonFragment, ProtoDefKitBundle } from '../../protodefs/types';
 import { PACKAGE_PROTO_DEFS_PATH } from '../../protodefs/types';
 import type { SourcePackage } from '../../source/contracts';
+import type { DefinitionExportResult } from './definitionExport';
 import { kitMessages, serializeProtoDefKitBundle, type KitMessage } from './jsonExport';
 
 const MAX_FRAGMENT_ENTRIES = 128;
 const MAX_FRAGMENT_BYTES = 8 * 1024 * 1024;
-
-export interface EditedPackageExport {
-  blob: Blob;
-  fileName: string;
-  replacedPaths: readonly string[];
-  addedPaths: readonly string[];
-}
 
 export interface ExportEditedPackageOptions {
   package?: SourcePackage | null;
@@ -101,7 +95,7 @@ function freePath(pkg: SourcePackage, path: string): string {
 export async function exportEditedPackage(
   bundle: ProtoDefKitBundle,
   options: ExportEditedPackageOptions = {},
-): Promise<EditedPackageExport> {
+): Promise<DefinitionExportResult> {
   const pkg = options.package ?? null;
   const replacements = new Map<string, Uint8Array | string>();
   const added = new Map<string, string>();
@@ -146,7 +140,5 @@ export async function exportEditedPackage(
   return {
     blob: await writer.close(),
     fileName: downloadName(pkg, options.name),
-    replacedPaths: [...replacements.keys()],
-    addedPaths: [...added.keys()],
   };
 }

@@ -6,6 +6,7 @@
  * is written whole, from the shipped snapshot or the player's own copy.
  */
 
+import { PACKAGE_PROTO_DEFS_PATH } from '../protodefs/types';
 import type { ProtoDefKitBundle } from '../protodefs/types';
 import {
   decodeLocalization,
@@ -16,9 +17,6 @@ import {
 import { spliceProtoDefBundle } from './protoWrite';
 import type { SpliceMode } from './protoWrite';
 import type { ExportExtraFile } from './bundle';
-
-/** Where the game reads a mod's definitions from. */
-const PACK_PROTO_DEFS_PATH = 'scripts/protodefs/proto_defs.vpd';
 
 export interface DefinitionsBuildOptions {
   /** A complete proto_defs container to splice into. */
@@ -50,7 +48,7 @@ export function buildDefinitionFiles(options: DefinitionsBuildOptions): Definiti
     targetDefindex: options.targetDefindex,
   });
 
-  const files: ExportExtraFile[] = [{ path: PACK_PROTO_DEFS_PATH, data: spliced.bytes }];
+  const files: ExportExtraFile[] = [{ path: PACKAGE_PROTO_DEFS_PATH, data: spliced.bytes }];
   const warnings: string[] = [];
 
   const name = options.name?.trim();

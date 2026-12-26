@@ -12,7 +12,6 @@ export function resolveWeaponMaterials({
 }) {
   const misc = listVPK(MISC_VPK);
   const vmtDirectory = path.join(stagingPath, 'vmt');
-  fs.mkdirSync(vmtDirectory, { recursive: true });
   const toExtract = [];
   const weaponVmts = new Map();
   const overrideVmts = new Map();
@@ -97,7 +96,6 @@ export function parseMaterialBody(body, textureRefs) {
     lightwarpTexture,
     halfLambert: bool(body, '$halflambert'),
     baseMapAlphaPhongMask: bool(body, '$basemapalphaphongmask'),
-    baseMapAlphaEnvmapMask: bool(body, '$basealphaenvmapmask'),
     normalMapAlphaEnvmapMask: bool(body, '$normalmapalphaenvmapmask'),
     phongAlbedoTint: bool(body, '$phongalbedotint'),
     phongTint: color(body, '$phongtint'),

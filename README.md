@@ -23,7 +23,7 @@ Preview TF2 war paints in your browser, rendered by a 1:1 recreation of the game
 
 ## Running locally
 
-Requires Node 22+.
+Requires Node 22.15+.
 
 ```sh
 npm install

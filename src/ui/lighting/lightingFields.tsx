@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { CircleDot, Lightbulb, Sun } from 'lucide-react';
-import { ControlLabel } from '../common/controls';
+import { ControlLabel, HexInput } from '../common/controls';
 import { cn } from '../primitives/cn';
 import { Input } from '../primitives/Input';
 import { Slider } from '../primitives/Slider';
@@ -183,21 +183,6 @@ export function ColorRow({
   onChange: (value: string) => void;
   onPreviewChange: (value: string) => void;
 }) {
-  const [draft, setDraft] = useState(value);
-  const [syncedValue, setSyncedValue] = useState(value);
-  if (syncedValue !== value) {
-    setSyncedValue(value);
-    setDraft(value);
-  }
-
-  const apply = (next: string, commit: boolean) => {
-    setDraft(next);
-    if (!/^#[0-9a-f]{6}$/i.test(next)) return;
-    const hex = next.toLowerCase();
-    if (commit) onChange(hex);
-    else onPreviewChange(hex);
-  };
-
   return (
     <FieldRow label="Color">
       <input
@@ -205,19 +190,14 @@ export function ColorRow({
         type="color"
         value={value}
         aria-label="Light color picker"
-        onChange={(event) => apply(event.currentTarget.value, false)}
-        onBlur={(event) => apply(event.currentTarget.value, true)}
+        onChange={(event) => onPreviewChange(event.currentTarget.value)}
+        onBlur={(event) => onChange(event.currentTarget.value)}
       />
-      <Input
+      <HexInput
         className={cn(READOUT, 'w-16.5 font-mono font-light touch:w-22')}
-        value={draft}
-        maxLength={7}
-        spellCheck={false}
-        aria-label="Light color hex"
-        onChange={(event) => apply(event.currentTarget.value, true)}
-        onBlur={() => {
-          if (!/^#[0-9a-f]{6}$/i.test(draft)) setDraft(value);
-        }}
+        value={value}
+        ariaLabel="Light color hex"
+        onChange={onChange}
       />
     </FieldRow>
   );
