@@ -18,7 +18,6 @@ const LEVEL_LABEL = {
 /** A diagnostic the list renders; informational entries are filtered out before rendering. */
 type ProblemDiagnostic = SourceDiagnostic & { level: Exclude<SourceDiagnosticLevel, 'info'> };
 
-/** Shared rendering contract for user, support, and developer error layers. */
 function DiagnosticItem({ diagnostic }: { diagnostic: ProblemDiagnostic }) {
   const Icon = LEVEL_ICON[diagnostic.level];
 

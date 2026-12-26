@@ -17,8 +17,8 @@ export function Slider({ value, onChange, onCommit, min, max, step, ariaLabel, m
   return (
     <SliderPrimitive.Root
       value={value}
-      onValueChange={(next) => onChange(Array.isArray(next) ? next[0] : next)}
-      onValueCommitted={onCommit ? (next) => onCommit(Array.isArray(next) ? next[0] : next) : undefined}
+      onValueChange={(next) => onChange(next)}
+      onValueCommitted={onCommit}
       min={min}
       max={max}
       step={step}

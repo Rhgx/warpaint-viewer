@@ -3,10 +3,9 @@ import { Popover } from '@base-ui/react/popover';
 import { Copy, Info } from 'lucide-react';
 
 import type { OperationTemplateData, PaintkitEntry, TextureDirectory, TextureDirectoryEntry } from '../../data/types';
-import { isCustomKitId } from '../../protodefs/types';
+import { isCustomKitId, paintkitDefindex } from '../../protodefs/types';
 import { useCopyText } from './useCopyText';
 import { useOperationTemplates } from '../../hooks/useOperationTemplates';
-import { useSettings } from '../../settings';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { PATH_TEXT } from '../primitives/textStyles';
@@ -232,31 +231,28 @@ function DirectoryEntry({ entry, directory }: { entry: TextureDirectoryEntry; di
 
 // Popover.Portal mounts children only while open, so operation data loads on first open.
 function PaintkitDetailsContent({
-  defindex,
-  kitName,
-  entry,
+  kit,
   directory,
   paintkits,
   onSelectKit,
-  stockKit,
 }: {
-  defindex: number;
-  kitName: string;
-  entry: TextureDirectoryEntry | undefined;
+  kit: PaintkitEntry;
   directory: TextureDirectory | null;
   paintkits: readonly PaintkitEntry[];
   onSelectKit: (id: number) => void;
-  stockKit: boolean;
 }) {
-  const showDetails = useSettings((s) => s.showPaintkitDetails);
-  const operationUsage = useOperationTemplates(showDetails);
+  const defindex = paintkitDefindex(kit.id);
+  // An imported kit can share a defindex with a stock paint, and Pyxell's entries and the operation data describe the stock one.
+  const stockKit = !isCustomKitId(kit.id);
+  const operationUsage = useOperationTemplates(true);
   const operations = stockKit ? operationsFor(operationUsage, defindex) : [];
+  const entry = stockKit ? directory?.entries[kit.id] : undefined;
 
   return (
     <>
       <header className="not-last:mb-2.5 not-last:border-b not-last:border-border not-last:pb-2">
         <div className="flex items-baseline justify-between gap-3">
-          <Popover.Title className="m-0 text-13 font-semibold">{kitName}</Popover.Title>
+          <Popover.Title className="m-0 text-13 font-semibold">{kit.name}</Popover.Title>
           {/* The paintkit_proto_def_index that VScript and popfiles take. */}
           <CopyButton text={String(defindex)} title="Copy paintkit_proto_def_index" className="inline-flex flex-none items-center gap-1.25 px-1.25 py-px text-12 tabular-nums">
             #{defindex}<Copy size={11} aria-hidden="true" />
@@ -269,12 +265,12 @@ function PaintkitDetailsContent({
                 <dt className="text-dim">Base</dt>
                 <dd className="m-0 text-text">
                   {entry.base.map((name, i) => {
-                    const kit = findBaseKit(paintkits, name);
+                    const baseKit = findBaseKit(paintkits, name);
                     return (
                       <Fragment key={i}>
                         {i > 0 && ', '}
-                        {kit ? (
-                          <Popover.Close className={BASE_LINK} onClick={() => onSelectKit(kit.id)}>
+                        {baseKit ? (
+                          <Popover.Close className={BASE_LINK} onClick={() => onSelectKit(baseKit.id)}>
                             {name}
                           </Popover.Close>
                         ) : name}
@@ -299,35 +295,28 @@ function PaintkitDetailsContent({
 
 // Info button and its card. Opens on hover for mouse users and on click for touch.
 export function PaintkitDetailsButton({
-  defindex,
-  kitName,
-  entry,
+  kit,
   directory,
   paintkits,
   onSelectKit,
   side,
   className,
   onOpenChange,
-  stockKit,
 }: {
-  defindex: number;
-  kitName: string;
-  entry: TextureDirectoryEntry | undefined;
+  kit: PaintkitEntry;
   directory: TextureDirectory | null;
   paintkits: readonly PaintkitEntry[];
   onSelectKit: (id: number) => void;
   side: 'right' | 'bottom';
   className?: string;
   onOpenChange?: (open: boolean) => void;
-  /** Imported kits can share a defindex with a stock kit, so they are excluded by catalog id. */
-  stockKit: boolean;
 }) {
   return (
     <Popover.Root onOpenChange={onOpenChange}>
       <Popover.Trigger
         openOnHover
         delay={200}
-        aria-label={`Details for ${kitName}`}
+        aria-label={`Details for ${kit.name}`}
         render={
           <Button
             variant="ghost"
@@ -348,13 +337,10 @@ export function PaintkitDetailsButton({
             data-camera-input-suspended=""
           >
             <PaintkitDetailsContent
-              defindex={defindex}
-              kitName={kitName}
-              entry={entry}
+              kit={kit}
               directory={directory}
               paintkits={paintkits}
               onSelectKit={onSelectKit}
-              stockKit={stockKit}
             />
           </Popover.Popup>
         </Popover.Positioner>

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import { create } from 'zustand';
 import {
 
   LoaderCircle,
@@ -18,9 +19,10 @@ import type {
 } from '../../protodefs/types';
 import { PROTO_DEFS_ACCEPT } from '../../protodefs/types';
 import { useArmedConfirm } from '../../hooks/useArmedConfirm';
-import { Control, SelectField, TextField } from '../common/controls';
+import { Control, SelectField } from '../common/controls';
 import { Button, FileButton } from '../primitives/Button';
 import { cn } from '../primitives/cn';
+import { EmptyState } from '../primitives/EmptyState';
 import { COMPACT_INPUTS, Input, SearchField } from '../primitives/Input';
 import { InlineNotice } from '../primitives/Notice';
 import { PATH_TEXT } from '../primitives/textStyles';
@@ -97,8 +99,10 @@ function ImportPicker({
       accept={PROTO_DEFS_ACCEPT}
       // A community paint's operation and definition JSON must arrive together to resolve.
       multiple
-      busy={state.status === 'importing'}
-      onFiles={state.onImport}
+      onFiles={(files) => {
+        patchForm({ open: false });
+        state.onImport(files);
+      }}
     >
       <Upload size={12} />
       <span>{label}</span>
@@ -148,20 +152,19 @@ function RenameField({
 
 function DefinitionRow({
   kit,
-  deleteConfirming,
   onSelectKit,
   onToggleKit,
   onRenameKit,
   onDeleteKit,
 }: {
   kit: CustomDefinitionKitRow;
-  deleteConfirming: boolean;
   onSelectKit: (id: number) => void;
   onToggleKit: (defindex: number) => void;
   onRenameKit: (defindex: number, name: string) => void;
   onDeleteKit: (defindex: number) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const [confirmDelete, armDelete, disarmDelete] = useArmedConfirm();
   return (
     <div
       className="flex items-center gap-2.5 rounded-sm border border-border bg-panel-2 px-2.5 py-2 transition-fast data-loaded:border-accent-edge data-unsupported:opacity-55"
@@ -220,13 +223,17 @@ function DefinitionRow({
               Rename
             </Button>
             <Button
-              variant={deleteConfirming ? 'armed' : 'outline'}
+              variant={confirmDelete ? 'armed' : 'outline'}
               size="compact"
               title="Delete this war paint"
-              onClick={() => onDeleteKit(kit.defindex)}
+              onClick={() => {
+                if (!confirmDelete) return armDelete();
+                disarmDelete();
+                onDeleteKit(kit.defindex);
+              }}
             >
               <Trash2 size={12} />
-              {deleteConfirming ? 'Delete It?' : null}
+              {confirmDelete ? 'Delete It?' : null}
             </Button>
           </>
         )}
@@ -234,6 +241,21 @@ function DefinitionRow({
     </div>
   );
 }
+
+interface NewPaintForm {
+  open: boolean;
+  busy: boolean;
+  from: 'template' | 'copy';
+  template: number | null;
+  /** Null until something is typed. */
+  name: string | null;
+}
+
+const NEW_PAINT_FORM: NewPaintForm = { open: false, busy: false, from: 'template', template: null, name: null };
+
+// Outside the panel, which remounts whenever another paint is selected, as an example link in the form does.
+const useNewPaintForm = create<NewPaintForm>(() => NEW_PAINT_FORM);
+const patchForm = useNewPaintForm.setState;
 
 /** Definitions tab: a proto_defs container's kits. Mirrors the package panel so both read as one family. */
 export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
@@ -252,47 +274,19 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
   } = state;
   const [filter, setFilter] = useState('');
   const [confirmRemove, armRemove] = useArmedConfirm();
-  // The defindex of the paint whose delete is waiting for a second click.
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
-  // Held here, not in the form, so a failed create that remounts the body keeps the typed text.
-  const [creating, setCreating] = useState(false);
-  const [creatingTemplate, setCreatingTemplate] = useState<number | null>(null);
-  const [creatingName, setCreatingName] = useState('New war paint');
-  const [creatingBusy, setCreatingBusy] = useState(false);
-  const [creatingFrom, setCreatingFrom] = useState<'template' | 'copy'>('template');
+  const form = useNewPaintForm();
   const [creatingError, setCreatingError] = useState<string | null>(null);
-  const templateStatus = useOperationTemplatesStatus(creating);
+  const templateStatus = useOperationTemplatesStatus(form.open);
   const templates = templateStatus.data;
-  const template = templates?.templates.find((entry) => entry.defindex === creatingTemplate)
+  const template = templates?.templates.find((entry) => entry.defindex === form.template)
     ?? templates?.templates[0];
   const stockKit = state.selectedStockKit;
-  const copying = creatingFrom === 'copy' && stockKit !== undefined && state.exportSelectedStockKit !== undefined;
-
-  useEffect(() => {
-    if (confirmDelete === null) return;
-    const timer = window.setTimeout(() => setConfirmDelete(null), 3000);
-    return () => window.clearTimeout(timer);
-  }, [confirmDelete]);
-
-  const deleteWarPaint = (defindex: number) => {
-    if (confirmDelete !== defindex) {
-      setConfirmDelete(defindex);
-      return;
-    }
-    setConfirmDelete(null);
-    onDeleteWarPaint(defindex);
-  };
+  const copying = form.from === 'copy' && stockKit !== undefined && state.exportSelectedStockKit !== undefined;
+  const newName = form.name ?? (copying ? `${stockKit.name} copy` : 'New war paint');
 
   const query = filter.trim().toLowerCase();
-  const filteredKits = useMemo(
-    () =>
-      kits.filter(
-        (kit) =>
-          !query ||
-          kit.name.toLowerCase().includes(query) ||
-          String(kit.defindex).includes(query),
-      ),
-    [kits, query],
+  const filteredKits = kits.filter(
+    (kit) => kit.name.toLowerCase().includes(query) || String(kit.defindex).includes(query),
   );
 
   const candidateRow = packageCandidate && status !== 'importing' && (
@@ -304,7 +298,14 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
       >
         {packageCandidate.path}
       </span>
-      <Button variant="primary" size="compact" onClick={packageCandidate.onLoad}>
+      <Button
+        variant="primary"
+        size="compact"
+        onClick={() => {
+          patchForm({ open: false });
+          packageCandidate.onLoad();
+        }}
+      >
         Load From Package
       </Button>
     </div>
@@ -317,10 +318,10 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
       variant="outline"
       size="compact"
       data-slot="definitions-new"
-      aria-expanded={creating}
-      disabled={!state.canAddWarPaint || status === 'importing'}
+      aria-expanded={form.open}
+      disabled={!state.canAddWarPaint}
       title={state.canAddWarPaint ? undefined : 'Clear the imported proto_defs.vpd to create a new war paint.'}
-      onClick={() => setCreating((open) => !open)}
+      onClick={() => patchForm({ open: !form.open })}
     >
       <Plus size={12} />
       <span>New War Paint</span>
@@ -331,7 +332,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
   const copyWarPaint = async () => {
     const exportStockKit = state.exportSelectedStockKit;
     if (!exportStockKit) return;
-    setCreatingBusy(true);
+    patchForm({ busy: true });
     setCreatingError(null);
     try {
       const messages = await exportStockKit();
@@ -339,32 +340,30 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
         setCreatingError('This war paint sets a separate operation for each weapon and wear, so it cannot be copied yet.');
         return;
       }
-      if (await state.onCreateWarPaintCopy(messages, creatingName)) setCreating(false);
+      if (await state.onCreateWarPaintCopy(messages, newName)) patchForm(NEW_PAINT_FORM);
     } catch (cause) {
       setCreatingError(cause instanceof Error ? cause.message : 'The war paint could not be copied.');
     } finally {
-      setCreatingBusy(false);
+      patchForm({ busy: false });
     }
   };
 
   const createWarPaint = () => {
-    if (creatingBusy || !state.canAddWarPaint) return;
+    if (form.busy || !state.canAddWarPaint) return;
     if (copying) {
       void copyWarPaint();
       return;
     }
     if (!template) return;
-    setCreatingBusy(true);
-    void state.onCreateWarPaint(template.defindex, creatingName).then((created) => {
-      setCreatingBusy(false);
-      if (created) setCreating(false);
+    patchForm({ busy: true });
+    void state.onCreateWarPaint(template.defindex, newName).then((created) => {
+      patchForm(created ? NEW_PAINT_FORM : { busy: false });
     });
   };
 
   const chooseSource = (source: 'template' | 'copy') => {
-    setCreatingFrom(source);
+    patchForm(source === 'copy' ? { from: source, name: null } : { from: source });
     setCreatingError(null);
-    if (source === 'copy' && stockKit) setCreatingName(`${stockKit.name} copy`);
   };
 
   const examples = templates && template
@@ -373,9 +372,9 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
 
   const nameField = (
     <Control label="Name">
-      <TextField
-        value={creatingName}
-        onChange={setCreatingName}
+      <Input
+        value={newName}
+        onValueChange={(name) => patchForm({ name })}
         placeholder="New war paint"
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
@@ -384,7 +383,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
           }
           if (event.key === 'Escape') {
             event.preventDefault();
-            setCreating(false);
+            patchForm({ open: false });
           }
         }}
       />
@@ -392,7 +391,6 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
   );
 
   const createFields = (
-    // No card of its own; the tab already frames it.
     <div className={cn('flex w-full max-w-96 flex-none flex-col gap-2 p-3 text-left', COMPACT_INPUTS, status === 'loaded' ? 'max-w-none *:max-w-90' : 'mx-auto')}>
       <strong className="text-12 font-[650] text-text">New War Paint</strong>
       {stockKit && state.exportSelectedStockKit && (
@@ -414,7 +412,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
           <Control label="Template">
             <SelectField
               value={String(template.defindex)}
-              onChange={(value) => setCreatingTemplate(Number(value))}
+              onChange={(value) => patchForm({ template: Number(value) })}
               options={sortByGroup(templates.templates).map((entry) => ({
                 value: String(entry.defindex),
                 label: templateLabel(entry),
@@ -462,14 +460,14 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
             Retry
           </Button>
         )}
-        <Button variant="outline" size="compact" onClick={() => setCreating(false)}>
+        <Button variant="outline" size="compact" onClick={() => patchForm({ open: false })}>
           Cancel
         </Button>
         {canSubmit && (
           <Button
             variant="primary"
             size="compact"
-            disabled={creatingBusy || !state.canAddWarPaint}
+            disabled={form.busy || !state.canAddWarPaint}
             onClick={createWarPaint}
           >
             Create
@@ -486,7 +484,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
         <DiagnosticsList className={cn(DIAGNOSTICS_GUTTER, 'not-empty:mb-3')} diagnostics={diagnostics} />
       </>
     );
-    if (creating && status !== 'importing') {
+    if (form.open && status !== 'importing') {
       return (
         <div className="flex min-h-0 flex-1 flex-col" data-slot="definitions-panel" data-status={status}>
           {createForm(<>{createFields}{belowContent}</>, 'flex-1')}
@@ -503,9 +501,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
           </div>
         ) : (
           // A failed import takes priority over the pitch, so the pitch shrinks to leave room for its diagnostics.
-          <div className={cn('mx-auto flex max-w-85 flex-[1_0_auto] flex-col items-center justify-center gap-2.5 px-4 py-5 text-center text-dim', hasProblems && 'flex-none gap-1.75 pt-3 pb-0.5')}>
-            <ScrollText className="opacity-80" size={22} />
-            <strong className="text-12 text-text">No definitions imported</strong>
+          <EmptyState icon={<ScrollText size={22} />} title="No definitions imported" className={hasProblems ? 'flex-none gap-1.75 pt-3 pb-0.5' : undefined}>
             <span className="text-11 leading-normal">
               Import a paint's JSON files or a proto_defs.vpd, or start a new
               war paint from a stock template. Mounting a paint's archive
@@ -515,7 +511,7 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
               <ImportPicker state={state} label="Import Definitions" />
               {newPaintButton}
             </div>
-          </div>
+          </EmptyState>
         )}
         {belowContent}
       </div>
@@ -552,14 +548,14 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
         </Button>
       </div>
 
-      {creating && createForm(createFields, 'border-b border-border')}
+      {form.open && createForm(createFields, 'border-b border-border')}
       {candidateRow}
       <DiagnosticsList className={cn(DIAGNOSTICS_GUTTER, 'scrollbar-slim not-empty:max-h-[45%] not-empty:overflow-auto')} diagnostics={diagnostics} />
 
       {/* Padding on the inside, so that a create form filling a short drawer leaves no sliver of this list. */}
       <div className="scrollbar-slim min-h-0 flex-1 overflow-auto">
         <div className="flex min-h-full flex-col gap-1.5 px-3 pt-2 pb-3">
-          {filteredKits.length === 0 ? (
+          {kits.length > 0 && filteredKits.length === 0 ? (
             <div className="flex flex-auto items-center justify-center gap-2 text-11 text-dim">
               <Search size={16} /> No definitions match “{filter}”.
             </div>
@@ -568,11 +564,10 @@ export function DefinitionsPanel({ state }: { state: CustomDefinitionsState }) {
               <DefinitionRow
                 key={kit.id}
                 kit={kit}
-                deleteConfirming={confirmDelete === kit.defindex}
                 onSelectKit={onSelectKit}
                 onToggleKit={onToggleKit}
                 onRenameKit={onRenameWarPaint}
-                onDeleteKit={deleteWarPaint}
+                onDeleteKit={onDeleteWarPaint}
               />
             ))
           )}

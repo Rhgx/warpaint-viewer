@@ -63,19 +63,17 @@ export function Button({ className, variant, size, render, ...props }: ButtonPro
 }
 
 /** A button that opens a file picker. The input stays focusable, so the label draws its focus ring. Picking nothing calls nothing. */
-export function FileButton({ label, accept, multiple, busy, onFiles, className, children, ...props }: Omit<ButtonProps, 'render' | 'onChange'> & {
+export function FileButton({ label, accept, multiple, onFiles, className, children, ...props }: Omit<ButtonProps, 'render' | 'onChange'> & {
   label: string;
   accept: string;
   multiple?: boolean;
-  busy?: boolean;
   onFiles: (files: File[]) => void;
 }) {
   return (
     <Button
       size="compact"
       render={<label />}
-      className={cn('has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent data-busy:cursor-progress data-busy:opacity-60', className)}
-      data-busy={busy || undefined}
+      className={cn('has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent', className)}
       {...props}
     >
       {children}
@@ -84,7 +82,6 @@ export function FileButton({ label, accept, multiple, busy, onFiles, className, 
         className="sr-only"
         accept={accept}
         multiple={multiple}
-        disabled={busy}
         aria-label={label}
         onChange={(event) => {
           const files = [...(event.target.files ?? [])];

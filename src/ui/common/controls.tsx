@@ -2,7 +2,7 @@ import { Slider } from '@base-ui/react/slider';
 import { Toggle } from '@base-ui/react/toggle';
 import { Check, ChevronLeft, ChevronRight, Copy, Dices } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { ComponentProps, CSSProperties, KeyboardEvent, ReactNode } from 'react';
+import type { ComponentProps, CSSProperties, ReactNode } from 'react';
 
 import { preloadIntent, type PreloadIntent } from '../../hooks/useIntentPreload';
 import { useCopyText } from '../catalog/useCopyText';
@@ -12,8 +12,8 @@ import { Input } from '../primitives/Input';
 import { Select, SelectItem, SelectItemText, SelectPopup, SelectSearch, SelectTrigger, SelectValue } from '../primitives/Select';
 import { matchesSearch } from './searchText';
 
-export interface Option {
-  value: string;
+export interface Option<T extends string = string> {
+  value: T;
   label: string;
   /** One short line under the label in the open list; keep it unwrapped. */
   description?: string;
@@ -66,6 +66,7 @@ export function AssetIcon({
       loading={loading}
       fetchPriority={fetchPriority}
       style={{ width: size, height: size }}
+      onLoad={(e) => { e.currentTarget.style.visibility = ''; }}
       onError={(e) => {
         // Keep the reserved slot (no layout shift) but drop the broken image.
         e.currentTarget.style.visibility = 'hidden';
@@ -80,11 +81,11 @@ export function ControlLabel({ className, ...props }: ComponentProps<'span'>) {
   return <span className={cn('inline-flex items-center gap-1 text-11 text-dim', className)} {...props} />;
 }
 
-export function Control({ label, children, className, group = false }: { label: ReactNode; children: ReactNode; className?: string; group?: boolean }) {
+export function Control({ label, children, group = false }: { label: ReactNode; children: ReactNode; group?: boolean }) {
   const labelId = useId();
   const Container = group ? 'div' : 'label';
   return (
-    <Container className={cn(CONTROL, className)} data-slot="control" role={group ? 'group' : undefined} aria-labelledby={group ? labelId : undefined}>
+    <Container className={CONTROL} data-slot="control" role={group ? 'group' : undefined} aria-labelledby={group ? labelId : undefined}>
       <ControlLabel id={labelId}>{label}</ControlLabel>
       {children}
     </Container>
@@ -100,15 +101,15 @@ export function Row({ label, children }: { label: ReactNode; children: ReactNode
   );
 }
 
-export function SelectField({
+export function SelectField<T extends string>({
   value,
   onChange,
   options,
   className,
 }: {
-  value: string;
-  onChange: (v: string) => void;
-  options: Option[];
+  value: T;
+  onChange: (v: T) => void;
+  options: readonly Option<T>[];
   className?: string;
 }) {
   return (
@@ -120,7 +121,7 @@ export function SelectField({
     >
       <SelectTrigger className={className}>
         <SelectValue>
-          {(v: string) => options.find((o) => o.value === v)?.label ?? 'Select'}
+          {(v: T) => options.find((o) => o.value === v)?.label ?? 'Select'}
         </SelectValue>
       </SelectTrigger>
       <SelectPopup>
@@ -164,8 +165,7 @@ export function IconSelectField({
   const selected = options.find((o) => o.value === value);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const needle = query.trim();
-  const matchesQuery = (option: IconOption) => !needle || matchesSearch(option.label, needle);
+  const matchesQuery = (option: IconOption) => matchesSearch(option.label, query);
   const visibleCount = options.filter(matchesQuery).length;
 
   const stepValue = (delta: number) => {
@@ -312,12 +312,11 @@ export function WearSliderField({
     <div className="w-full px-1.75 pt-px" data-slot="wear-slider" style={{ '--wear-color': WEAR_COLORS[selected] } as CSSProperties}>
       <Slider.Root
         value={selected}
-        onValueChange={(v) => onChange(Math.round(Array.isArray(v) ? v[0] : v))}
+        onValueChange={(v) => onChange(v)}
         min={0}
         max={4}
         step={1}
         aria-label="Weapon wear"
-        aria-valuetext={names[selected] ?? WEAR_SHORT[selected]}
       >
         <Slider.Control className="flex h-5.5 cursor-pointer touch-none items-center">
           <Slider.Track className="relative h-1 w-full rounded-xs bg-border">
@@ -364,6 +363,16 @@ export function WearSliderField({
 // Inset focus ring, as the toggle clips anything outside it. Unselected matches ToggleGroup. Locked, both sides keep their team colour, greyed out.
 const TEAM_BUTTON = 'flex-[1_1_0] cursor-pointer border-0 bg-panel px-3 py-1.25 font-normal tracking-[0.5px] text-text transition-fast focus-ring focus-visible:-outline-offset-2 not-disabled:not-data-pressed:hover:bg-panel-2 not-disabled:data-pressed:font-semibold not-disabled:data-pressed:text-white disabled:cursor-not-allowed disabled:font-semibold disabled:opacity-66 disabled:saturate-38';
 
+export function CopySeedButton({ seed, ...props }: ComponentProps<typeof Button> & { seed: string }) {
+  const { notice, copy } = useCopyText();
+  const title = notice === 'Copied' ? 'Seed copied' : notice === 'Copy failed' ? 'Copy failed' : 'Copy seed';
+  return (
+    <Button title={title} aria-label={title} disabled={!seed} onClick={() => void copy(seed)} {...props}>
+      {notice === 'Copied' ? <Check size={14} className="text-pass" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+    </Button>
+  );
+}
+
 /**
  * Single-line seed input with an adjacent Randomize button (and optional Copy button).
  * Keeps the numeric field unobstructed while giving each action a full-size hit target.
@@ -373,20 +382,13 @@ export function SeedInput({
   randomizeLabel,
   onRandomize,
   showCopy = true,
-  copyValue,
   ...props
 }: ComponentProps<typeof Input> & {
   randomizeLabel: string;
   onRandomize: () => void;
   /** Shows a Copy button beside Randomize; disable when Copy lives in a surrounding label row. */
   showCopy?: boolean;
-  /** Seed string copied by the Copy action; defaults to `value` when string. */
-  copyValue?: string;
 }) {
-  const { notice, copy } = useCopyText();
-  const seedText = copyValue ?? (typeof props.value === 'string' ? props.value : '');
-  const copyTitle = notice === 'Copied' ? 'Seed copied' : notice === 'Copy failed' ? 'Copy failed' : 'Copy seed';
-
   return (
     <div className="flex min-w-0 items-center gap-1">
       <Input
@@ -404,16 +406,11 @@ export function SeedInput({
         <Dices size={15} aria-hidden="true" />
       </Button>
       {showCopy && (
-        <Button
+        <CopySeedButton
+          seed={typeof props.value === 'string' ? props.value : ''}
           size="icon"
           className="flex-none bg-panel"
-          title={copyTitle}
-          aria-label={copyTitle}
-          disabled={!seedText}
-          onClick={() => void copy(seedText)}
-        >
-          {notice === 'Copied' ? <Check size={14} className="text-pass" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-        </Button>
+        />
       )}
     </div>
   );
@@ -461,26 +458,5 @@ export function TeamToggle({
         BLU
       </Toggle>
     </div>
-  );
-}
-
-export function TextField({
-  value,
-  onChange,
-  placeholder,
-  onKeyDown,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
-}) {
-  return (
-    <Input
-      value={value}
-      placeholder={placeholder}
-      onValueChange={(v) => onChange(v)}
-      onKeyDown={onKeyDown}
-    />
   );
 }

@@ -88,11 +88,11 @@ function NoLinkNotice() {
 /** Assigns a source only once the card nears the viewport, so large grids stay cheap; the image element stays for layout. */
 function useNearViewport() {
   const elementRef = useRef<HTMLImageElement>(null);
-  const [nearViewport, setNearViewport] = useState(() => !('IntersectionObserver' in window));
+  const [nearViewport, setNearViewport] = useState(false);
 
   useEffect(() => {
     const element = elementRef.current;
-    if (!element || !('IntersectionObserver' in window)) return;
+    if (!element) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry?.isIntersecting) return;
@@ -122,15 +122,11 @@ function TexturePreview({
   const { elementRef, nearViewport } = useNearViewport();
   const [resolved, setResolved] = useState<{
     refPath: string;
-    fallbackUrl: string;
-    resolvePackageTexture: (ref: string) => Promise<string>;
     packageGeneration: number;
     url: string;
   } | null>(null);
   const isCurrent = resolved !== null
     && resolved.refPath === refPath
-    && resolved.fallbackUrl === fallbackUrl
-    && resolved.resolvePackageTexture === resolvePackageTexture
     && resolved.packageGeneration === packageGeneration;
   const src = isCurrent ? resolved.url : fallbackUrl;
   useEffect(() => {
@@ -139,13 +135,13 @@ function TexturePreview({
     if (!refPath || !resolvePackageTexture) return;
     void resolvePackageTexture(refPath)
       .then((url) => {
-        if (!cancelled) setResolved({ refPath, fallbackUrl, resolvePackageTexture, packageGeneration, url });
+        if (!cancelled) setResolved({ refPath, packageGeneration, url });
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [nearViewport, refPath, fallbackUrl, resolvePackageTexture, packageGeneration]);
+  }, [nearViewport, refPath, resolvePackageTexture, packageGeneration]);
   return <img className="size-full object-contain" ref={elementRef} src={nearViewport ? src : undefined} loading="lazy" alt="" />;
 }
 
@@ -197,6 +193,10 @@ export function AssetFilesPanel({
   const [filter, setFilter] = useState('');
   const [linkable] = useState(canLinkFiles);
   const [comparing, setComparing] = useState<Record<string, boolean>>({});
+  // Clearing the workspace also removes imports, so this follows the assets rather than the reset buttons.
+  if (Object.keys(comparing).some((ref) => !assets[ref])) {
+    setComparing(Object.fromEntries(Object.entries(comparing).filter(([ref]) => assets[ref])));
+  }
   const query = filter.trim().toLowerCase();
   const visible = slots.filter(
     (slot) =>
@@ -441,7 +441,14 @@ export function AssetFilesPanel({
                             </TexturePickButton>
                           )}
                           {asset && (
-                            <Button variant="outline" size="icon" className="flex-none" title="Restore the original file" aria-label={`Restore the original ${shortName(slot.ref)}`} onClick={() => onResetSlot(slot.ref)}>
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              className="flex-none"
+                              title="Restore the original file"
+                              aria-label={`Restore the original ${shortName(slot.ref)}`}
+                              onClick={() => onResetSlot(slot.ref)}
+                            >
                               <RotateCcw size={12} />
                             </Button>
                           )}

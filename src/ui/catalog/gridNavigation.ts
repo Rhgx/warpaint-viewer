@@ -5,12 +5,6 @@ export function stepGridVertical(
   columns: number,
   direction: 'up' | 'down',
 ): number | null {
-  const cols = Math.max(1, columns);
-  if (groups.length === 0) return null;
-  if (selectedId === null) {
-    return groups[0]?.[1][0]?.id ?? null;
-  }
-
   let groupIndex = -1;
   let itemIndex = -1;
   for (let g = 0; g < groups.length; g += 1) {
@@ -24,12 +18,12 @@ export function stepGridVertical(
   if (groupIndex < 0) return groups[0]?.[1][0]?.id ?? null;
 
   const kits = groups[groupIndex][1];
-  const col = itemIndex % cols;
-  const row = Math.floor(itemIndex / cols);
-  const lastRow = Math.floor((kits.length - 1) / cols);
+  const col = itemIndex % columns;
+  const row = Math.floor(itemIndex / columns);
+  const lastRow = Math.floor((kits.length - 1) / columns);
 
   if (direction === 'down') {
-    if (itemIndex + cols < kits.length) return kits[itemIndex + cols].id;
+    if (itemIndex + columns < kits.length) return kits[itemIndex + columns].id;
     if (row < lastRow) return kits[kits.length - 1].id;
     if (groupIndex + 1 < groups.length) {
       const nextKits = groups[groupIndex + 1][1];
@@ -38,10 +32,10 @@ export function stepGridVertical(
     return selectedId;
   }
 
-  if (itemIndex - cols >= 0) return kits[itemIndex - cols].id;
+  if (itemIndex - columns >= 0) return kits[itemIndex - columns].id;
   if (groupIndex > 0) {
     const prevKits = groups[groupIndex - 1][1];
-    const prevLastRowStart = Math.floor((prevKits.length - 1) / cols) * cols;
+    const prevLastRowStart = Math.floor((prevKits.length - 1) / columns) * columns;
     return prevKits[Math.min(prevLastRowStart + col, prevKits.length - 1)]?.id ?? selectedId;
   }
   return selectedId;

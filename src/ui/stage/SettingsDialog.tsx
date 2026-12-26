@@ -65,7 +65,6 @@ function ThemePicker() {
   );
 }
 
-// Toolbar button plus the modal it opens; self-contained so the toolbar only places it.
 export function SettingsDialog() {
   const showPaintkitDetails = useSettings((s) => s.showPaintkitDetails);
   const setShowPaintkitDetails = useSettings((s) => s.setShowPaintkitDetails);

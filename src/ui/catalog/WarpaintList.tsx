@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FocusEvent, KeyboardEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { ArrowDownNarrowWide, ArrowUpNarrowWide, Check, LayoutGrid, List } from 'lucide-react';
 
 import { AssetIcon, SelectField } from '../common/controls';
@@ -8,8 +8,8 @@ import { Button } from '../primitives/Button';
 import { SearchField } from '../primitives/Input';
 import { ToggleGroup } from '../primitives/ToggleGroup';
 import { preloadIntent, type PreloadIntent } from '../../hooks/useIntentPreload';
-import type { Grade, PaintkitEntry, TextureDirectory, TextureDirectoryEntry } from '../../data/types';
-import { isCustomKitId, paintkitDefindex } from '../../protodefs/types';
+import type { Grade, PaintkitEntry, TextureDirectory } from '../../data/types';
+import { paintkitDefindex } from '../../protodefs/types';
 import { useTextureDirectory } from '../../hooks/useTextureDirectory';
 import { useOperationTemplates } from '../../hooks/useOperationTemplates';
 import { PaintkitDetailsButton } from './PaintkitDetailsButton';
@@ -63,7 +63,8 @@ const ROW = 'grade-tint my-px mr-1.25 scroll-mt-9 flex w-[calc(100%-5px)] cursor
 const ROW_WITH_DETAILS = `${ROW} pr-9.5`;
 const ROW_PLAIN = `${ROW} pr-2.5`;
 
-const PaintTile = memo(function PaintTile({
+const CatalogItem = memo(function CatalogItem({
+  view,
   kit,
   selected,
   icon,
@@ -74,45 +75,46 @@ const PaintTile = memo(function PaintTile({
   directory,
   paintkits,
 }: {
+  view: CatalogView;
   kit: PaintkitEntry;
   selected: boolean;
   icon: string | undefined;
   prioritizeIcon: boolean;
   onSelect: (id: number) => void;
-  onPreload?: PreloadIntent;
+  onPreload: PreloadIntent;
   showDetails: boolean;
   directory: TextureDirectory | null;
   paintkits: readonly PaintkitEntry[];
 }) {
-  const select = useCallback(() => onSelect(kit.id), [kit.id, onSelect]);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const entry: TextureDirectoryEntry | undefined = directory && !isCustomKitId(kit.id)
-    ? directory.entries[kit.id]
-    : undefined;
-  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
-  };
-  const tile = (
+  const isTile = view === 'grid';
+  const iconImage = (
+    <AssetIcon
+      src={icon}
+      size={isTile ? 44 : 42}
+      loading={prioritizeIcon ? 'eager' : 'lazy'}
+      fetchPriority={prioritizeIcon ? 'high' : 'auto'}
+    />
+  );
+  const buttonProps = {
+    type: 'button',
+    'data-kit-id': kit.id,
+    'data-selected': selected || undefined,
+    'data-grade': kit.grade,
+    ...preloadIntent(`kit:${kit.id}`, onPreload),
+    onClick: () => onSelect(kit.id),
+  } as const;
+  const button = isTile ? (
     <button
-      type="button"
-      data-kit-id={kit.id}
+      {...buttonProps}
       data-slot="catalog-tile"
-      data-selected={selected || undefined}
       className="grade-tint relative flex h-full w-full cursor-pointer flex-col items-center justify-start gap-1 rounded-sm border-2 border-(--item-grade-border) bg-panel-2 px-1 pt-1.5 pb-1.25 [transition:var(--transition-fast),outline-color_140ms_ease] focus-ring scroll-mt-9 hover:border-strong data-selected:bg-accent-soft data-selected:shadow-[inset_0_0_0_1px_var(--accent)]"
-      {...preloadIntent(`kit:${kit.id}`, onPreload)}
-      onClick={select}
-      data-grade={kit.grade}
       title={showDetails ? `${kit.name} (#${paintkitDefindex(kit.id)})` : kit.name}
       aria-label={kit.name}
     >
-      <AssetIcon
-        src={icon}
-        size={44}
-        loading={prioritizeIcon ? 'eager' : 'lazy'}
-        fetchPriority={prioritizeIcon ? 'high' : 'auto'}
-      />
+      {iconImage}
       <span className="line-clamp-2 w-full text-center text-10 leading-tight text-(--item-grade-text) in-data-selected:font-semibold in-data-selected:text-text">
         {kit.name}
       </span>
@@ -123,116 +125,38 @@ const PaintTile = memo(function PaintTile({
         </span>
       )}
     </button>
-  );
-  if (!showDetails) return tile;
-  return (
-    <div
-      className="relative"
-      data-slot="catalog-tile-wrap"
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
-      onBlur={handleBlur}
-    >
-      {tile}
-      {(selected || hovered || focused || detailsOpen) && (
-        <PaintkitDetailsButton
-          defindex={paintkitDefindex(kit.id)}
-          kitName={kit.name}
-          entry={entry}
-          directory={directory}
-          paintkits={paintkits}
-          onSelectKit={onSelect}
-          side="right"
-          className="absolute top-1 left-1 bg-panel/85"
-          onOpenChange={setDetailsOpen}
-          stockKit={!isCustomKitId(kit.id)}
-        />
-      )}
-    </div>
-  );
-});
-
-const PaintListItem = memo(function PaintListItem({
-  kit,
-  selected,
-  icon,
-  prioritizeIcon,
-  onSelect,
-  onPreload,
-  showDetails,
-  directory,
-  paintkits,
-}: {
-  kit: PaintkitEntry;
-  selected: boolean;
-  icon: string | undefined;
-  prioritizeIcon: boolean;
-  onSelect: (id: number) => void;
-  onPreload?: PreloadIntent;
-  showDetails: boolean;
-  directory: TextureDirectory | null;
-  paintkits: readonly PaintkitEntry[];
-}) {
-  const select = useCallback(() => onSelect(kit.id), [kit.id, onSelect]);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
-  };
-  // Imported kits are excluded: Pyxell's entry describes the stock paint.
-  const entry: TextureDirectoryEntry | undefined = directory && !isCustomKitId(kit.id)
-    ? directory.entries[kit.id]
-    : undefined;
-  const row = (
-    <button
-      type="button"
-      data-kit-id={kit.id}
-      data-slot="catalog-row"
-      data-selected={selected || undefined}
-      className={showDetails ? ROW_WITH_DETAILS : ROW_PLAIN}
-      {...preloadIntent(`kit:${kit.id}`, onPreload)}
-      onClick={select}
-      data-grade={kit.grade}
-    >
+  ) : (
+    <button {...buttonProps} data-slot="catalog-row" className={showDetails ? ROW_WITH_DETAILS : ROW_PLAIN}>
       <span className="flex size-10.5 flex-none items-center justify-center overflow-hidden rounded-sm bg-panel-2">
-        <AssetIcon
-          src={icon}
-          size={42}
-          loading={prioritizeIcon ? 'eager' : 'lazy'}
-          fetchPriority={prioritizeIcon ? 'high' : 'auto'}
-        />
+        {iconImage}
       </span>
       <span className="truncate text-(--item-grade-text) in-data-selected:text-text">{kit.name}</span>
     </button>
   );
-  if (!showDetails) return row;
+  if (!showDetails) return button;
   // The details button is a sibling (buttons cannot nest). It mounts only for the selected,
-  // hovered, or focused row, since a popover on every row made remounting about four times slower.
+  // hovered, or focused paint, since a popover on every row made remounting about four times slower.
   // It stays while its card is open, since the card sits outside the row.
   return (
     <div
       className="relative"
-      data-slot="catalog-row-wrap"
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
-      onBlur={handleBlur}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
     >
-      {row}
+      {button}
       {(selected || hovered || focused || detailsOpen) && (
         <PaintkitDetailsButton
-          defindex={paintkitDefindex(kit.id)}
-          kitName={kit.name}
-          entry={entry}
+          kit={kit}
           directory={directory}
           paintkits={paintkits}
           onSelectKit={onSelect}
           side="right"
-          className="absolute top-1/2 right-3.25 -translate-y-1/2"
+          className={isTile ? 'absolute top-1 left-1 bg-panel/85' : 'absolute top-1/2 right-3.25 -translate-y-1/2'}
           onOpenChange={setDetailsOpen}
-          stockKit={!isCustomKitId(kit.id)}
         />
       )}
     </div>
@@ -240,24 +164,10 @@ const PaintListItem = memo(function PaintListItem({
 });
 
 // Reads the rendered CSS grid track count so ArrowUp/ArrowDown stay accurate even when the
-// first group has fewer tiles than a full row. Falls back to measuring tile positions.
+// first group has fewer tiles than a full row.
 function countGridColumns(container: Element | null): number {
-  const grid = container?.querySelector<HTMLElement>('[data-slot="catalog-tile-grid"]');
-  if (!grid) return 1;
-  const template = window.getComputedStyle(grid).gridTemplateColumns;
-  if (template && template !== 'none') {
-    const tracks = template.trim().split(/\s+/).filter(Boolean);
-    if (tracks.length > 0) return tracks.length;
-  }
-  const tiles = grid.querySelectorAll<HTMLElement>('[data-slot="catalog-tile"]');
-  if (tiles.length === 0) return 1;
-  const firstTop = tiles[0].offsetTop;
-  let count = 0;
-  for (const tile of tiles) {
-    if (tile.offsetTop !== firstTop) break;
-    count += 1;
-  }
-  return count || 1;
+  const grid = container?.querySelector('[data-slot="catalog-tile-grid"]');
+  return grid ? window.getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
 }
 
 // Left panel: a search field and a collection dropdown filter a grouped list.
@@ -270,19 +180,19 @@ export const WarpaintList = memo(function WarpaintList({
   onPreload,
   collectionIcons,
   paintIcons,
-  visibilityTrackedKitIds = [],
+  visibilityTrackedKitIds,
   onVisibleKitIdsChange,
 }: {
   paintkits: PaintkitEntry[];
   selectedId: number | null;
   onSelect: (id: number) => void;
-  onPreload?: PreloadIntent;
+  onPreload: PreloadIntent;
   collectionIcons: Record<string, string>;
   paintIcons: Record<number, string>;
   /** Restricts visibility observation to entries with deferred work. */
-  visibilityTrackedKitIds?: readonly number[];
+  visibilityTrackedKitIds: readonly number[];
   /** Reports catalog entries intersecting the scroll viewport for deferred work. */
-  onVisibleKitIdsChange?: (ids: readonly number[]) => void;
+  onVisibleKitIdsChange: (ids: readonly number[]) => void;
 }) {
   const [filter, setFilter] = useState('');
   const [reversed, setReversed] = useState(() => {
@@ -323,13 +233,10 @@ export const WarpaintList = memo(function WarpaintList({
     return reversed ? list.reverse() : list;
   }, [paintkits, reversed]);
 
-  const collectionOptions = useMemo(
-    () => [
-      { value: '', label: 'All Collections' },
-      ...collections.map((c) => ({ value: c.name, label: `${c.name} (${c.count})` })),
-    ],
-    [collections],
-  );
+  const collectionOptions = [
+    { value: '', label: 'All Collections' },
+    ...collections.map((c) => ({ value: c.name, label: `${c.name} (${c.count})` })),
+  ];
 
   const q = filter.trim().toLowerCase();
   const isFiltering = q.length > 0;
@@ -365,8 +272,6 @@ export const WarpaintList = memo(function WarpaintList({
           ? paintkits.filter((p) => (p.collection ?? 'Uncategorized') === activeCollection)
           : paintkits;
 
-    if (!isFiltering && activeCollection) return [[activeCollection, [...source].sort(byGradeThenName)]];
-
     const byCollection = new Map<string, PaintkitEntry[]>();
     for (const p of source) {
       const key = p.collection ?? 'Uncategorized';
@@ -383,18 +288,13 @@ export const WarpaintList = memo(function WarpaintList({
   }, [paintkits, q, idQuery, isFiltering, activeCollection, collections, opQuery, operationKits]);
 
   useEffect(() => {
-    if (!onVisibleKitIdsChange) return;
     if (visibilityTrackedKitIds.length === 0) {
       onVisibleKitIdsChange([]);
       return;
     }
     const container = containerRef.current;
     const viewport = scrollerRef.current;
-    if (!container || !viewport || typeof IntersectionObserver === 'undefined') {
-      // Without IntersectionObserver, every tracked kit counts as visible.
-      onVisibleKitIdsChange(visibilityTrackedKitIds);
-      return;
-    }
+    if (!container || !viewport) return;
 
     const tracked = new Set(visibilityTrackedKitIds);
     const visible = new Set<number>();
@@ -404,7 +304,6 @@ export const WarpaintList = memo(function WarpaintList({
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         const id = Number((entry.target as HTMLElement).dataset.kitId);
-        if (!Number.isFinite(id)) continue;
         if (entry.isIntersecting && entry.intersectionRatio > 0) visible.add(id);
         else visible.delete(id);
       }
@@ -438,15 +337,10 @@ export const WarpaintList = memo(function WarpaintList({
     containerRef.current?.querySelector<HTMLElement>(`[data-kit-id="${selectedId}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [selectedId, view]);
 
-  const moveSelection = (nextIndex: number) => {
-    const kit = flatKits[nextIndex];
-    if (kit) onSelect(kit.id);
-  };
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // Leave typing in the search field and the collection select alone.
+    // Leave typing in the search field and the collection select alone. Keys pressed in a popup also bubble here through React.
     const target = event.target as HTMLElement;
-    if (target.closest('input, [data-slot="select-trigger"], [data-slot="select-popup"]')) return;
+    if (!event.currentTarget.contains(target) || target.closest('input, [data-slot="select-trigger"]')) return;
     if (flatKits.length === 0) return;
 
     const navKeys = view === 'grid'
@@ -455,32 +349,38 @@ export const WarpaintList = memo(function WarpaintList({
     if (!navKeys.includes(event.key)) return;
     event.preventDefault();
 
-    const currentIndex = selectedId !== null ? flatKits.findIndex((k) => k.id === selectedId) : -1;
-    const last = flatKits.length - 1;
-
-    if (event.key === 'Home') {
-      moveSelection(0);
-      return;
-    }
-    if (event.key === 'End') {
-      moveSelection(last);
-      return;
-    }
-
-    if (view === 'list') {
-      if (event.key === 'ArrowDown') moveSelection(currentIndex < 0 ? 0 : Math.min(currentIndex + 1, last));
-      else if (event.key === 'ArrowUp') moveSelection(currentIndex < 0 ? 0 : Math.max(currentIndex - 1, 0));
-      return;
-    }
-
-    const columns = countGridColumns(containerRef.current);
-    if (event.key === 'ArrowRight') moveSelection(currentIndex < 0 ? 0 : Math.min(currentIndex + 1, last));
-    else if (event.key === 'ArrowLeft') moveSelection(currentIndex < 0 ? 0 : Math.max(currentIndex - 1, 0));
-    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (view === 'grid' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      const columns = countGridColumns(containerRef.current);
       const nextId = stepGridVertical(groups, selectedId, columns, event.key === 'ArrowDown' ? 'down' : 'up');
       if (nextId !== null) onSelect(nextId);
+      return;
     }
+
+    // -1 when the selected paint is filtered out, so any step lands on the first paint.
+    const currentIndex = flatKits.findIndex((k) => k.id === selectedId);
+    const last = flatKits.length - 1;
+    let nextIndex = 0;
+    if (event.key === 'End') nextIndex = last;
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') nextIndex = Math.min(currentIndex + 1, last);
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') nextIndex = Math.max(currentIndex - 1, 0);
+    onSelect(flatKits[nextIndex].id);
   };
+
+  const renderItem = (kit: PaintkitEntry) => (
+    <CatalogItem
+      key={kit.id}
+      view={view}
+      kit={kit}
+      selected={kit.id === selectedId}
+      icon={paintIcons[kit.id]}
+      prioritizeIcon={prioritizePaintIcons}
+      onSelect={onSelect}
+      onPreload={onPreload}
+      showDetails={showDetails}
+      directory={directory}
+      paintkits={paintkits}
+    />
+  );
 
   return (
     <div className="flex min-h-0 w-full min-w-85 flex-col mobile:min-w-0" data-slot="catalog" ref={containerRef} onKeyDown={handleKeyDown}>
@@ -553,37 +453,9 @@ export const WarpaintList = memo(function WarpaintList({
             )}
             {view === 'grid' ? (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-1.5 pt-1.5 pr-3 pb-2 pl-2 touch:grid-cols-[repeat(auto-fill,minmax(84px,1fr))]" data-slot="catalog-tile-grid">
-                {kits.map((kit) => (
-                  <PaintTile
-                    key={kit.id}
-                    kit={kit}
-                    selected={kit.id === selectedId}
-                    icon={paintIcons[kit.id]}
-                    prioritizeIcon={prioritizePaintIcons}
-                    onSelect={onSelect}
-                    onPreload={onPreload}
-                    showDetails={showDetails}
-                    directory={directory}
-                    paintkits={paintkits}
-                  />
-                ))}
+                {kits.map(renderItem)}
               </div>
-            ) : (
-              kits.map((kit) => (
-                <PaintListItem
-                  key={kit.id}
-                  kit={kit}
-                  selected={kit.id === selectedId}
-                  icon={paintIcons[kit.id]}
-                  prioritizeIcon={prioritizePaintIcons}
-                  onSelect={onSelect}
-                  onPreload={onPreload}
-                  showDetails={showDetails}
-                  directory={directory}
-                  paintkits={paintkits}
-                />
-              ))
-            )}
+            ) : kits.map(renderItem)}
           </div>
         ))}
       </div>

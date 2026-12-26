@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
+import { create } from 'zustand';
 import {
   Download,
   FileDown,
@@ -15,13 +16,13 @@ import type {
   ExportDefinitionsContext,
   ExportItem,
 } from '../../workbench/exportTypes';
-import { ControlLabel, TextField } from '../common/controls';
+import { ControlLabel } from '../common/controls';
 import { formatSize } from '../common/formatSize';
 import { matchesSearch } from '../common/searchText';
-import { Button } from '../primitives/Button';
+import { Button, FileButton } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { EmptyState } from '../primitives/EmptyState';
-import { COMPACT_INPUTS, SearchField } from '../primitives/Input';
+import { COMPACT_INPUTS, Input, SearchField } from '../primitives/Input';
 import { InlineNotice } from '../primitives/Notice';
 import { PATH_TEXT, SECTION_TITLE } from '../primitives/textStyles';
 import { ToggleGroup } from '../primitives/ToggleGroup';
@@ -29,7 +30,7 @@ import { ToggleGroup } from '../primitives/ToggleGroup';
 interface ExportPanelProps {
   items: ExportItem[];
   /** Asset recipes are still resolving; exporting now could produce a partial pack. */
-  loading?: boolean;
+  loading: boolean;
   textureMetadata?: Record<string, TextureMetadata>;
   paintName?: string;
   weaponName?: string;
@@ -38,7 +39,7 @@ interface ExportPanelProps {
   snapshotDate?: string | null;
   definitions?: ExportDefinitionsContext;
   /** Lets the empty state link to the Files and Package tabs, which act on the selected paint. */
-  onGoToTab?: (tab: 'files' | 'package') => void;
+  onGoToTab: (tab: 'files' | 'package') => void;
 }
 
 const CONTAINER_OPTIONS: { value: 'vpk' | 'zip'; label: string }[] = [
@@ -78,23 +79,13 @@ function PaintPicker({
   onChange: (value: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  const trimmed = query.trim();
-  const matches = useMemo(
-    () => (trimmed
-      ? kits.filter((kit) => matchesSearch(kit.name, trimmed))
-      : kits),
-    [kits, trimmed],
-  );
+  const matches = kits.filter((kit) => matchesSearch(kit.name, query));
   const selected = kits.find((kit) => String(kit.defindex) === value);
-  const visibleMatches = useMemo(() => {
-    if (matches.length <= PAINT_PICKER_INITIAL_RESULTS) return matches;
-    const firstMatches = matches.slice(0, PAINT_PICKER_INITIAL_RESULTS);
-    // Keep the selected kit listed even when it falls outside the first page.
-    if (selected && !firstMatches.some((kit) => kit.defindex === selected.defindex)) {
-      return [selected, ...firstMatches.slice(0, PAINT_PICKER_INITIAL_RESULTS - 1)];
-    }
-    return firstMatches;
-  }, [matches, selected]);
+  let visibleMatches = matches.slice(0, PAINT_PICKER_INITIAL_RESULTS);
+  // Keep the selected kit listed even when it falls outside the first page.
+  if (matches.length > visibleMatches.length && selected && !visibleMatches.includes(selected)) {
+    visibleMatches = [selected, ...visibleMatches.slice(0, -1)];
+  }
   const hasMoreMatches = visibleMatches.length < matches.length;
 
   return (
@@ -119,8 +110,7 @@ function PaintPicker({
               type="button"
               role="option"
               aria-selected={String(kit.defindex) === value}
-              className="min-h-control flex-none cursor-pointer rounded-sm border-0 bg-transparent px-1.75 py-1 text-left text-11 text-dim focus-ring focus-visible:-outline-offset-2 hover:bg-accent/14 hover:text-text data-selected:bg-accent-soft data-selected:font-semibold data-selected:text-text"
-              data-selected={String(kit.defindex) === value ? '' : undefined}
+              className="min-h-control flex-none cursor-pointer rounded-sm border-0 bg-transparent px-1.75 py-1 text-left text-11 text-dim focus-ring focus-visible:-outline-offset-2 hover:bg-accent/14 hover:text-text aria-selected:bg-accent-soft aria-selected:font-semibold aria-selected:text-text"
               onClick={() => onChange(String(kit.defindex))}
             >
               {kit.name}
@@ -160,9 +150,42 @@ function defaultPackName(paintName: string | undefined): string {
   return sanitizePackName(paintName ? `${paintName} custom` : 'my warpaint');
 }
 
+interface ExportForm {
+  /** The paint this was filled in for. Another paint starts from its own defaults. */
+  paintName: string | undefined;
+  packName: string;
+  container: 'zip' | 'vpk';
+  compression: ExportCompression;
+  definitionsMode: 'overwrite' | 'append';
+  targetDefindex: string;
+  inGameName: string;
+  /** Null means the shipped snapshot, which is the case for almost everyone. */
+  baseContainer: { name: string; bytes: Uint8Array } | null;
+}
+
+function newExportForm(paintName: string | undefined): ExportForm {
+  return {
+    paintName,
+    packName: defaultPackName(paintName),
+    container: 'vpk',
+    compression: 'auto',
+    definitionsMode: 'overwrite',
+    targetDefindex: '',
+    inGameName: humanizePaintName(paintName),
+    baseContainer: null,
+  };
+}
+
+function formForPaint(form: ExportForm, paintName: string | undefined): ExportForm {
+  return form.paintName === paintName ? form : newExportForm(paintName);
+}
+
+// Outside the panel, which unmounts whenever another workbench tab opens.
+const useExportForm = create<ExportForm>(() => newExportForm(undefined));
+
 export function ExportPanel({
   items,
-  loading = false,
+  loading,
   textureMetadata,
   paintName,
   weaponName,
@@ -171,14 +194,10 @@ export function ExportPanel({
   definitions,
   onGoToTab,
 }: ExportPanelProps) {
-  const [packName, setPackName] = useState(() => defaultPackName(paintName));
-  const [container, setContainer] = useState<'zip' | 'vpk'>('vpk');
-  const [compression, setCompression] = useState<ExportCompression>('auto');
-  const [definitionsMode, setDefinitionsMode] = useState<'overwrite' | 'append'>('overwrite');
-  const [targetDefindex, setTargetDefindex] = useState('');
-  const [inGameName, setInGameName] = useState(() => humanizePaintName(paintName));
-  // Null means the shipped snapshot, which is the case for almost everyone.
-  const [baseContainer, setBaseContainer] = useState<{ name: string; bytes: Uint8Array } | null>(null);
+  const { packName, container, compression, definitionsMode, targetDefindex, inGameName, baseContainer } =
+    formForPaint(useExportForm(), paintName);
+  const patchForm = (patch: Partial<ExportForm>) =>
+    useExportForm.setState((current) => ({ ...formForPaint(current, paintName), ...patch }));
   const [baseError, setBaseError] = useState('');
 
   // A paint from imported definitions must carry them or it cannot show up in game.
@@ -207,62 +226,48 @@ export function ExportPanel({
     ? `TF2 definitions from ${snapshotDay}, included`
     : 'TF2 definitions, included';
 
-  const packageFileCount = definitions?.packageFileCount;
-  const packageMounted = definitions?.packageMounted;
-  const unresolvedTextureRefs = definitions?.unresolvedTextureRefs;
-
-  const plan = useMemo(() => {
-    const files = items.map((item) => ({
-      ref: item.ref,
-      path: exportPathFor(item.ref),
-      lossless: compression === 'lossless' || item.kind === 'mask' || item.kind === 'sticker-mask',
-      bytes: item.size
-        ? estimateBytes(item.kind, compression, item.size.width, item.size.height)
-        : undefined,
-      size: item.size,
-    }));
-    const warnings = items.flatMap((item) =>
-      warningsFor(item.ref, item.size?.width, item.size?.height, textureMetadata?.[item.ref]),
+  const files = items.map((item) => ({
+    ref: item.ref,
+    path: exportPathFor(item.ref),
+    lossless: compression === 'lossless' || item.kind === 'mask' || item.kind === 'sticker-mask',
+    bytes: item.size
+      ? estimateBytes(item.kind, compression, item.size.width, item.size.height)
+      : undefined,
+    size: item.size,
+  }));
+  const warnings = items.flatMap((item) =>
+    warningsFor(item.ref, item.size?.width, item.size?.height, textureMetadata?.[item.ref]),
+  );
+  // A definition with no artwork installs cleanly and then renders nothing.
+  // Published packs often name texture paths their archive lacks; the viewer then draws stock textures.
+  if (writesDefinitions && items.length === 0 && !definitions?.packageFileCount) {
+    warnings.push(
+      definitions?.packageMounted
+        ? 'None of this paint’s textures could be matched in the mounted package, so the pack carries its definitions only. The viewer is showing stock textures for the same reason: the paint’s texture paths and the archive’s layout do not line up.'
+        : 'This pack carries the paint’s definitions but no textures. Replace its artwork in the Files tab, or mount the package its textures come from.',
     );
-    // A definition with no artwork installs cleanly and then renders nothing.
-    // Published packs often name texture paths their archive lacks; the viewer then draws stock textures.
-    if (writesDefinitions && items.length === 0 && !packageFileCount) {
-      warnings.push(
-        packageMounted
-          ? 'None of this paint’s textures could be matched in the mounted package, so the pack carries its definitions only. The viewer is showing stock textures for the same reason: the paint’s texture paths and the archive’s layout do not line up.'
-          : 'This pack carries the paint’s definitions but no textures. Replace its artwork in the Files tab, or mount the package its textures come from.',
-      );
-    }
-    if (writesDefinitions && unresolvedTextureRefs?.length) {
-      warnings.push(
-        `${unresolvedTextureRefs.length} custom texture path${unresolvedTextureRefs.length === 1 ? '' : 's'} `
-        + `named by this paint exist in neither the mounted package nor TF2's stock data `
-        + `(for example ${unresolvedTextureRefs[0]}). The source package is incomplete.`,
-      );
-    }
-    const total = files.reduce((sum, file) => sum + (file.bytes ?? 0), 0);
-    return { files, warnings, total };
-  }, [
-    items,
-    compression,
-    textureMetadata,
-    writesDefinitions,
-    packageFileCount,
-    packageMounted,
-    unresolvedTextureRefs,
-  ]);
+  }
+  const unresolvedTextureRefs = definitions?.unresolvedTextureRefs;
+  if (writesDefinitions && unresolvedTextureRefs?.length) {
+    warnings.push(
+      `${unresolvedTextureRefs.length} custom texture path${unresolvedTextureRefs.length === 1 ? '' : 's'} `
+      + `named by this paint exist in neither the mounted package nor TF2's stock data `
+      + `(for example ${unresolvedTextureRefs[0]}). The source package is incomplete.`,
+    );
+  }
+  const totalBytes = files.reduce((sum, file) => sum + (file.bytes ?? 0), 0);
 
   // Checked on pick, not at export, so a non-container file is reported while the picker is open.
   const adoptBaseContainer = async (file: File) => {
     setBaseError('');
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const { parseProtoDefGroups } = await import('../../export/protoWrite');
+      const { DEF_TYPE_PAINTKIT_DEFINITION, parseProtoDefGroups } = await import('../../export/protoWrite');
       const groups = parseProtoDefGroups(bytes);
-      if (!groups.some((group) => group.defType === 9 && group.payloads.length > 0)) {
+      if (!groups.some((group) => group.defType === DEF_TYPE_PAINTKIT_DEFINITION && group.payloads.length > 0)) {
         throw new Error('This file has no war paint definitions in it.');
       }
-      setBaseContainer({ name: file.name, bytes });
+      patchForm({ baseContainer: { name: file.name, bytes } });
     } catch (cause) {
       setBaseError(cause instanceof Error ? cause.message : 'That file could not be read as proto_defs.');
     }
@@ -282,19 +287,19 @@ export function ExportPanel({
             it something to work with:
           </span>
           <span className="mt-0.5 flex flex-wrap justify-center gap-1.5">
-            <Button variant="outline" size="compact" onClick={() => onGoToTab?.('files')}>Replace a Texture</Button>
-            <Button variant="outline" size="compact" onClick={() => onGoToTab?.('package')}>Mount an Archive</Button>
+            <Button variant="outline" size="compact" onClick={() => onGoToTab('files')}>Replace a Texture</Button>
+            <Button variant="outline" size="compact" onClick={() => onGoToTab('package')}>Mount an Archive</Button>
           </span>
         </EmptyState>
       </div>
     );
   }
 
-  const columnCount = 1 + Number(writesDefinitions) + Number(plan.files.length > 0);
-  const hasNotes = plan.warnings.length > 0 || buildNotes.length > 0;
+  const columnCount = 1 + Number(writesDefinitions) + Number(files.length > 0);
+  const hasNotes = warnings.length > 0 || buildNotes.length > 0;
   const notes = (
     <div className="flex flex-col gap-1">
-      {plan.warnings.map((warning) => (
+      {warnings.map((warning) => (
         <InlineNotice key={warning}>{warning}</InlineNotice>
       ))}
       {buildNotes.map((note) => (
@@ -319,14 +324,14 @@ export function ExportPanel({
         data-slot="export-grid"
       >
         {/* Beside the choices when there is a column to share, as the drawer is too short to stack them. */}
-        {hasNotes && plan.files.length === 0 && (
+        {hasNotes && files.length === 0 && (
           <div className="col-span-full border-b border-border px-3 py-2.5">{notes}</div>
         )}
         <section className={COL} aria-label="Pack">
           <h3 className={COL_TITLE}>Pack</h3>
           <label className={FIELD}>
             <ControlLabel>Name</ControlLabel>
-            <TextField value={packName} onChange={setPackName} placeholder="my warpaint" />
+            <Input value={packName} onValueChange={(packName) => patchForm({ packName })} placeholder="my warpaint" />
           </label>
           <div className={FIELD}>
             <ControlLabel>Deliver as</ControlLabel>
@@ -334,7 +339,7 @@ export function ExportPanel({
               radio
               size="compact"
               value={container}
-              onChange={setContainer}
+              onChange={(container) => patchForm({ container })}
               options={CONTAINER_OPTIONS}
               label="Delivery format"
             />
@@ -345,7 +350,7 @@ export function ExportPanel({
               radio
               size="compact"
               value={compression}
-              onChange={setCompression}
+              onChange={(compression) => patchForm({ compression })}
               options={COMPRESSION_OPTIONS}
               label="Texture compression"
             />
@@ -361,7 +366,7 @@ export function ExportPanel({
                 radio
                 size="compact"
                 value={definitionsMode}
-                onChange={setDefinitionsMode}
+                onChange={(definitionsMode) => patchForm({ definitionsMode })}
                 options={DEFINITIONS_OPTIONS}
                 label="How the paint is installed"
               />
@@ -372,7 +377,7 @@ export function ExportPanel({
                 <PaintPicker
                   kits={definitions.builtInKits}
                   value={targetDefindex}
-                  onChange={setTargetDefindex}
+                  onChange={(targetDefindex) => patchForm({ targetDefindex })}
                 />
                 {blocker && <InlineNotice>{blocker}</InlineNotice>}
               </div>
@@ -387,9 +392,9 @@ export function ExportPanel({
             )}
             <label className={FIELD}>
               <ControlLabel>Name in Game</ControlLabel>
-              <TextField
+              <Input
                 value={inGameName}
-                onChange={setInGameName}
+                onValueChange={(inGameName) => patchForm({ inGameName })}
                 placeholder={humanizePaintName(paintName) || 'War paint'}
               />
             </label>
@@ -404,24 +409,20 @@ export function ExportPanel({
                   : snapshotLabel}
               </span>
               {baseContainer ? (
-                <button type="button" className={BASE_ACTION} onClick={() => { setBaseContainer(null); setBaseError(''); }}>
+                <button type="button" className={BASE_ACTION} onClick={() => { patchForm({ baseContainer: null }); setBaseError(''); }}>
                   Use Ours
                 </button>
               ) : (
-                <label className={cn(BASE_ACTION, 'has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent')}>
+                <FileButton
+                  variant="link"
+                  size="inline"
+                  className={cn(BASE_ACTION, 'font-normal')}
+                  label="Use My Own proto_defs.vpd as the base definitions"
+                  accept=".vpd,.bin"
+                  onFiles={([file]) => void adoptBaseContainer(file)}
+                >
                   Use My Own
-                  <input
-                    className="sr-only"
-                    type="file"
-                    accept=".vpd,.bin"
-                    aria-label="Use My Own proto_defs.vpd as the base definitions"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = '';
-                      if (file) void adoptBaseContainer(file);
-                    }}
-                  />
-                </label>
+                </FileButton>
               )}
             </div>
             {baseError && <InlineNotice tone="error">{baseError}</InlineNotice>}
@@ -439,15 +440,15 @@ export function ExportPanel({
           </section>
         )}
 
-        {plan.files.length > 0 && (
+        {files.length > 0 && (
           <section className={cn(COL, 'min-h-0 @max-[900px]:col-span-full @max-[900px]:border-t @max-[900px]:border-r-0 @max-[560px]:border-t-0')} aria-label="Files">
             <h3 className={COL_TITLE}>
-              {plan.files.length} file{plan.files.length === 1 ? '' : 's'}
-              {plan.total > 0 ? ` · ~${formatSize(plan.total)}` : ''}
+              {files.length} file{files.length === 1 ? '' : 's'}
+              {totalBytes > 0 ? ` · ~${formatSize(totalBytes)}` : ''}
             </h3>
             {hasNotes && notes}
             <div className="scrollbar-slim flex min-h-0 flex-col gap-0.5 overflow-y-auto">
-              {plan.files.map((file) => (
+              {files.map((file) => (
                 <div className="flex items-baseline gap-2 rounded-sm bg-panel-2 px-1.5 py-1" key={file.ref}>
                   <span className={cn('min-w-0 flex-auto truncate text-text', PATH_TEXT)} title={file.path}>{file.path}</span>
                   <span className="flex-none text-11 text-dim">

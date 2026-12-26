@@ -38,7 +38,10 @@ export function SearchField({ value, onChange, placeholder, label, disabled, cla
         disabled={disabled}
         onValueChange={(next) => onChange(next)}
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && value) onChange('');
+          if (event.key !== 'Escape' || !value) return;
+          // Marked handled, so that the same key does not also close the workbench drawer.
+          event.preventDefault();
+          onChange('');
         }}
       />
       {value.length > 0 && (

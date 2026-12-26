@@ -51,7 +51,6 @@ function ImportPicker({
       accept={SOURCE_PACKAGE_ACCEPT}
       // Multipart VPKs need the _dir.vpk and every numbered segment together.
       multiple
-      busy={state.status === 'importing'}
       onFiles={state.onImport}
     >
       <Upload size={12} />
@@ -95,7 +94,7 @@ export function SourcePackagePanel({ state }: { state: SourcePackageState }) {
 
       {status === 'mounted' && summary && (
         <div className="flex min-h-6.25 items-center gap-1.75">
-          <span className="flex-none rounded-[3px] bg-accent px-1.25 py-0.5 text-10 font-bold tracking-[0.5px] text-accent-text" data-format={summary.format}>
+          <span className="flex-none rounded-[3px] bg-accent px-1.25 py-0.5 text-10 font-bold tracking-[0.5px] text-accent-text">
             {FORMAT_LABEL[summary.format]}
           </span>
           <span className={PACKAGE_NAME} title={summary.name}>

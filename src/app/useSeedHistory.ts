@@ -16,19 +16,17 @@ export function pushSeedHistory(stacks: SeedHistoryStacks, previousSeed: string,
   stacks.future.length = 0;
 }
 
-export function stepSeedUndo(stacks: SeedHistoryStacks, currentSeed: string, cap = SEED_HISTORY_CAP): string | null {
+export function stepSeedUndo(stacks: SeedHistoryStacks, currentSeed: string): string | null {
   const prev = stacks.past.pop();
   if (prev === undefined) return null;
   stacks.future.push(currentSeed);
-  if (stacks.future.length > cap) stacks.future.shift();
   return prev;
 }
 
-export function stepSeedRedo(stacks: SeedHistoryStacks, currentSeed: string, cap = SEED_HISTORY_CAP): string | null {
+export function stepSeedRedo(stacks: SeedHistoryStacks, currentSeed: string): string | null {
   const next = stacks.future.pop();
   if (next === undefined) return null;
   stacks.past.push(currentSeed);
-  if (stacks.past.length > cap) stacks.past.shift();
   return next;
 }
 

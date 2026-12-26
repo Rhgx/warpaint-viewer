@@ -1,14 +1,13 @@
-import { Fragment, memo, useId, useState } from 'react';
+import { memo, useId, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Aperture, Box, Camera, Check, Copy, Paintbrush, Redo2, Undo2 } from 'lucide-react';
+import { Aperture, Box, Camera, Paintbrush, Redo2, Undo2 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import type { PreloadIntent } from '../../hooks/useIntentPreload';
-import { useCopyText } from '../catalog/useCopyText';
 import {
-  Control, CONTROL, ControlLabel, IconSelectField, SeedInput, SelectField, SwatchSelectField, TeamToggle, WearSliderField,
+  Control, CONTROL, ControlLabel, CopySeedButton, IconSelectField, SeedInput, SelectField, SwatchSelectField, TeamToggle, WearSliderField,
 } from '../common/controls';
-import type { IconOption, SwatchOption } from '../common/controls';
+import type { IconOption, Option, SwatchOption } from '../common/controls';
 import { LIGHTING_PRESET_OPTIONS } from '../../viewer/lighting/lightingPresetIds';
 import { SHEEN_PRESETS, UNUSUAL_PRESETS, VIEW_ANGLES } from '../../viewer/presets';
 import type { Manifest } from '../../data/types';
@@ -41,7 +40,7 @@ const SCREENSHOT_SIZE_OPTIONS = [
   { value: '15360', label: '16K' },
 ].filter((option) => !TOUCH_ONLY_DEVICE || Number(option.value) <= 3840);
 
-const TURNTABLE_QUALITY_OPTIONS = [
+const TURNTABLE_QUALITY_OPTIONS: Option<TurntableQuality>[] = [
   { value: 'standard', label: 'Standard' },
   { value: 'high', label: 'High' },
   { value: 'maximum', label: 'Maximum' },
@@ -55,7 +54,6 @@ const TURNTABLE_FORMAT_DESCRIPTIONS: Record<TurntableFormat, string> = {
   mp4: 'Smallest, no transparency',
 };
 
-// A collapsible group. Expanded unless defaultOpen says otherwise; state is local and not persisted.
 export function InspectorSection({ title, icon, children, defaultOpen = true }: {
   title: string;
   icon: LucideIcon;
@@ -66,7 +64,7 @@ export function InspectorSection({ title, icon, children, defaultOpen = true }: 
   return (
     <PanelSection>
       <PanelSectionHeader open={open} icon={icon} onClick={() => setOpen((o) => !o)}>
-        <span>{title}</span>
+        {title}
       </PanelSectionHeader>
       {open && <div className="flex flex-col gap-2.5 px-0.5 pt-2 pb-2.5">{children}</div>}
     </PanelSection>
@@ -97,16 +95,13 @@ function SeedField({
   const labelId = useId();
   const [draft, setDraft] = useState(seed);
   const [focused, setFocused] = useState(false);
-  const { notice, copy } = useCopyText();
-  const copyTitle = notice === 'Copied' ? 'Seed copied' : notice === 'Copy failed' ? 'Copy failed' : 'Copy seed';
 
   const commit = () => {
-    const digits = draft.replace(/\D/g, '').slice(0, 20);
-    if (!digits) {
+    if (!draft) {
       setDraft(seed);
       return;
     }
-    const value = BigInt.asUintN(64, BigInt(digits)).toString();
+    const value = BigInt.asUintN(64, BigInt(draft)).toString();
     setDraft(value);
     onCommit(value);
   };
@@ -138,17 +133,7 @@ function SeedField({
           >
             <Redo2 size={14} aria-hidden="true" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className={SEED_HEADER_ACTION}
-            title={copyTitle}
-            aria-label={copyTitle}
-            disabled={!seed}
-            onClick={() => void copy(seed)}
-          >
-            {notice === 'Copied' ? <Check size={14} className="text-pass" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-          </Button>
+          <CopySeedButton seed={seed} variant="ghost" size="icon-sm" className={SEED_HEADER_ACTION} />
         </div>
       </div>
       <SeedInput
@@ -260,10 +245,10 @@ export const Inspector = memo(function Inspector({
     icon: p.id === 'none' ? null : `${import.meta.env.BASE_URL}data/effects/thumbs/${p.id}.png`,
   }));
   const viewAngleOptions = VIEW_ANGLES.map((p) => ({ value: p.id, label: p.label }));
-  const clock = state.statClocks[state.weaponKey];
+  const clock = state.statClocks[state.weaponKey] ?? { on: false, kills: DEFAULT_KILLS };
   const clockLocked = supportsStatClock(state.weaponKey) ? null : 'Not on this weapon';
   const setClock = (next: Partial<StatClockSetting>) => onChange({
-    statClocks: { ...state.statClocks, [state.weaponKey]: { on: !!clock?.on, kills: clock?.kills ?? DEFAULT_KILLS, ...next } },
+    statClocks: { ...state.statClocks, [state.weaponKey]: { ...clock, ...next } },
   });
 
   const sheenOptions: SwatchOption[] = SHEEN_PRESETS.map((p) => ({
@@ -278,7 +263,6 @@ export const Inspector = memo(function Inspector({
 
   const profile = state.turntableProfiles[state.turntableFormat];
   const formatInfo = TURNTABLE_FORMATS[state.turntableFormat];
-  // Patches only the current format's remembered settings.
   const patchProfile = <K extends keyof TurntableProfile,>(key: K, value: TurntableProfile[K]) =>
     onChange({ turntableProfiles: { ...state.turntableProfiles, [state.turntableFormat]: { ...profile, [key]: value } } });
 
@@ -286,9 +270,6 @@ export const Inspector = memo(function Inspector({
   const turntableEstimatedBytes = formatInfo.estimateBytes(profile, turntableFrames, TURNTABLE_SECONDS);
   const turntableOverDiscordLimit = turntableEstimatedBytes > 10 * 1024 * 1024;
   const turntableEstimatedMb = (turntableEstimatedBytes / (1024 * 1024)).toFixed(1);
-
-  // First Person leads with its own controls. Keyed, so moving it keeps their state.
-  const preview = <Fragment key="preview">{previewControls}</Fragment>;
 
   return (
     <>
@@ -374,15 +355,15 @@ export const Inspector = memo(function Inspector({
         </Control>
 
         <StatClockFields
-          on={!!clock?.on}
-          kills={clock?.kills ?? DEFAULT_KILLS}
+          on={clock.on}
+          kills={clock.kills}
           lockedReason={clockLocked}
           onToggle={(on) => setClock({ on })}
           onKills={(kills) => setClock({ kills })}
         />
       </InspectorSection>
 
-      {preview}
+      {previewControls}
 
       {/* First Person has its own camera, so none of these apply there. */}
       {!firstPersonActive && (
@@ -407,7 +388,7 @@ export const Inspector = memo(function Inspector({
             />
           </Control>
 
-          <Control group label={<span>Projection</span>}>
+          <Control group label="Projection">
             <ToggleGroup
               label="Projection"
               value={state.projection}
@@ -425,7 +406,7 @@ export const Inspector = memo(function Inspector({
       <InspectorSection title="Capture" icon={Aperture} defaultOpen={!compact}>
         {/* First Person renders a live view, not the inspect pose an animated turntable needs, so it can only capture images. */}
         {!firstPersonActive && (
-          <Control group label={<span>Output</span>}>
+          <Control group label="Output">
             <ToggleGroup
               label="Output"
               value={state.captureFormat}
@@ -439,7 +420,7 @@ export const Inspector = memo(function Inspector({
         )}
 
         {captureFormat === 'image' && (
-          <Control label={<span>Image Size</span>}>
+          <Control label="Image Size">
             <SelectField
               value={String(state.screenshotMaxEdge)}
               onChange={(value) => onChange({ screenshotMaxEdge: Number(value) })}
@@ -449,10 +430,10 @@ export const Inspector = memo(function Inspector({
         )}
 
         {captureFormat === 'animated' && <>
-          <Control label={<span>Format</span>}>
+          <Control label="Format">
             <SelectField
               value={state.turntableFormat}
-              onChange={(value) => onChange({ turntableFormat: value as TurntableFormat })}
+              onChange={(value) => onChange({ turntableFormat: value })}
               options={turntableFormats.map((format) => ({
                 value: format,
                 label: TURNTABLE_FORMATS[format].label,
@@ -461,7 +442,7 @@ export const Inspector = memo(function Inspector({
             />
           </Control>
 
-          <Control label={<span>Size</span>}>
+          <Control label="Size">
             <SelectField
               value={String(profile.maxEdge)}
               onChange={(value) => patchProfile('maxEdge', Number(value))}
@@ -469,7 +450,7 @@ export const Inspector = memo(function Inspector({
             />
           </Control>
 
-          <Control label={<span>Frame Rate</span>}>
+          <Control label="Frame Rate">
             <SelectField
               value={String(profile.fps)}
               onChange={(value) => patchProfile('fps', Number(value))}
@@ -478,17 +459,17 @@ export const Inspector = memo(function Inspector({
           </Control>
 
           {formatInfo.hasQuality && (
-            <Control label={<span>Quality</span>}>
+            <Control label="Quality">
               <SelectField
                 value={profile.quality}
-                onChange={(value) => patchProfile('quality', value as TurntableQuality)}
+                onChange={(value) => patchProfile('quality', value)}
                 options={TURNTABLE_QUALITY_OPTIONS}
               />
             </Control>
           )}
 
           {formatInfo.alpha !== null && (
-            <Control group label={<span>Background</span>}>
+            <Control group label="Background">
               <ToggleGroup
                 label="Background"
                 value={state.turntableTransparent ? 'transparent' : 'solid'}
@@ -502,7 +483,7 @@ export const Inspector = memo(function Inspector({
           )}
 
           {(formatInfo.alpha === null || !state.turntableTransparent) && (
-            <Control group label={<span>Background Color</span>}>
+            <Control group label="Background Color">
               <div className="flex items-center gap-1.5">
                 <input
                   className="h-6.5 min-w-0 flex-[0_0_40px] cursor-pointer rounded-sm border border-border bg-panel p-0.5 focus-ring touch:h-control"

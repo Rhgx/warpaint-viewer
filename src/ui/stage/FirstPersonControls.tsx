@@ -21,7 +21,7 @@ function SwitchRow({ label, checked, onChange }: { label: string; checked: boole
   );
 }
 
-export function FirstPersonControls({ viewer, weaponKey, team, disabled, enabled, onEnabledChange, barSlot }: {
+export function FirstPersonControls({ viewer, weaponKey, team, disabled, enabled: active, onEnabledChange, barSlot }: {
   viewer: Viewer;
   weaponKey: string;
   team: 'red' | 'blu';
@@ -43,17 +43,14 @@ export function FirstPersonControls({ viewer, weaponKey, team, disabled, enabled
   const [spinBarrel, setSpinBarrel] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [shown, setShown] = useState<{ weapon: ViewmodelWeapon; team: 'red' | 'blu'; viewer: Viewer; error: string | null } | null>(null);
-  const active = enabled;
   const choices = useMemo(() => manifest?.weapons.filter(weapon => weapon.weaponKey === weaponKey) ?? [], [manifest, weaponKey]);
   const weapon = choices.find(choice => choice.class === playerClass) ?? choices[0];
   const weaponClips = weapon?.clips;
   const animationGroups = useMemo(() => firstPersonAnimationGroups(weaponClips ?? {}, weaponKey), [weaponClips, weaponKey]);
   const animations = animationGroups.flatMap(group => group.options);
   const selectedAnimation = animations.find(option => option.id === animation)
-    ?? animations.find(option => option.clips[0] === weapon?.activity) ?? animations[0];
-  const selectedClips = selectedAnimation?.clips;
-  const idleClip = weapon?.activity;
-  const clips = useMemo(() => selectedClips ?? (idleClip ? [idleClip] : []), [selectedClips, idleClip]);
+    ?? animations.find(option => option.clips[0] === weapon?.activity);
+  const clips = selectedAnimation?.clips;
   const togglePaused = useCallback(() => setPaused(value => !value), []);
   const pauseAtEnd = useCallback(() => setPaused(true), []);
   let status: 'loading' | 'ready' | 'error' = 'loading';
@@ -96,7 +93,7 @@ export function FirstPersonControls({ viewer, weaponKey, team, disabled, enabled
   }, [active, manifest, weapon, team, viewer]);
 
   useEffect(() => {
-    if (active && status === 'ready') viewer.configureFirstPerson(fov, minimized, clips, paused, fishPhysics, showHands, spinBarrel, speed, looping);
+    if (active && status === 'ready' && clips) viewer.configureFirstPerson(fov, minimized, clips, paused, fishPhysics, showHands, spinBarrel, speed, looping);
   }, [active, status, viewer, fov, minimized, clips, paused, fishPhysics, showHands, spinBarrel, speed, looping]);
 
   return <>

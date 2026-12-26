@@ -1,5 +1,5 @@
 import type { PaintkitEntry } from '../../data/types';
-import { isCustomKitId, paintkitDefindex } from '../../protodefs/types';
+import { isCustomKitId } from '../../protodefs/types';
 import { useSettings } from '../../settings';
 import { useTextureDirectory } from '../../hooks/useTextureDirectory';
 import { PaintkitDetailsButton } from '../catalog/PaintkitDetailsButton';
@@ -29,10 +29,6 @@ export function StageOverlay({
 }: StageOverlayProps) {
   const showPaintkitDetails = useSettings((s) => s.showPaintkitDetails);
   const directory = useTextureDirectory();
-  // Imported kits are excluded: Pyxell's entry describes the stock paint.
-  const directoryEntry = directory && selectedKit && !isCustomKitId(selectedKit.id)
-    ? directory.entries[selectedKit.id]
-    : undefined;
   // Imported kits belong to no collection.
   const details = [
     selectedKit && !isCustomKitId(selectedKit.id) ? selectedKit.collection ?? 'Uncategorized' : null,
@@ -47,7 +43,7 @@ export function StageOverlay({
           <div className="flex max-w-full items-baseline gap-1.75" data-slot="stage-paint-name">
             <div
               className="max-w-full min-w-0 truncate text-15 leading-[1.25] font-bold text-on-canvas"
-              style={{ color: selectedKit?.grade ? `var(--grade-${selectedKit.grade})` : undefined }}
+              style={{ color: selectedKit.grade ? `var(--grade-${selectedKit.grade})` : undefined }}
             >
               {selectedKit.name}
             </div>
@@ -55,15 +51,12 @@ export function StageOverlay({
             {showPaintkitDetails && (
               <PaintkitDetailsButton
                 key={selectedKit.id}
-                defindex={paintkitDefindex(selectedKit.id)}
-                kitName={selectedKit.name}
-                entry={directoryEntry}
+                kit={selectedKit}
                 directory={directory}
                 paintkits={paintkits}
                 onSelectKit={onSelectKit}
                 side="bottom"
                 className="pointer-events-auto self-center text-on-canvas/62"
-                stockKit={!isCustomKitId(selectedKit.id)}
               />
             )}
           </div>
