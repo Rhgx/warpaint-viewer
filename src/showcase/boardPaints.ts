@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { configureTf2Material } from '../viewer/materialConfig';
-import { EMISSIVE_DEFAULT_SCROLL, EMISSIVE_DEFAULT_STRENGTH, createEmissiveMaterial, whiteTexture } from '../viewer/overlays/emissive';
+import { EMISSIVE_DEFAULT_STRENGTH, createEmissiveMaterial, whiteTexture } from '../viewer/overlays/emissive';
 import type { WeaponMaterial } from '../data/types';
 import type { ComposeResult, Compositor } from '../compositor/compositor';
+import { BOARD_HEIGHT } from './boardMetrics';
 import type { ItemRuntime, ShowcaseBoardOptions } from './showcaseTypes';
 
 // Paints and material maps for the weapons on the showcase board, kept apart from the board's own state.
@@ -21,7 +22,6 @@ export interface BoardPaintsHost {
   readonly camera: THREE.OrthographicCamera;
   readonly compositor: Compositor;
   readonly runtimes: ReadonlyMap<string, ItemRuntime>;
-  readonly boardHeight: number;
   /** The default cubemap is replaced when the environment loads, so read it on each use. */
   readonly getEnvMap: () => THREE.CubeTexture;
   readonly isDisposed: () => boolean;
@@ -46,11 +46,6 @@ export class BoardPaints {
     return this.#paints.get(key);
   }
 
-  /** Cancels the pending sweep when the board is disposed. */
-  cancelSweep(): void {
-    window.clearTimeout(this.#paintSweep);
-  }
-
   /** A material map, loaded once and shared by every weapon that uses it. */
   #materialMap(ref: string, wrap: THREE.Wrapping): Promise<THREE.Texture | null> {
     const key = `${wrap}|${ref}`;
@@ -65,7 +60,10 @@ export class BoardPaints {
           texture.wrapS = texture.wrapT = wrap;
           return texture;
         })
-        .catch(() => null);
+        .catch(() => {
+          this.#materialMaps.delete(key);
+          return null;
+        });
       this.#materialMaps.set(key, pending);
     }
     return pending;
@@ -80,7 +78,10 @@ export class BoardPaints {
           if (texture) texture.colorSpace = THREE.SRGBColorSpace;
           return texture;
         })
-        .catch(() => null);
+        .catch(() => {
+          this.#cubemaps.delete(ref);
+          return null;
+        });
       this.#cubemaps.set(ref, pending);
     }
     return pending;
@@ -114,7 +115,6 @@ export class BoardPaints {
     configureTf2Material(source, material, uniforms);
     // The shader tests alpha with its own uniform; three's shadow pass only reads this, so cut-away parts cast no shadow.
     material.alphaTest = uniforms.uTf2AlphaTestRef.value;
-    material.needsUpdate = true;
     material.normalMap = null;
     uniforms.uTf2UseExponentMap.value = 0;
     uniforms.uTf2UseLightwarp.value = 0;
@@ -183,7 +183,6 @@ export class BoardPaints {
     uniforms.uEmissiveCoverage.value = 1;
     uniforms.uEmissiveStrength.value = strength;
     uniforms.uEmissiveTint.value.setRGB(...(source.emissiveBlendTint ?? [1, 1, 1]));
-    uniforms.uEmissiveScroll.value.fromArray(source.emissiveBlendScrollVector ?? EMISSIVE_DEFAULT_SCROLL);
     uniforms.uEmissiveBaseMap.value = base;
     // A missing map would sample as black and swallow the glow.
     uniforms.uEmissiveFlowMap.value = flow ?? whiteTexture();
@@ -228,7 +227,7 @@ export class BoardPaints {
   /** The paint resolution a weapon needs when drawn at `pixelsPerUnit`. */
   #paintSizeFor(runtime: ItemRuntime, pixelsPerUnit: number): number {
     const footprint = runtime.footprint;
-    const drawn = (footprint ? Math.max(footprint.width, footprint.height) : this.host.boardHeight / 2) * pixelsPerUnit * PAINT_TEXELS_PER_PIXEL;
+    const drawn = (footprint ? Math.max(footprint.width, footprint.height) : BOARD_HEIGHT / 2) * pixelsPerUnit * PAINT_TEXELS_PER_PIXEL;
     return THREE.MathUtils.clamp(2 ** Math.ceil(Math.log2(Math.max(1, drawn))), PAINT_SIZE.min, PAINT_SIZE.max);
   }
 
@@ -254,10 +253,8 @@ export class BoardPaints {
       pending = (async () => {
         const recipe = await this.host.options.resolveRecipe(kitId, runtime.item.weaponKey, team, wearIndex);
         if (!recipe) return null;
-        const result = await this.host.compositor.composeLatest(`showcase:${key}`, recipe, seed, { width: size, height: size, sourceLimit: Math.max(size, MIN_SOURCE_SIZE) },
+        return this.host.compositor.composeLatest(`showcase:${key}`, recipe, seed, { width: size, height: size, sourceLimit: Math.max(size, MIN_SOURCE_SIZE) },
           () => this.host.isDisposed());
-        this.#wearPaint(key, result?.texture ?? null);
-        return result;
       })().catch((cause) => {
         console.error('[showcase] compose failed', key, cause);
         return null;
@@ -266,8 +263,8 @@ export class BoardPaints {
     }
     const texture = (await pending)?.texture ?? null;
     this.sweepPaints();
-    // A newer paint on the same item may have finished first.
-    if (this.host.isDisposed() || runtime.paintKey !== key) return;
+    // A newer paint on the same item may have finished first, or a newer compose of this one may have replaced it.
+    if (this.host.isDisposed() || runtime.paintKey !== key || this.#paints.get(key) !== pending) return;
     this.#setMap(runtime, texture);
   }
 
@@ -279,11 +276,6 @@ export class BoardPaints {
     material.color.set(texture ? 0xffffff : 0x9a9a9a);
     this.host.markDirty();
     this.releaseRetiredPaints();
-  }
-
-  #wearPaint(key: string, texture: THREE.Texture | null): void {
-    if (this.host.isDisposed()) return;
-    for (const runtime of this.host.runtimes.values()) if (runtime.paintKey === key) this.#setMap(runtime, texture);
   }
 
   /** Recycle replaced composites once no weapon shows them; a weapon keeps its old paint until the new one arrives. */

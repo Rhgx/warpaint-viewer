@@ -51,8 +51,6 @@ const LOW_END = (navigator.hardwareConcurrency ?? 8) <= 4
 
 const wrapRoll = (roll: number) => (((roll + 180) % 360) + 360) % 360 - 180;
 
-const copyItem = (item: ShowcaseItem): ShowcaseItem => ({ ...item, paint: { ...item.paint }, pose: { ...item.pose }, hiddenParts: [...item.hiddenParts], ...(item.image ? { image: { ...item.image } } : {}) });
-
 const keyI = (key: number) => Math.floor(key / 4096) - 2048;
 const keyJ = (key: number) => (key % 4096) - 2048;
 
@@ -139,7 +137,6 @@ export class ShowcaseBoard {
   #ghostVersion = -1;
   readonly #ghostCanvas = document.createElement('canvas');
   #footprintVersion = 0;
-  #ghostSize = '';
   #dirty = true;
   #disposed = false;
   /** Each mesh's full geometry, kept while a subset of it is drawn. */
@@ -150,7 +147,6 @@ export class ShowcaseBoard {
 
   constructor(options: ShowcaseBoardOptions) {
     this.#options = options;
-    // Arrow functions keep `this` on the board; the accessors read the live values on every call.
     this.#layoutHost = {
       grid: () => this.#grid,
       spacing: () => this.#spacing,
@@ -168,14 +164,12 @@ export class ShowcaseBoard {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, LOW_END ? 1.25 : 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
-    // PCF shadows; the shadow map size sets the quality tier.
     renderer.shadowMap.type = THREE.PCFShadowMap;
     // Weapons allowed past the board edge are cut where the frame begins.
     renderer.localClippingEnabled = true;
     this.renderer = renderer;
     this.#compositor = new Compositor(options.resolveTexture, {
       renderer,
-      size: 1024,
       textureMetadata: options.textureMetadata,
       textureMetadataResolver: options.textureMetadataResolver,
       smallTextureUrl,
@@ -187,13 +181,9 @@ export class ShowcaseBoard {
       camera: this.#camera,
       compositor: this.#compositor,
       runtimes: this.#runtimes,
-      boardHeight: BOARD_HEIGHT,
       getEnvMap: () => this.#envMap,
       isDisposed: () => this.#disposed,
-      markDirty: () => {
-        this.#dirty = true;
-        this.#requestFrame();
-      },
+      markDirty: () => this.#invalidate(),
     });
     this.#handles = new PoseHandles({ options, camera: this.#camera, runtimes: this.#runtimes });
     this.#camera.position.set(0, 0, 600);
@@ -226,8 +216,7 @@ export class ShowcaseBoard {
         runtime.statClock?.setEnvMap(texture);
       }
       fallback.dispose();
-      this.#dirty = true;
-      this.#requestFrame();
+      this.#invalidate();
     });
 
     const pegboard = pegboardTexture();
@@ -281,7 +270,6 @@ export class ShowcaseBoard {
     this.#resizeObserver.observe(options.canvas);
     this.#snapshot = this.#buildSnapshot();
     this.#resize();
-    this.#requestFrame();
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -299,8 +287,7 @@ export class ShowcaseBoard {
 
   /** Mark the board changed; listeners are notified once per frame, however many events arrive. */
   #emit(): void {
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
     this.#snapshotStale = true;
     this.#notifyQueued = true;
   }
@@ -344,6 +331,7 @@ export class ShowcaseBoard {
     this.#grid = grid;
     this.#applyGridTexture();
     for (const runtime of this.#runtimes.values()) this.#refreshFootprint(runtime);
+    this.#updateCellMarkers();
     this.#emit();
   }
 
@@ -368,8 +356,7 @@ export class ShowcaseBoard {
     this.#vignette.visible = background !== 'transparent';
     this.#shadowBoard.visible = background === 'transparent' && this.#shadows;
     this.#frame.visible = background === 'framed';
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
     this.#resize();
   }
 
@@ -393,18 +380,15 @@ export class ShowcaseBoard {
   /** Light position on the board: azimuth 0 is the right edge and 90 the top; lower elevation gives longer shadows. */
   setLight(azimuth: number, elevation: number): void {
     this.#placeLight(azimuth, elevation);
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
   }
 
-  /** Whether weapons cast shadows on the board. */
   setShadows(enabled: boolean): void {
     this.#shadows = enabled;
     this.#light.castShadow = enabled;
     // On a transparent background the shadows are all the board shows.
     this.#shadowBoard.visible = this.#background === 'transparent' && enabled;
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
   }
 
   /** 0 keeps the board evenly lit, 1 gives hard, dark shadows. */
@@ -412,8 +396,6 @@ export class ShowcaseBoard {
     this.#light.intensity = (0.8 + strength * 2.2) * SOURCE_LIGHT_SCALE;
     this.#ambient.intensity = (2.2 - strength * 1.4) * SOURCE_LIGHT_SCALE;
     this.#syncAmbientCube();
-    this.#dirty = true;
-    this.#requestFrame();
   }
 
   /** Weapons take ambient from this cube (the board's sky above, ground below) instead of three's light. */
@@ -424,8 +406,7 @@ export class ShowcaseBoard {
     // Source order +x, -x, +y, -y, +z, -z; board +y is up the board, +z faces the viewer.
     const faces = [side, side, sky, ground, sky.clone().lerp(side, 0.5), side];
     faces.forEach((color, index) => this.#ambientCube[index].set(color.r, color.g, color.b));
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
   }
 
   #placeLight(azimuth: number, elevation: number): void {
@@ -447,8 +428,7 @@ export class ShowcaseBoard {
     // Holes sit on the cell corners, which are the snap points.
     map.offset.set(0.5, 0.5);
     map.needsUpdate = true;
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
   }
 
   async addAt(weaponKey: string, paint: ShowcasePaint, x?: number, y?: number): Promise<string | null> {
@@ -483,11 +463,9 @@ export class ShowcaseBoard {
     }
     this.#pendingExternal = false;
     runtime.root.visible = false;
-    this.#runtimes.set(runtime.item.id, runtime);
     this.#scene.add(runtime.root);
     this.#drag = { id: runtime.item.id, grabX: 0, grabY: 0, fromX: 0, fromY: 0, external: true, candidate: null };
-    this.#requestFrame();
-    this.select(runtime.item.id);
+    this.select(null);
     this.#dragTo(this.#lastPointer.x, this.#lastPointer.y);
     if (this.#releasedWhileLoading) {
       this.#releasedWhileLoading = false;
@@ -516,6 +494,15 @@ export class ShowcaseBoard {
     window.removeEventListener('pointercancel', this.#onWindowCancel);
   }
 
+  #endDrag(): void {
+    this.#cancelExternalDrag();
+    this.#drag = null;
+    this.#queuedPointer = null;
+    this.#ghost.visible = false;
+    this.#pending = null;
+    this.#options.canvas.style.cursor = '';
+  }
+
   /** Resolves once the board is back. */
   async undo(): Promise<void> {
     if (this.#restoring) return;
@@ -540,7 +527,7 @@ export class ShowcaseBoard {
   #checkpoint(): void {
     if (this.#restoring) return;
     this.#flushReshapes();
-    const current = this.#items.map(copyItem);
+    const current = this.#items.map((item) => structuredClone(item));
     if (JSON.stringify(current) === JSON.stringify(this.#committed)) {
       this.#committedLayout = this.#layout;
       return;
@@ -554,27 +541,34 @@ export class ShowcaseBoard {
 
   async #restore(target: ShowcaseItem[]): Promise<void> {
     this.#restoring = true;
+    // A layout still loading would otherwise land on the restored board, with its first weapons already disposed.
+    this.#layoutRequest += 1;
     this.#emit();
     try {
       const wanted = new Set(target.map((item) => item.id));
       for (const runtime of [...this.#runtimes.values()]) {
         if (!wanted.has(runtime.item.id)) this.#disposeRuntime(runtime);
       }
+      if (this.#drag && !this.#runtimes.has(this.#drag.id)) this.#endDrag();
       const items: ShowcaseItem[] = [];
       for (const saved of target) {
         let runtime = this.#runtimes.get(saved.id);
         // A removed weapon comes back under its old id, so later steps still find it.
         runtime ??= (await (saved.image ? this.#createImageRuntime(saved.image, saved.weaponName, saved.id) : this.#createRuntime(saved.weaponKey, saved.paint, saved.id, saved.part))) ?? undefined;
-        if (!runtime) continue;
-        runtime.item = copyItem(saved);
-        void this.#applyPaint(runtime);
+        if (!runtime) {
+          // Not drawn, but still on the board, so the autosave keeps it and the next restore loads it again.
+          if (this.#isKnownWeapon(saved)) items.push(structuredClone(saved));
+          continue;
+        }
+        runtime.item = structuredClone(saved);
+        void this.#boardPaints.applyPaint(runtime);
         if (!runtime.root.parent) this.#scene.add(runtime.root);
         this.#reshape(runtime);
         this.#rememberValid(runtime);
         items.push(runtime.item);
       }
       this.#items = items;
-      this.#committed = target.map(copyItem);
+      this.#committed = target.map((item) => structuredClone(item));
       if (this.#selection.some((id) => !wanted.has(id))) this.#selection = this.#selection.filter((id) => wanted.has(id));
       this.#restack();
       this.#updateCellMarkers();
@@ -582,6 +576,10 @@ export class ShowcaseBoard {
       this.#restoring = false;
       this.#emit();
     }
+  }
+
+  #isKnownWeapon({ weaponKey, part }: ShowcaseItem): boolean {
+    return this.#options.weapons.some((weapon) => weapon.key === weaponKey) && (!part || !!partOf(weaponKey, part));
   }
 
   select(id: string | null): void {
@@ -602,11 +600,13 @@ export class ShowcaseBoard {
 
   removeMany(ids: readonly string[]): void {
     const doomed = new Set(ids);
-    const runtimes = [...doomed].map((id) => this.#runtimes.get(id)).filter((runtime): runtime is ItemRuntime => !!runtime);
-    if (!runtimes.length) return;
+    if (!this.#items.some((item) => doomed.has(item.id))) return;
     this.#selection = this.#selection.filter((id) => !doomed.has(id));
     this.#items = this.#items.filter((item) => !doomed.has(item.id));
-    for (const runtime of runtimes) this.#disposeRuntime(runtime);
+    for (const id of doomed) {
+      const runtime = this.#runtimes.get(id);
+      if (runtime) this.#disposeRuntime(runtime);
+    }
     this.#restack();
     this.#checkpoint();
     this.#updateCellMarkers();
@@ -634,11 +634,10 @@ export class ShowcaseBoard {
     for (const runtime of runtimes) {
       const change = typeof patch === 'function' ? patch(runtime.item.paint) : patch;
       runtime.item = { ...runtime.item, paint: { ...runtime.item.paint, ...change } };
-      void this.#applyPaint(runtime);
+      this.#replaceItem(runtime);
+      void this.#boardPaints.applyPaint(runtime);
       this.#syncStatClock(runtime);
     }
-    const changed = new Map(runtimes.map((runtime) => [runtime.item.id, runtime.item]));
-    this.#items = this.#items.map((item) => changed.get(item.id) ?? item);
     this.#checkpoint();
     this.#emit();
   }
@@ -657,7 +656,6 @@ export class ShowcaseBoard {
     }
     // Any of them can stop fitting, so the snapshot checks the whole board rather than one live weapon.
     this.#liveEditId = null;
-    this.#requestFrame();
     this.#emit();
   }
 
@@ -682,7 +680,7 @@ export class ShowcaseBoard {
     this.#pending = null;
     this.#checkpoint();
     this.#updateCellMarkers();
-    this.#sharpenPaints();
+    this.#boardPaints.sharpenPaints();
     this.#emit();
   }
 
@@ -724,7 +722,6 @@ export class ShowcaseBoard {
     this.#applyTransform(runtime);
     this.#replaceItem(runtime);
     this.#reshapeQueue.add(id);
-    this.#requestFrame();
     if (this.#liveEditId !== id) {
       // Start from a fully checked board, then track just this weapon.
       this.#liveEditId = null;
@@ -780,7 +777,7 @@ export class ShowcaseBoard {
       return;
     }
     this.update(id, { roll });
-    this.settle(id);
+    this.settleMany([id]);
   }
 
   /** The weapon being carried, if any; keyboard rotation applies to it first. */
@@ -789,31 +786,11 @@ export class ShowcaseBoard {
   }
 
   nudge(id: string, dx: number, dy: number): void {
-    this.#flushReshapes();
-    const runtime = this.#runtimes.get(id);
-    if (!runtime) return;
-    const cell = GRID_CELL[this.#grid];
-    const x = runtime.item.x + dx * cell;
-    const y = runtime.item.y + dy * cell;
-    if (this.#problemAt(id, x, y)) return;
-    runtime.item.x = x;
-    runtime.item.y = y;
-    this.#replaceItem(runtime);
-    this.#restack();
-    this.#checkpoint();
-    this.#updateCellMarkers();
-    this.#emit();
+    this.nudgeMany([id], dx, dy);
   }
 
   remove(id: string): void {
-    const runtime = this.#runtimes.get(id);
-    if (!runtime) return;
-    if (this.#selection.includes(id)) this.setSelection(this.#selection.filter((entry) => entry !== id));
-    this.#items = this.#items.filter((item) => item.id !== id);
-    this.#disposeRuntime(runtime);
-    this.#restack();
-    this.#checkpoint();
-    this.#emit();
+    this.removeMany([id]);
   }
 
   async duplicate(id: string): Promise<void> {
@@ -821,9 +798,7 @@ export class ShowcaseBoard {
     if (!source) return;
     const runtime = await (source.image ? this.#createImageRuntime(source.image, source.weaponName) : this.#createRuntime(source.weaponKey, source.paint, undefined, source.part));
     if (!runtime) return;
-    Object.assign(runtime.item, { roll: source.roll, tilt: source.tilt, turn: source.turn, flipped: source.flipped, scale: source.scale, pose: { ...source.pose }, hiddenParts: [...source.hiddenParts] });
-    if (source.statClock !== undefined) runtime.item.statClock = source.statClock;
-    if (source.killCount !== undefined) runtime.item.killCount = source.killCount;
+    runtime.item = { ...structuredClone(source), id: runtime.item.id };
     this.#reshape(runtime);
     // Pictures may overlap, so a free spot would just be the board's corner; one step along shows there are two.
     const beside = { x: source.x + GRID_CELL[this.#grid] * 2, y: source.y - GRID_CELL[this.#grid] * 2 };
@@ -840,7 +815,7 @@ export class ShowcaseBoard {
   }
 
   /** Puts a saved board back as the starting point, so undo cannot step to the empty board before it. */
-  async load(items: readonly ShowcaseItem[], savedImages: ReadonlySet<string> = new Set()): Promise<void> {
+  async load(items: readonly ShowcaseItem[], savedImages: ReadonlySet<string>): Promise<void> {
     // Saved ids came from an earlier session's counter; new weapons must not reuse them.
     for (const item of items) {
       const saved = Number(/^item-(\d+)$/.exec(item.id)?.[1]);
@@ -849,7 +824,7 @@ export class ShowcaseBoard {
     this.#past = [];
     this.#future = [];
     this.#layout = this.#committedLayout = null;
-    await this.#restore(items.map(copyItem));
+    await this.#restore(items.map((item) => structuredClone(item)));
     const keep = new Set([...savedImages, ...items.flatMap((item) => (item.image ? [item.image.assetId] : []))]);
     void pruneBoardImages(keep).catch((cause: unknown) => console.error('[showcase] could not clean up saved images', cause));
   }
@@ -862,11 +837,9 @@ export class ShowcaseBoard {
   /** Replaces the board with a saved one as one undo step, along with whatever else `sideEffect` covers. */
   async replaceWith(items: readonly ShowcaseItem[], layout: AppliedLayout | null, sideEffect?: BoardEditSideEffect): Promise<void> {
     if (this.#restoring) return;
-    // A layout or picture still loading would otherwise land on the restored board.
-    this.#layoutRequest += 1;
+    // A picture still loading would otherwise land on the restored board.
     this.#clears += 1;
-    this.#cancelExternalDrag();
-    this.#drag = null;
+    this.#endDrag();
     this.select(null);
     this.#flushReshapes();
     this.#past.push({ items: this.#committed, layout: this.#committedLayout, sideEffect });
@@ -874,7 +847,7 @@ export class ShowcaseBoard {
     this.#future = [];
     this.#layout = this.#committedLayout = layout;
     // Fresh ids: a save's ids can belong to other weapons by now, and #restore would reuse those weapons' models.
-    await this.#restore(items.map((item) => ({ ...copyItem(item), id: `item-${(idCounter += 1)}` })));
+    await this.#restore(items.map((item) => ({ ...structuredClone(item), id: `item-${(idCounter += 1)}` })));
   }
 
   /** Puts a picture in the middle of the board, sized to the space a logo layout leaves. Rejects when the file is not an image. */
@@ -889,8 +862,6 @@ export class ShowcaseBoard {
     }
     this.#commitRuntime(runtime);
     this.select(runtime.item.id);
-    this.#updateCellMarkers();
-    this.#emit();
   }
 
   /** Stores a picture under a new id without placing it. Rejects when the file is not an image. */
@@ -955,16 +926,20 @@ export class ShowcaseBoard {
     // Never drawn: the runtime's material is for weapons, and the plane has its own.
     const material = new THREE.MeshPhongMaterial();
     const runtime: ItemRuntime = { item, root: new THREE.Group(), orient: new THREE.Group(), meshes: [mesh], bones: new Map(), footprint: null, material, uniforms, materialKey: '', emissive: null, lenses: new Set(), statClock: null, clockParent: mesh, stackZ: 0, local: null, paintKey: '', materialReady: Promise.resolve(), materialRequest: 0, paintSize: 0, visibility: '', subsets: [] };
+    this.#mount(runtime, mesh);
+    return runtime;
+  }
+
+  #mount(runtime: ItemRuntime, content: THREE.Object3D): void {
     const flip = new THREE.Group();
     flip.name = 'flip';
-    flip.add(mesh);
-    runtime.orient.rotation.order = 'ZXY';
+    flip.add(content);
     runtime.orient.add(flip);
     runtime.root.add(runtime.orient);
-    this.#runtimes.set(item.id, runtime);
+    // Registered before it is committed so the fit rules can see its footprint.
+    this.#runtimes.set(runtime.item.id, runtime);
     this.#applyTransform(runtime);
     this.#refreshFootprint(runtime);
-    return runtime;
   }
 
   clear(): void {
@@ -976,6 +951,7 @@ export class ShowcaseBoard {
     for (const runtime of [...this.#runtimes.values()]) this.#disposeRuntime(runtime);
     this.#items = [];
     this.#checkpoint();
+    this.#updateCellMarkers();
     this.#emit();
   }
 
@@ -992,8 +968,7 @@ export class ShowcaseBoard {
       for (const runtime of groups.flat()) this.#disposeRuntime(runtime);
       return;
     }
-    this.#cancelExternalDrag();
-    this.#drag = null;
+    this.#endDrag();
     this.select(null);
     const keep = new Set(groups.flat());
     // A layout replaces the weapons; a logo already on the board stays where it is.
@@ -1002,7 +977,7 @@ export class ShowcaseBoard {
     if (pack === 'composed') compose(this.#layoutHost, groups.flat(), logoSpace);
     else if (groups.length) arrange(this.#layoutHost, groups, pack, inward, upright);
     // Painted once at their final size, so none composes at 100% only to shrink.
-    for (const runtime of groups.flat()) void this.#applyPaint(runtime);
+    for (const runtime of groups.flat()) void this.#boardPaints.applyPaint(runtime);
     this.#layout = { rows, pack, inward, upright, logoSpace };
     this.#restack();
     this.#checkpoint();
@@ -1018,14 +993,7 @@ export class ShowcaseBoard {
 
   /** Change one item's paint, wear, team or pattern seed, as one undo step. */
   setPaint(id: string, patch: Partial<ShowcasePaint>): void {
-    const runtime = this.#runtimes.get(id);
-    if (!runtime || runtime.item.image) return;
-    runtime.item = { ...runtime.item, paint: { ...runtime.item.paint, ...patch } };
-    this.#items = this.#items.map((item) => (item.id === id ? runtime.item : item));
-    void this.#applyPaint(runtime);
-    this.#syncStatClock(runtime);
-    this.#checkpoint();
-    this.#emit();
+    this.setPaintMany([id], patch);
   }
 
   setStatClockMany(ids: readonly string[], patch: Pick<ShowcaseItem, 'statClock' | 'killCount'>): void {
@@ -1033,10 +1001,9 @@ export class ShowcaseBoard {
     if (!runtimes.length) return;
     for (const runtime of runtimes) {
       runtime.item = { ...runtime.item, ...patch };
+      this.#replaceItem(runtime);
       this.#syncStatClock(runtime);
     }
-    const changed = new Map(runtimes.map((runtime) => [runtime.item.id, runtime.item]));
-    this.#items = this.#items.map((item) => changed.get(item.id) ?? item);
     this.#checkpoint();
     this.#emit();
   }
@@ -1052,10 +1019,7 @@ export class ShowcaseBoard {
       envMap: this.#envMap,
       clippingPlanes: this.#clipPlanes,
       castShadow: true,
-      invalidate: () => {
-        this.#dirty = true;
-        this.#requestFrame();
-      },
+      invalidate: () => this.#invalidate(),
     });
     runtime.statClock.attachTo(runtime.clockParent, item.weaponKey, runtime.bones.has('c_weapon_stattrack'));
     runtime.statClock.set(on ? { team: item.paint.team, kills: item.killCount ?? DEFAULT_KILLS } : null);
@@ -1067,9 +1031,7 @@ export class ShowcaseBoard {
   }
 
   #commitRuntime(runtime: ItemRuntime): void {
-    this.#runtimes.set(runtime.item.id, runtime);
     if (!runtime.root.parent) this.#scene.add(runtime.root);
-    runtime.root.visible = true;
     this.#applyTransform(runtime);
     this.#rememberValid(runtime);
     this.#items = [...this.#items, runtime.item];
@@ -1081,7 +1043,10 @@ export class ShowcaseBoard {
     const url = this.#options.modelUrl(weapon, isRigged(weapon.key));
     let pending = this.#gltfs.get(url);
     if (!pending) {
-      pending = this.#loader.loadAsync(url);
+      pending = this.#loader.loadAsync(url).catch((cause: unknown) => {
+        this.#gltfs.delete(url);
+        throw cause;
+      });
       this.#gltfs.set(url, pending);
     }
     return pending;
@@ -1174,18 +1139,8 @@ export class ShowcaseBoard {
       centered.position.copy(center).negate();
       centered.add(model);
       base.add(centered);
-      const flip = new THREE.Group();
-      flip.name = 'flip';
-      flip.add(base);
-      const { orient, root } = runtime;
-      orient.rotation.order = 'ZXY';
-      orient.add(flip);
-      root.add(orient);
-      // Registered before it is committed so the fit rules can see its footprint.
-      this.#runtimes.set(item.id, runtime);
-      this.#applyTransform(runtime);
-      this.#refreshFootprint(runtime);
-      if (!deferPaint) void this.#applyPaint(runtime);
+      this.#mount(runtime, base);
+      if (!deferPaint) void this.#boardPaints.applyPaint(runtime);
       return runtime;
     } catch (cause) {
       console.error('[showcase] failed to load weapon', weaponKey, cause);
@@ -1227,11 +1182,9 @@ export class ShowcaseBoard {
       return cached.subset;
     });
     this.#boardPaints.syncEmissiveGeometry(runtime);
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
   }
 
-  /** Show or leave out a piece of a weapon. */
   setPartShown(id: string, partId: string, shown: boolean): void {
     const runtime = this.#runtimes.get(id);
     if (!runtime || !partOf(runtime.item.weaponKey, partId)) return;
@@ -1273,16 +1226,6 @@ export class ShowcaseBoard {
     this.#commitRuntime(runtime);
     this.select(runtime.item.id);
   }
-
-  #pixelsPerUnit(): number { return this.#boardPaints.pixelsPerUnit(); }
-
-  #sharpenPaints(pixelsPerUnit?: number): void { this.#boardPaints.sharpenPaints(pixelsPerUnit); }
-
-  #applyPaint(runtime: ItemRuntime, pixelsPerUnit?: number): Promise<void> { return this.#boardPaints.applyPaint(runtime, pixelsPerUnit); }
-
-  #releaseRetiredPaints(): void { this.#boardPaints.releaseRetiredPaints(); }
-
-  #sweepPaints(): void { this.#boardPaints.sweepPaints(); }
 
   #applyTransform(runtime: ItemRuntime): void {
     const { item, orient, root } = runtime;
@@ -1357,16 +1300,7 @@ export class ShowcaseBoard {
   }
 
   setHidden(id: string, hidden: boolean): void {
-    const runtime = this.#runtimes.get(id);
-    if (!runtime) return;
-    runtime.item.hidden = hidden;
-    this.#replaceItem(runtime);
-    this.#applyTransform(runtime);
-    if (hidden) this.#selection = this.#selection.filter((entry) => entry !== id);
-    this.#restack();
-    this.#checkpoint();
-    this.#updateCellMarkers();
-    this.#emit();
+    this.setHiddenMany([id], hidden);
   }
 
   #disposeRuntime(runtime: ItemRuntime): void {
@@ -1381,8 +1315,8 @@ export class ShowcaseBoard {
       }
     }
     this.#runtimes.delete(runtime.item.id);
-    this.#releaseRetiredPaints();
-    this.#sweepPaints();
+    this.#boardPaints.releaseRetiredPaints();
+    this.#boardPaints.sweepPaints();
   }
 
   #refreshFootprint(runtime: ItemRuntime): void {
@@ -1523,8 +1457,7 @@ export class ShowcaseBoard {
         if (item) drawItem(item.id, item.x, item.y, this.#problemAt(item.id, item.x, item.y) ? 0xe06060 : 0x4f8dff);
       }
     }
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
     this.#cells.count = count;
     // Upload just the markers in use; the buffer holds thousands, most frames draw none.
     if (count) {
@@ -1543,33 +1476,23 @@ export class ShowcaseBoard {
     const footprint = this.#runtimes.get(id)?.footprint;
     if (!footprint) return;
     const material = this.#ghost.material;
-    const canvas = this.#ghostCanvas;
     if (this.#ghostVersion !== footprint.version) {
+      this.#ghostVersion = footprint.version;
+      const canvas = this.#ghostCanvas;
       canvas.width = footprint.maskWidth;
       canvas.height = footprint.maskHeight;
       const ctx = canvas.getContext('2d')!;
       const image = ctx.createImageData(canvas.width, canvas.height);
       for (let index = 0; index < footprint.mask.length; index += 1) {
-        if (!footprint.mask[index]) continue;
-        image.data[index * 4] = 255;
-        image.data[index * 4 + 1] = 255;
-        image.data[index * 4 + 2] = 255;
-        image.data[index * 4 + 3] = 255;
+        if (footprint.mask[index]) image.data.fill(255, index * 4, index * 4 + 4);
       }
       ctx.putImageData(image, 0, 0);
-    }
-    const map = material.map;
-    // GPU texture storage is fixed at its first size, and a rotation resizes the
-    // silhouette canvas, so a resized canvas needs a fresh texture.
-    if (!map || map.image !== canvas || this.#ghostSize !== `${canvas.width}x${canvas.height}`) {
-      map?.dispose();
+      // GPU texture storage is fixed at its first size, and a rotation resizes the
+      // silhouette canvas, so a resized canvas needs a fresh texture.
+      material.map?.dispose();
       material.map = new THREE.CanvasTexture(canvas);
-      this.#ghostSize = `${canvas.width}x${canvas.height}`;
       material.needsUpdate = true;
-    } else if (this.#ghostVersion !== footprint.version) {
-      map.needsUpdate = true;
     }
-    this.#ghostVersion = footprint.version;
     material.color.setHex(ok ? 0xdfe8f5 : 0xe04848);
     material.opacity = ok ? 0.42 : 0.55;
     this.#ghost.scale.set(footprint.width, footprint.height, 1);
@@ -1640,7 +1563,6 @@ export class ShowcaseBoard {
         : undefined,
     };
     this.#updateCellMarkers();
-    this.#requestFrame();
     this.#options.canvas.style.cursor = 'grabbing';
     window.addEventListener('pointermove', this.#onWindowMove);
     window.addEventListener('pointerup', this.#onWindowUp);
@@ -1651,8 +1573,7 @@ export class ShowcaseBoard {
     this.#lastPointer = { x: event.clientX, y: event.clientY };
     if (!this.#drag) return;
     this.#queuedPointer = this.#lastPointer;
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
   };
 
   #dragTo(clientX: number, clientY: number): void {
@@ -1722,13 +1643,8 @@ export class ShowcaseBoard {
     }
     // Land where the pointer actually let go, even if that move never got a frame.
     if (this.#drag && this.#queuedPointer) this.#dragTo(this.#queuedPointer.x, this.#queuedPointer.y);
-    this.#queuedPointer = null;
-    this.#cancelExternalDrag();
     const drag = this.#drag;
-    this.#drag = null;
-    this.#ghost.visible = false;
-    this.#pending = null;
-    this.#options.canvas.style.cursor = '';
+    this.#endDrag();
     if (!drag) return;
     const runtime = this.#runtimes.get(drag.id);
     if (!runtime) return;
@@ -1738,28 +1654,27 @@ export class ShowcaseBoard {
     const candidate = drag.candidate
       ? (fits(drag.candidate.x, drag.candidate.y) ? drag.candidate : this.#nearestSpot(fits, drag.candidate.x, drag.candidate.y))
       : null;
-    if (drag.group) {
-      if (drag.candidate?.x === drag.fromX && drag.candidate.y === drag.fromY) {
-        // Never left its spot, so this was a click.
-        this.#restack();
-        this.select(drag.id);
-      } else {
-        // With nowhere for all of them to land, restacking puts the group back where it was.
-        if (candidate) {
-          runtime.item.x = candidate.x;
-          runtime.item.y = candidate.y;
-          this.#replaceItem(runtime);
-          for (const member of drag.group) {
-            const carried = this.#runtimes.get(member.id);
-            if (!carried) continue;
-            carried.item.x = candidate.x + member.dx;
-            carried.item.y = candidate.y + member.dy;
-            this.#replaceItem(carried);
-          }
+    const turned = runtime.item.roll !== this.#committed.find((item) => item.id === drag.id)?.roll;
+    if (!drag.external && !turned && drag.candidate?.x === drag.fromX && drag.candidate.y === drag.fromY) {
+      // Never left its spot, so this was a click: it only selects, even a weapon that does not fit.
+      this.#restack();
+      this.select(drag.id);
+    } else if (drag.group) {
+      // With nowhere for all of them to land, restacking puts the group back where it was.
+      if (candidate) {
+        runtime.item.x = candidate.x;
+        runtime.item.y = candidate.y;
+        this.#replaceItem(runtime);
+        for (const member of drag.group) {
+          const carried = this.#runtimes.get(member.id);
+          if (!carried) continue;
+          carried.item.x = candidate.x + member.dx;
+          carried.item.y = candidate.y + member.dy;
+          this.#replaceItem(carried);
         }
-        this.#restack();
-        this.#checkpoint();
       }
+      this.#restack();
+      this.#checkpoint();
     } else if (drag.external) {
       if (candidate) {
         runtime.item.x = candidate.x;
@@ -1768,7 +1683,6 @@ export class ShowcaseBoard {
         this.select(runtime.item.id);
       } else {
         this.#disposeRuntime(runtime);
-        this.#selection = [];
       }
     } else {
       if (candidate) {
@@ -1784,28 +1698,8 @@ export class ShowcaseBoard {
     this.#emit();
   };
 
-  /** Keep an edit that fits; put back the last fitting pose if it does not. */
   settle(id: string): void {
-    this.#flushReshapes();
-    this.#liveEditId = null;
-    const runtime = this.#runtimes.get(id);
-    if (!runtime) return;
-    if (!this.#problemAt(id, runtime.item.x, runtime.item.y)) {
-      this.#rememberValid(runtime);
-    } else {
-      const valid = this.#lastValid.get(id);
-      if (valid) {
-        Object.assign(runtime.item, valid, { pose: { ...valid.pose } });
-        this.#reshape(runtime);
-        this.#replaceItem(runtime);
-        this.#restack();
-      }
-    }
-    this.#pending = null;
-    this.#checkpoint();
-    this.#updateCellMarkers();
-    this.#sharpenPaints();
-    this.#emit();
+    this.settleMany([id]);
   }
 
   #rememberValid(runtime: ItemRuntime): void {
@@ -1847,7 +1741,7 @@ export class ShowcaseBoard {
     if (!width || !height) return;
     this.renderer.setSize(width, height, false);
     this.#fitCamera(width / height, FIT_PADDING);
-    this.#sharpenPaints();
+    this.#boardPaints.sharpenPaints();
     this.#emit();
   }
 
@@ -1864,13 +1758,17 @@ export class ShowcaseBoard {
     }
     // Matching the projection to the CSS box keeps the old buffer from squeezing while the layout moves.
     this.#fitCamera(width / height, FIT_PADDING);
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
     window.clearTimeout(this.#resizeTimer);
     this.#resizeTimer = window.setTimeout(() => this.#resize(), RESIZE_DEBOUNCE_MS);
   }
 
-  /** Schedules one frame; no-op while one is already queued or after disposal. */
+  /** A requested frame draws nothing unless the board is also marked changed. */
+  #invalidate(): void {
+    this.#dirty = true;
+    this.#requestFrame();
+  }
+
   #requestFrame(): void {
     if (this.#disposed || this.#raf) return;
     this.#raf = requestAnimationFrame(this.#frameLoop);
@@ -1917,8 +1815,7 @@ export class ShowcaseBoard {
       context.drawImage(source, (source.width - sourceWidth) / 2, (source.height - sourceHeight) / 2, sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
     }
     for (const object of hidden) object.visible = true;
-    this.#dirty = true;
-    this.#requestFrame();
+    this.#invalidate();
     const url = canvas.toDataURL('image/webp', 0.8);
     return context && url.startsWith('data:image/') ? url : null;
   }
@@ -1942,10 +1839,10 @@ export class ShowcaseBoard {
     }
   }
 
-  async exportPng(outputWidth = 1920): Promise<Blob> {
+  async exportPng(outputWidth: number): Promise<Blob> {
     // Paints sized for the screen are sharpened for the export first, and an
     // export taken while they are still streaming in would show them half done.
-    this.#sharpenPaints(this.#pixelsPerUnit() * outputWidth / Math.max(1, this.renderer.domElement.width));
+    this.#boardPaints.sharpenPaints(this.#boardPaints.pixelsPerUnit() * outputWidth / Math.max(1, this.renderer.domElement.width));
     await this.whenPainted();
     this.#flushReshapes();
     const outputHeight = this.outputSize(outputWidth).height;
@@ -1968,11 +1865,7 @@ export class ShowcaseBoard {
     this.#disposed = true;
     cancelAnimationFrame(this.#raf);
     window.clearTimeout(this.#resizeTimer);
-    this.#boardPaints.cancelSweep();
     this.#cancelExternalDrag();
-    window.removeEventListener('pointermove', this.#onWindowMove);
-    window.removeEventListener('pointerup', this.#onWindowUp);
-    window.removeEventListener('pointercancel', this.#onWindowCancel);
     this.#options.canvas.removeEventListener('pointerdown', this.#onPointerDown);
     this.#options.canvas.removeEventListener('pointermove', this.#onCanvasHover);
     this.#resizeObserver.disconnect();
