@@ -55,7 +55,7 @@ function mountEditor() {
     editorTabActive: true,
     packageGeneration: 0,
     viewerRef: { current: null },
-    compositorRef: { current: { compose, releaseResult() {}, toPreviewDataUrl: () => 'data:' } },
+    compositorRef: { current: { compose, releaseResult() {}, stickerSampling: () => ({}), toPreviewDataUrl: () => 'data:' } },
     sourceProvider: { resolvePreview: async (ref) => ref },
     activeTextureOverrides: {},
     manualTextureOverrides: {},

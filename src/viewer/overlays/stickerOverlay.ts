@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { TextureMetadata } from '../../data/types';
 import type { Tf2Uniforms } from '../materialConfig';
 import {
   moveStickerQuadByUvDelta,
@@ -24,10 +25,15 @@ import { createStickerPreviewMaterial } from './stickerPreviewMaterial';
 import { aimRaycaster } from '../pointerRay';
 import { StickerGizmoChartResolver } from './stickerGizmoChart';
 
+/** Whether the sticker's edge pixels stretch past its placement, or it repeats there. */
+export type StickerSampling = Partial<Pick<TextureMetadata, 'clampS' | 'clampT'>>;
+
 /** Controls the temporary UV-space sticker shown during an editor gesture. */
 export interface StickerPreviewOptions {
   /** Optional linear specular mask paired with an ordinary sticker. */
   readonly specularUrl?: string | null;
+  readonly sampling: StickerSampling;
+  readonly specularSampling?: StickerSampling;
   /** Active direct-manipulation affordance shown on the model. */
   readonly tool: StickerGizmoTool;
 }
@@ -67,10 +73,11 @@ export interface StickerGizmoDrag {
   readonly startAngleRadians: number;
 }
 
-function configureStickerTexture(texture: THREE.Texture, colorSpace: THREE.ColorSpace): void {
+function configureStickerTexture(texture: THREE.Texture, colorSpace: THREE.ColorSpace, sampling: StickerSampling = {}): void {
   texture.colorSpace = colorSpace;
   texture.flipY = false; // Same convention as the composited weapon texture.
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.wrapS = sampling.clampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  texture.wrapT = sampling.clampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
 }
 
 /** Edits the rectangle Source paints, then applies the same change to the authored corners so a skewed quad keeps its skew. */
@@ -330,7 +337,7 @@ export class StickerOverlay {
       return;
     }
     this.setStickerGizmo(quad, options.tool);
-    this.loadLitStickerPreviewTextures(textureUrl, options.specularUrl ?? null);
+    this.loadLitStickerPreviewTextures(textureUrl, options);
   }
 
   /**
@@ -353,7 +360,7 @@ export class StickerOverlay {
     uniforms.uEndpointZero.value = resources.endpointZero;
     uniforms.uEndpointOne.value = resources.endpointOne;
     (uniforms.uGroupLevels.value as THREE.Vector3).fromArray(resources.levels);
-    this.loadGroupStickerPreviewTexture(maskUrl, uniforms.uStickerMap);
+    this.loadGroupStickerPreviewTexture(maskUrl, uniforms.uStickerMap, options.sampling);
   }
 
   /** Detach any decal preview from the model's shared material uniforms. */
@@ -374,7 +381,7 @@ export class StickerOverlay {
     this.resetStickerUniforms();
   }
 
-  private loadGroupStickerPreviewTexture(maskUrl: string, uStickerMap: THREE.IUniform<THREE.Texture | null>): void {
+  private loadGroupStickerPreviewTexture(maskUrl: string, uStickerMap: THREE.IUniform<THREE.Texture | null>, sampling: StickerSampling): void {
     if (maskUrl === this.stickerPreviewUrl && this.stickerPreviewMode === 'group' && this.stickerPreviewTexture) {
       // Position lives in shader uniforms, so a drag must not recreate every overlay mesh per pointer
       // event. Rebuild only if a model replacement removed them.
@@ -394,7 +401,7 @@ export class StickerOverlay {
         texture.dispose();
         return;
       }
-      configureStickerTexture(texture, THREE.NoColorSpace);
+      configureStickerTexture(texture, THREE.NoColorSpace, sampling);
       this.stickerPreviewTexture = texture;
       uStickerMap.value = texture;
       this.rebuildStickerPreviewMeshes();
@@ -407,7 +414,7 @@ export class StickerOverlay {
     });
   }
 
-  private loadLitStickerPreviewTextures(textureUrl: string, specularUrl: string | null): void {
+  private loadLitStickerPreviewTextures(textureUrl: string, { specularUrl = null, sampling, specularSampling }: StickerPreviewOptions): void {
     if (textureUrl === this.stickerPreviewUrl
       && specularUrl === this.stickerPreviewSpecUrl
       && this.stickerPreviewMode === 'decal'
@@ -435,8 +442,8 @@ export class StickerOverlay {
         specular?.dispose();
         return;
       }
-      configureStickerTexture(texture, THREE.SRGBColorSpace);
-      if (specular) configureStickerTexture(specular, THREE.NoColorSpace);
+      configureStickerTexture(texture, THREE.SRGBColorSpace, sampling);
+      if (specular) configureStickerTexture(specular, THREE.NoColorSpace, specularSampling);
       this.stickerPreviewTexture = texture;
       this.stickerPreviewSpecTexture = specular;
       this.host.tf2Uniforms.uTf2StickerMap.value = texture;
@@ -470,11 +477,10 @@ export class StickerOverlay {
   private setStickerPreviewQuad(authored: StickerPlacementQuad): boolean {
     const quad = stickerCoverageQuad(authored);
     if (!this.isUsableStickerQuad(quad)) return false;
-    const { uTf2StickerTl, uTf2StickerTr, uTf2StickerBl, uTf2StickerCenter } = this.host.tf2Uniforms;
+    const { uTf2StickerTl, uTf2StickerTr, uTf2StickerBl } = this.host.tf2Uniforms;
     uTf2StickerTl.value.set(...quad.tl);
     uTf2StickerTr.value.set(...quad.tr);
     uTf2StickerBl.value.set(...quad.bl);
-    uTf2StickerCenter.value.set(...stickerQuadCenter(quad));
     return true;
   }
 

@@ -129,3 +129,11 @@ test('missing 404 textures do not retry or trigger transient error callback', as
   assert.equal(first, second);
   cache.dispose();
 });
+
+test('a sticker clamps when nothing says how to sample it, as the export writes it', () => {
+  const noClamp = { clampS: false, clampT: false };
+  const cache = new TextureCache((ref) => ref, 100, {}, (ref) => ref === 'known' ? noClamp : undefined);
+  assert.deepEqual(cache.samplingFor('new', true), { clampS: true, clampT: true });
+  assert.deepEqual(cache.samplingFor('new'), {});
+  assert.deepEqual(cache.samplingFor('known', true), noClamp);
+});

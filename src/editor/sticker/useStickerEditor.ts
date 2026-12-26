@@ -412,6 +412,15 @@ export function useStickerEditor({
     ? JSON.stringify([packageGeneration, selectedStickerSpecularRef, stickerSpecularOverride])
     : null;
   const stickerSpecularUrl = stickerSpecular?.key === stickerSpecularKey ? stickerSpecular.url : null;
+  const selectedStickerBaseRef = matchedStickerStages[selectedStickerIndex]?.base ?? '';
+  /** Read when a preview is drawn: an imported texture's flags are known only once it has been decoded. */
+  const stickerPreviewSampling = useCallback(() => {
+    const samplingOf = (ref: string) => compositorRef.current?.stickerSampling(activeTextureOverrides[ref] ?? ref) ?? {};
+    return {
+      sampling: samplingOf(selectedStickerBaseRef),
+      specularSampling: selectedStickerSpecularRef ? samplingOf(selectedStickerSpecularRef) : undefined,
+    };
+  }, [activeTextureOverrides, compositorRef, selectedStickerBaseRef, selectedStickerSpecularRef]);
 
   useEffect(() => {
     if (!selectedStickerSpecularRef || !stickerSpecularKey) return;
@@ -779,6 +788,7 @@ export function useStickerEditor({
       groupResources: selectedStickerUsesComposedArtwork ? activeGroupStickerResources : null,
       textureUrl: stickerTextureUrl,
       specularUrl: stickerSpecularUrl,
+      ...stickerPreviewSampling(),
       tool: stickerTransformTool,
     });
   };
@@ -975,6 +985,7 @@ export function useStickerEditor({
     stickerBaseSurfaceKey,
     stickerDraftActive,
     stickerSpecularUrl,
+    stickerPreviewSampling,
     stickerSurfaceComposeKey,
     stickerTextureUrl,
     stickerBaseSurfaceRef,

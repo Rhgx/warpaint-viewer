@@ -62,15 +62,19 @@ export interface GroupStickerArtworkInput {
   readonly destBl: readonly [number, number];
 }
 
+/** What the game composes nearly every weapon at. */
+const GAME_COMPOSITE_SIZE = 2048;
+
 /** A source texture as one compose uses it. */
 interface SourceRef {
   ref: string;
   /** See TextureCache.partsFor. */
   parts?: string;
+  sticker?: boolean;
 }
 
 /** Collects sources, noting which of their sizes a composite of this size samples. */
-type CollectRef = (ref: string, repeat: TextureRepeat) => void;
+type CollectRef = (ref: string, repeat: TextureRepeat, sticker?: boolean) => void;
 
 const lookupRepeat = (node: ResolvedTexture) => scaleRepeat(node.scaleRange ?? [node.scale, node.scale]);
 
@@ -162,6 +166,8 @@ export class Compositor {
         uDestTl: { value: new THREE.Vector2(0, 1) },
         uDestTr: { value: new THREE.Vector2(1, 1) },
         uDestBl: { value: new THREE.Vector2(0, 0) },
+        uStickerDetail: { value: 1 },
+        uStickerBoxed: { value: 0 },
       },
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material);
@@ -185,16 +191,16 @@ export class Compositor {
   /** Source detail cap for the compose in progress; null composes from full textures. */
   private sourceTier: number | null = null;
 
-  private input(ref: string, repeat: TextureRepeat): Promise<THREE.Texture> {
-    if (this.sourceTier !== null) return this.textures.loadTier(ref, this.sourceTier);
-    return this.textures.load(ref, { parts: this.textures.partsFor(ref, repeat, this.renderTargets.width, this.renderTargets.height) });
+  private input(ref: string, repeat: TextureRepeat, sticker = false): Promise<THREE.Texture> {
+    if (this.sourceTier !== null) return this.textures.loadTier(ref, this.sourceTier, { sticker });
+    return this.textures.load(ref, { sticker, parts: this.textures.partsFor(ref, repeat, this.renderTargets.width, this.renderTargets.height) });
   }
 
   /** A tree's sources, once each, for a composite of the given size. */
   private sources(collect: (add: CollectRef) => void, width: number, height: number): SourceRef[] {
     const sources = new Map<string, SourceRef>();
-    collect((ref, repeat) => {
-      const source = { ref, parts: this.textures.partsFor(ref, repeat, width, height) };
+    collect((ref, repeat, sticker) => {
+      const source = { ref, sticker, parts: this.textures.partsFor(ref, repeat, width, height) };
       sources.set(this.textures.keyFor(ref, source), source);
     });
     return [...sources.values()];
@@ -215,8 +221,8 @@ export class Compositor {
         if (selectHasActiveGroup(node.select)) add(node.groups, ONE_REPEAT);
         break;
       case 'apply_sticker':
-        add(node.base, destRepeat(node));
-        if (node.spec) add(node.spec, destRepeat(node));
+        add(node.base, destRepeat(node), true);
+        if (node.spec) add(node.spec, destRepeat(node), true);
         node.nodes.forEach((n) => this.collectRefs(n, add));
         break;
     }
@@ -239,8 +245,8 @@ export class Compositor {
         break;
       case 'apply_sticker':
         for (const sticker of node.stickers) {
-          if (sticker.base) add(sticker.base, destRepeat(node));
-          if (sticker.spec) add(sticker.spec, destRepeat(node));
+          if (sticker.base) add(sticker.base, destRepeat(node), true);
+          if (sticker.spec) add(sticker.spec, destRepeat(node), true);
         }
         node.nodes.forEach((child) => this.collectRecipeRefs(child, add));
         break;
@@ -392,8 +398,8 @@ export class Compositor {
       }
       case 'apply_sticker': {
         const base = await this.evaluate(node.nodes[0]);
-        const sticker = await this.input(node.base, destRepeat(node));
-        const stickerSpec = node.spec ? await this.input(node.spec, destRepeat(node)) : null;
+        const sticker = await this.input(node.base, destRepeat(node), true);
+        const stickerSpec = node.spec ? await this.input(node.spec, destRepeat(node), true) : null;
         const out = this.renderTargets.acquire();
         u.uMode.value = MODE_BLEND;
         // CTCApplyStickerStage binds black when the optional implicit `_s`
@@ -415,6 +421,8 @@ export class Compositor {
         (u.uDestTl.value as THREE.Vector2).fromArray(dest.tl);
         (u.uDestTr.value as THREE.Vector2).fromArray(dest.tr);
         (u.uDestBl.value as THREE.Vector2).fromArray(dest.bl);
+        u.uStickerDetail.value = Math.min(1, out.width / GAME_COMPOSITE_SIZE);
+        u.uStickerBoxed.value = this.textures.isStandIn(sticker) ? 1 : 0;
         this.renderInto(out);
         if (base.target) this.renderTargets.release(base.target);
         return {
@@ -473,11 +481,11 @@ export class Compositor {
   composeGroupStickerArtworkDataUrl(input: GroupStickerArtworkInput): Promise<string> {
     return this.enqueue(async () => {
       const size = 512;
-      const maskKey = this.textures.keyFor(input.mask);
+      const maskKey = this.textures.keyFor(input.mask, { sticker: true });
       const unpin = this.textures.pin([maskKey]);
       let target: THREE.WebGLRenderTarget | null = null;
       try {
-        const mask = await this.textures.load(input.mask);
+        const mask = await this.textures.load(input.mask, { sticker: true });
         target = this.renderTargets.makeTarget(size, size);
         const u = this.material.uniforms;
         u.uMode.value = MODE_GROUP_STICKER_ARTWORK;
@@ -500,9 +508,14 @@ export class Compositor {
     });
   }
 
+  /** How a sticker's texture is sampled past its edges, for previews drawn outside a compose. */
+  stickerSampling(ref: string) {
+    return this.textures.samplingFor(ref, true);
+  }
+
   private prefetchTiers(recipe: ResolvedNode, size: number): void {
-    for (const { ref } of this.sources((add) => this.collectRefs(recipe, add), size, size)) {
-      void this.textures.loadTier(ref, size).catch(() => null);
+    for (const { ref, sticker } of this.sources((add) => this.collectRefs(recipe, add), size, size)) {
+      void this.textures.loadTier(ref, size, { sticker }).catch(() => null);
     }
   }
 
@@ -519,7 +532,7 @@ export class Compositor {
     try {
       const limit = dimensions?.sourceLimit;
       if (limit && !sources.every((source) => this.textures.isReady(source.ref, source))) {
-        await Promise.all(sources.map((source) => this.textures.loadTier(source.ref, limit).catch(() => null)));
+        await Promise.all(sources.map((source) => this.textures.loadTier(source.ref, limit, source).catch(() => null)));
         if (cancelled?.()) return null;
         this.renderTargets.setOutputSize(fullWidth, fullHeight);
         this.sourceTier = limit;

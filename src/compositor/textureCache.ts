@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TextureResolver } from './types';
 import type { TextureMetadata } from '../data/types';
+import { defaultFlagsFor } from '../export/plan';
 import { TOUCH_ONLY_DEVICE } from '../device';
 import { solidTexture } from './constantTextures';
 import { unpackGameTexture } from './gameTextures';
@@ -9,6 +10,8 @@ import { partsSampled, type TextureRepeat } from './mipRange';
 export interface LoadOpts {
   /** Parts of the game's own compressed texture to use (see partsFor); the shipped image stands in where they fail. */
   parts?: string;
+  /** Used as a sticker, which clamps when the texture's own flags are unknown, as the export writes it. */
+  sticker?: boolean;
 }
 
 interface Entry {
@@ -210,6 +213,7 @@ export class TextureCache {
   private resolve: TextureResolver;
   private budget: number;
   private pinned = new Map<string, number>();
+  private standIns = new WeakSet<THREE.Texture>();
   private metadata: Record<string, TextureMetadata>;
   private metadataResolver: ((ref: string) => Partial<TextureMetadata> | undefined) | undefined;
   private maxAnisotropy: number;
@@ -234,7 +238,20 @@ export class TextureCache {
   }
 
   keyFor(ref: string, opts: LoadOpts = {}): string {
-    return `${ref}${opts.parts ? `@${opts.parts}` : ''}`;
+    return `${ref}${opts.parts ? `@${opts.parts}` : ''}${opts.sticker ? '#sticker' : ''}`;
+  }
+
+  /** How the game samples a texture: an imported file's own flags, else those of the stock texture. */
+  samplingFor(ref: string, sticker = false): Partial<TextureMetadata> {
+    const stock = this.metadata[ref];
+    const imported = this.metadataResolver?.(ref);
+    if (!stock && !imported) return (sticker ? defaultFlagsFor('sticker') : undefined) ?? {};
+    return { ...stock, ...imported };
+  }
+
+  /** Whether this is the white square drawn for a texture that could not load. */
+  isStandIn(texture: THREE.Texture): boolean {
+    return this.standIns.has(texture);
   }
 
   /**
@@ -307,10 +324,10 @@ export class TextureCache {
    * ready-made small file where there is one, else straight from the full file. It
    * does not start the full texture; once that is up, it is returned instead.
    */
-  loadTier(ref: string, size: number): Promise<THREE.Texture> {
-    const entry = this.entryFor(ref);
+  loadTier(ref: string, size: number, { sticker }: Pick<LoadOpts, 'sticker'> = {}): Promise<THREE.Texture> {
+    const entry = this.entryFor(ref, { sticker });
     const renderer = this.renderer;
-    if (!renderer || !ref || entry.settled) return this.load(ref);
+    if (!renderer || !ref || entry.settled) return this.load(ref, { sticker });
     const existing = entry.tiers.get(size);
     if (existing) return existing;
     const tier = (async () => {
@@ -332,25 +349,25 @@ export class TextureCache {
         : this.fileFor(entry, url).then(decode));
       entry.tierBitmaps.push(small);
       const texture = new THREE.Texture(small);
-      this.configure(texture, ref);
+      this.configure(texture, ref, sticker);
       entry.bytes += textureBytes(texture);
       if (Math.max(small.width, small.height) > STREAM_MIN_SIZE) return streamTexture(renderer, texture, small);
       // Small copies upload at once; queueing them behind other work costs far more.
       renderer.initTexture(texture);
       return texture;
-    })().catch(() => this.load(ref));
+    })().catch(() => this.load(ref, { sticker }));
     entry.tiers.set(size, tier);
     return tier;
   }
 
   // Sampling state for a decoded source. All textures are sampled RAW; see load().
-  private configure(tex: THREE.Texture, ref: string) {
+  private configure(tex: THREE.Texture, ref: string, sticker: boolean | undefined) {
     tex.colorSpace = THREE.NoColorSpace;
     // CRITICAL orientation contract: composites are sampled by glTF UVs, with v=0 at
     // the image top. TextureLoader's default flipY=true would mirror the whole
     // composite on the weapon, so every source uploads unflipped.
     tex.flipY = false;
-    const meta = { ...this.metadata[ref], ...this.metadataResolver?.(ref) };
+    const meta = this.samplingFor(ref, sticker);
     tex.wrapS = meta.clampS ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     tex.wrapT = meta.clampT ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
     tex.magFilter = meta.pointSample ? THREE.NearestFilter : THREE.LinearFilter;
@@ -358,7 +375,8 @@ export class TextureCache {
     tex.minFilter = !tex.generateMipmaps
       ? tex.magFilter
       : meta.pointSample ? THREE.NearestMipmapNearestFilter
-        : meta.trilinear || meta.anisotropic ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter;
+        // Stickers show between mips: a nearest one can be blurrier at the edge, which tints the paint.
+        : meta.trilinear || meta.anisotropic || sticker ? THREE.LinearMipmapLinearFilter : THREE.LinearMipmapNearestFilter;
     if (meta.anisotropic) tex.anisotropy = this.maxAnisotropy;
     tex.needsUpdate = true;
   }
@@ -394,16 +412,16 @@ export class TextureCache {
     const entry = this.entryFor(ref, opts);
     if (entry.promise) return entry.promise;
     entry.promise = opts.parts
-      ? this.loadGameTexture(entry, ref, opts.parts).catch((cause) => {
+      ? this.loadGameTexture(entry, ref, opts.parts, opts.sticker).catch((cause) => {
         // Expected for a few textures that are not DXT in the game, and for imported ones that replace the game's.
         if (!(cause instanceof TextureFetchError)) console.warn(`[warpaint-viewer] could not use the game texture for ${ref}`, cause);
-        return this.loadImage(entry, ref);
+        return this.loadImage(entry, ref, opts.sticker);
       })
-      : this.loadImage(entry, ref);
+      : this.loadImage(entry, ref, opts.sticker);
     return entry.promise;
   }
 
-  private async loadGameTexture(entry: Entry, ref: string, parts: string): Promise<THREE.Texture> {
+  private async loadGameTexture(entry: Entry, ref: string, parts: string, sticker: boolean | undefined): Promise<THREE.Texture> {
     const renderer = this.renderer;
     const base = this.gameUrl?.(await this.resolve(ref));
     if (!renderer || !base) throw new TextureFetchError('No game texture.', false);
@@ -412,7 +430,7 @@ export class TextureCache {
     const { dxt, levels } = await unpackGameTexture(files);
     const [{ width, height }] = levels;
     const texture = new THREE.CompressedTexture(levels, width, height, dxt === 5 ? THREE.RGBA_S3TC_DXT5_Format : THREE.RGB_S3TC_DXT1_Format);
-    this.configure(texture, ref);
+    this.configure(texture, ref, sticker);
     texture.generateMipmaps = false;
     await queueUpload(() => renderer.initTexture(texture), Math.max(width, height));
     entry.settled = true;
@@ -421,9 +439,9 @@ export class TextureCache {
     return texture;
   }
 
-  private async loadImage(entry: Entry, ref: string): Promise<THREE.Texture> {
+  private async loadImage(entry: Entry, ref: string, sticker: boolean | undefined): Promise<THREE.Texture> {
     try {
-      const source = await this.decodeImage(entry, ref);
+      const source = await this.decodeImage(entry, ref, sticker);
       entry.bytes += textureBytes(source);
       const { bitmap } = entry;
       // Large bitmaps stream up in strips; small ones upload whole on first use.
@@ -445,7 +463,7 @@ export class TextureCache {
    * The shipped image, or white where there is none: a texture the import names but never shipped must not
    * sink the composite, and white is the neutral element of multiply chains, so the rest of the paint draws.
    */
-  private async decodeImage(entry: Entry, ref: string): Promise<THREE.Texture> {
+  private async decodeImage(entry: Entry, ref: string, sticker: boolean | undefined): Promise<THREE.Texture> {
     // An empty ref is a stage with no texture picked yet: it stays white, with no fetch or warning.
     if (ref) {
       const url = await this.resolve(ref);
@@ -456,7 +474,7 @@ export class TextureCache {
         // 2048px patterns synchronously on upload: 100-300 ms hitches per paint switch.
         entry.bitmap = await createImageBitmap(file, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
         const texture = new THREE.Texture(entry.bitmap);
-        this.configure(texture, ref);
+        this.configure(texture, ref, sticker);
         return texture;
       } catch (cause) {
         if (cause instanceof TextureFetchError && cause.transient) {
@@ -470,7 +488,9 @@ export class TextureCache {
       }
     }
     entry.failed = true;
-    return solidTexture(255, 255, 255, 255);
+    const standIn = solidTexture(255, 255, 255, 255);
+    this.standIns.add(standIn);
+    return standIn;
   }
 
   dispose() {

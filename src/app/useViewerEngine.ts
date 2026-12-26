@@ -5,7 +5,7 @@ import type { Viewer } from '../viewer/Viewer';
 import type { Compositor } from '../compositor/compositor';
 import type { ResolveRecipe } from '../hooks/useComposedPaint';
 import { gameTextureUrl, type DataSource } from '../data/loader';
-import type { PaintkitEntry, WeaponEntry } from '../data/types';
+import type { PaintkitEntry, TextureMetadata, WeaponEntry } from '../data/types';
 import type { SourceTextureProvider } from '../source/provider';
 import { stockMaterialCubemapUrls } from '../viewer/stockCubemapUrls';
 import type { ControlsState } from '../viewer/controls';
@@ -20,6 +20,8 @@ interface UseViewerEngineOptions {
   compositorRef: RefObject<Compositor | null>;
   data: DataSource | null;
   sourceProvider: SourceTextureProvider;
+  /** Must be stable: a new one rebuilds the viewer. */
+  textureMetadataFor: (ref: string) => Partial<TextureMetadata> | undefined;
   selectedKit: PaintkitEntry | null;
   selectedAssetKey: string;
   selectedMaterialOverrideId: string;
@@ -66,6 +68,7 @@ export function useViewerEngine({
   compositorRef,
   data,
   sourceProvider,
+  textureMetadataFor,
   selectedKit,
   selectedAssetKey,
   selectedMaterialOverrideId,
@@ -137,7 +140,7 @@ export function useViewerEngine({
           renderer: viewer.renderer,
           size: 1024,
           textureMetadata: data.manifest.textures,
-          textureMetadataResolver: (ref) => sourceProvider.metadataFor(ref),
+          textureMetadataResolver: textureMetadataFor,
           gameTextureUrl,
           onTransientTextureError: () => { transientTextureErrorCountRef.current += 1; },
         });
@@ -171,7 +174,7 @@ export function useViewerEngine({
       viewerRef.current = null;
       compositorRef.current = null;
     };
-  }, [data, advanceBoot, disposeCache, sourceProvider, canvasRef, viewerRef, compositorRef, transientTextureErrorCountRef, setEngineViewer, setEnvironmentReady, setCameraMode, setError]);
+  }, [data, advanceBoot, disposeCache, sourceProvider, textureMetadataFor, canvasRef, viewerRef, compositorRef, transientTextureErrorCountRef, setEngineViewer, setEnvironmentReady, setCameraMode, setError]);
 
   // A blank selection has no model work, so the empty stage is ready once the environment is.
   useEffect(() => {

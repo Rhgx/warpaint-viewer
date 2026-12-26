@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SAMPLE_STICKER } from '../../compositor/shaders';
 import type { Tf2Uniforms } from '../materialConfig';
 
 // TF2's VertexLitGeneric/Skin controls, layered onto three's MeshPhongMaterial.
@@ -10,7 +11,7 @@ import type { Tf2Uniforms } from '../materialConfig';
 // must also be listed in createTf2Uniforms (materialConfig.ts).
 
 /** Change this whenever the shader source below changes, or three reuses the stale program. */
-export const TF2_VERTEXLIT_CACHE_KEY = 'tf2-vertexlit-v13';
+export const TF2_VERTEXLIT_CACHE_KEY = 'tf2-vertexlit-v14';
 
 const PARAMETERS = /* glsl */ `#include <common>
 uniform float uTf2PhongEnabled, uTf2BaseAlphaPhongMask, uTf2NormalAlphaEnvMask;
@@ -27,10 +28,11 @@ uniform sampler2D uTf2ExponentMap, uTf2LightwarpMap, uTf2SelfIllumMaskMap, uTf2D
 uniform sampler2D uTf2StickerMap, uTf2StickerSpecMap;
 uniform vec3 uTf2PhongTint, uTf2Fresnel, uTf2SelfIllumTint, uTf2EnvTint, uTf2DetailTint;
 uniform vec2 uTf2DetailScroll;
-uniform vec2 uTf2StickerTl, uTf2StickerTr, uTf2StickerBl, uTf2StickerCenter;
+uniform vec2 uTf2StickerTl, uTf2StickerTr, uTf2StickerBl;
 uniform vec4 uTf2SelfIllumFresnelParams;
 uniform vec3 uTf2AmbientCube[6];
 uniform mat3 uTf2AmbientBasis;
+${SAMPLE_STICKER}
 // common_ps_fxc.h TextureCombine, minus the modes needing ssbump inputs this viewer lacks.
 // Mode numbers are the TCOMBINE_* values a VMT names in $detailblendmode.
 vec4 tf2TextureCombine( vec4 baseColor, vec4 detailColor, float mode, float blendFactor ) {
@@ -92,22 +94,18 @@ float specularStrength = uTf2PhongEnabled * uTf2PhongBoost * tf2SpecMask;`;
 const BASE_AND_DETAIL = /* glsl */ `#ifdef USE_MAP
   vec4 sampledDiffuseColor = sRGBTransferEOTF( texture2D( map, vMapUv ) );
   if ( uTf2StickerPreview > 0.5 ) {
-    vec2 sourceUv = vMapUv + floor( uTf2StickerCenter - vMapUv + vec2( 0.5 ) );
-    vec2 axisX = uTf2StickerTr - uTf2StickerTl;
-    vec2 axisY = uTf2StickerBl - uTf2StickerTl;
-    vec2 local = sourceUv - uTf2StickerTl;
-    float determinant = axisX.x * axisY.y - axisX.y * axisY.x;
-    if ( abs( determinant ) > 0.00000001 ) {
-      vec2 stickerUv = vec2(
-        ( local.x * axisY.y - local.y * axisY.x ) / determinant,
-        ( axisX.x * local.y - axisX.y * local.x ) / determinant
-      );
-      float inside = step( 0.0, stickerUv.x ) * step( stickerUv.x, 1.0 )
-        * step( 0.0, stickerUv.y ) * step( stickerUv.y, 1.0 );
-      vec4 sticker = texture2D( uTf2StickerMap, stickerUv );
-      float alpha = sticker.a * inside;
+    mat2 axes = mat2( uTf2StickerTr - uTf2StickerTl, uTf2StickerBl - uTf2StickerTl );
+    if ( abs( determinant( axes ) ) > 0.00000001 ) {
+      mat2 toSticker = inverse( axes );
+      // The composite covers one 0..1 square that the weapon repeats, and past its placement a
+      // sticker clamps or repeats as its texture says. Unwrapped gradients keep the seam sharp.
+      vec2 stickerUv = toSticker * ( fract( vMapUv ) - uTf2StickerTl );
+      vec2 stickerDx = toSticker * dFdx( vMapUv );
+      vec2 stickerDy = toSticker * dFdy( vMapUv );
+      vec4 sticker = sampleSticker( uTf2StickerMap, stickerUv, stickerDx, stickerDy );
+      float alpha = sticker.a;
       vec3 stickerColor = sRGBTransferEOTF( vec4( sticker.rgb, 1.0 ) ).rgb;
-      float stickerSpec = mix( 0.0, texture2D( uTf2StickerSpecMap, stickerUv ).r, uTf2StickerHasSpec );
+      float stickerSpec = mix( 0.0, sampleSticker( uTf2StickerSpecMap, stickerUv, stickerDx, stickerDy ).r, uTf2StickerHasSpec );
       sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, stickerColor, alpha );
       sampledDiffuseColor.a = mix( sampledDiffuseColor.a, stickerSpec, alpha );
     }

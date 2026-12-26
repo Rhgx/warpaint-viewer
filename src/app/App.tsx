@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import type { Viewer } from '../viewer/Viewer';
@@ -302,6 +302,21 @@ function MainApp() {
   const assetOverrideScope = selectedKit ? String(selectedKit.id) : '';
   const assetOverrides = assetOverrideCache[assetOverrideScope] ?? EMPTY_OVERRIDES;
 
+  const assetOverrideCacheRef = useRef(assetOverrideCache);
+  useLayoutEffect(() => {
+    assetOverrideCacheRef.current = assetOverrideCache;
+  }, [assetOverrideCache]);
+  // A replaced texture composes under its own URL, but exports with the flags of the texture it replaces.
+  const textureMetadataFor = useCallback((ref: string) => {
+    const imported = sourceProvider.metadataFor(ref);
+    if (imported) return imported;
+    for (const overrides of Object.values(assetOverrideCacheRef.current)) {
+      const original = Object.keys(overrides.assets).find((key) => overrides.assets[key].output === ref);
+      if (original) return data?.manifest.textures?.[original];
+    }
+    return undefined;
+  }, [data, sourceProvider]);
+
   // One entry point for a recipe, whichever catalog the kit came from.
   const { getRecipe: getImportedRecipe } = definitions;
   const resolveRecipe = useCallback(
@@ -580,6 +595,7 @@ function MainApp() {
     compositorRef,
     data,
     sourceProvider,
+    textureMetadataFor,
     selectedKit,
     selectedAssetKey,
     selectedMaterialOverrideId,
@@ -818,7 +834,7 @@ function MainApp() {
               resolveTexture={(ref) => sourceProvider.resolve(ref)}
               resolveCubemap={async (ref) => await sourceProvider.resolveCubemap(ref) ?? stockMaterialCubemapUrls(ref)}
               resolvePackageMaterial={(weaponKey, overrideId) => sourceProvider.resolveMaterial(weaponKey, overrideId)}
-              textureMetadataResolver={(ref) => sourceProvider.metadataFor(ref)}
+              textureMetadataResolver={textureMetadataFor}
               hasReplacedTextures={(kitId) => Object.keys(manualOverridesOf(assetOverrideCache[String(kitId)])).length > 0}
               inspectorEl={inspectorEl}
               droppedBoardFile={boardDrop.file}

@@ -31,7 +31,6 @@ export function createTf2Uniforms() {
     uTf2StickerTl: { value: new THREE.Vector2() },
     uTf2StickerTr: { value: new THREE.Vector2(1, 0) },
     uTf2StickerBl: { value: new THREE.Vector2(0, 1) },
-    uTf2StickerCenter: { value: new THREE.Vector2(0.5, 0.5) },
     uTf2AmbientCube: { value: Array.from({ length: 6 }, () => new THREE.Vector3(.4, .4, .4)) },
     uTf2AmbientBasis: { value: new THREE.Matrix3() },
     uTf2SpotFalloff: { value: 0 },

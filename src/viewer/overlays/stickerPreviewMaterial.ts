@@ -1,5 +1,6 @@
 // Shader for the group sticker preview. It maps each mesh UV back to the sticker's local UV.
 import * as THREE from 'three';
+import { SAMPLE_STICKER } from '../../compositor/shaders';
 import type { Tf2Uniforms } from '../materialConfig';
 
 /** The placement uniforms are the weapon material's own, so both previews move together. */
@@ -14,7 +15,6 @@ export function createStickerPreviewMaterial(tf2Uniforms: Tf2Uniforms): THREE.Sh
       uStickerTl: tf2Uniforms.uTf2StickerTl,
       uStickerTr: tf2Uniforms.uTf2StickerTr,
       uStickerBl: tf2Uniforms.uTf2StickerBl,
-      uStickerCenter: tf2Uniforms.uTf2StickerCenter,
     },
     vertexShader: `
       varying vec2 vStickerUv;
@@ -34,9 +34,9 @@ export function createStickerPreviewMaterial(tf2Uniforms: Tf2Uniforms): THREE.Sh
       uniform vec2 uStickerTl;
       uniform vec2 uStickerTr;
       uniform vec2 uStickerBl;
-      uniform vec2 uStickerCenter;
       varying vec2 vStickerUv;
 
+      ${SAMPLE_STICKER}
       vec4 adjustGroupMask(vec4 source) {
         float black = uGroupLevels.x;
         float white = uGroupLevels.y;
@@ -51,19 +51,12 @@ export function createStickerPreviewMaterial(tf2Uniforms: Tf2Uniforms): THREE.Sh
       }
 
       void main() {
-        // Pick the nearest periodic copy first, so a compact decal can straddle the 0/1 seam.
-        vec2 sourceUv = vStickerUv + floor(uStickerCenter - vStickerUv + vec2(0.5));
-        vec2 axisX = uStickerTr - uStickerTl;
-        vec2 axisY = uStickerBl - uStickerTl;
-        vec2 local = sourceUv - uStickerTl;
-        float determinant = axisX.x * axisY.y - axisX.y * axisY.x;
-        if (abs(determinant) < 0.00000001) discard;
-        vec2 stickerUv = vec2(
-          (local.x * axisY.y - local.y * axisY.x) / determinant,
-          (axisX.x * local.y - axisX.y * local.x) / determinant
-        );
-        if (stickerUv.x < 0.0 || stickerUv.x > 1.0 || stickerUv.y < 0.0 || stickerUv.y > 1.0) discard;
-        vec4 mask = adjustGroupMask(texture2D(uStickerMap, stickerUv));
+        mat2 axes = mat2(uStickerTr - uStickerTl, uStickerBl - uStickerTl);
+        if (abs(determinant(axes)) < 0.00000001) discard;
+        mat2 toSticker = inverse(axes);
+        // Placed and wrapped as in vertexlit.ts.
+        vec2 stickerUv = toSticker * (fract(vStickerUv) - uStickerTl);
+        vec4 mask = adjustGroupMask(sampleSticker(uStickerMap, stickerUv, toSticker * dFdx(vStickerUv), toSticker * dFdy(vStickerUv)));
         if (mask.a <= 0.001) discard;
         float selectorBase = sRGBTransferEOTF(texture2D(uSelectorBase, vStickerUv)).r;
         float selector = mix(selectorBase, mask.r, mask.a);

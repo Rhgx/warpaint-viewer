@@ -29,6 +29,7 @@ interface UseEditorViewportOptions extends
     | 'stickerBaseSurfaceKey'
     | 'stickerDraftActive'
     | 'stickerSpecularUrl'
+    | 'stickerPreviewSampling'
     | 'stickerSurfaceComposeKey'
     | 'stickerTextureUrl'
     | 'stickerBaseSurfaceRef'
@@ -73,6 +74,7 @@ export function useEditorViewport({
     stickerBaseSurfaceKey,
     stickerDraftActive,
     stickerSpecularUrl,
+    stickerPreviewSampling,
     stickerSurfaceComposeKey,
     stickerTextureUrl,
     stickerBaseSurfaceRef,
@@ -134,6 +136,7 @@ export function useEditorViewport({
         groupResources: selectedStickerUsesComposedArtwork ? activeGroupStickerResources : null,
         textureUrl: stickerTextureUrl,
         specularUrl: stickerSpecularUrl,
+        ...stickerPreviewSampling(),
         tool: stickerTransformTool,
       });
       if (!stickerPlacementActive || modelPartPickingActive) viewer.setStickerGizmo(null);
@@ -156,6 +159,7 @@ export function useEditorViewport({
     stickerPlacementActive,
     modelPartPickingActive,
     stickerSpecularUrl,
+    stickerPreviewSampling,
     stickerSurfaceComposeKey,
     stickerTextureUrl,
     stickerTransformTool,

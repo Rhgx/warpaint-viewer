@@ -1,4 +1,5 @@
 import type { ComposeResult } from '../../compositor/compositor';
+import type { StickerSampling } from '../../viewer/overlays/stickerOverlay';
 import type { Viewer } from '../../viewer/Viewer';
 import type { StickerGizmoTool } from './stickerGizmo';
 import type { StickerPlacementQuad } from './viewerStickerPlacement';
@@ -14,6 +15,8 @@ interface StickerPreviewOptions {
   } | null;
   textureUrl: string;
   specularUrl: string | null;
+  sampling: StickerSampling;
+  specularSampling?: StickerSampling;
   tool: StickerGizmoTool;
 }
 
@@ -21,7 +24,7 @@ interface StickerPreviewOptions {
 export function showStickerPreview(
   viewer: Viewer | null | undefined,
   quad: StickerPlacementQuad,
-  { groupResources, textureUrl, specularUrl, tool }: StickerPreviewOptions,
+  { groupResources, textureUrl, specularUrl, sampling, specularSampling, tool }: StickerPreviewOptions,
 ) {
   if (groupResources) {
     viewer?.setGroupStickerPreview(groupResources.maskUrl, {
@@ -29,8 +32,8 @@ export function showStickerPreview(
       endpointZero: groupResources.endpointZero.texture,
       endpointOne: groupResources.endpointOne.texture,
       levels: groupResources.levels,
-    }, quad, { tool });
+    }, quad, { tool, sampling });
     return;
   }
-  viewer?.setStickerPreview(textureUrl, quad, { tool, specularUrl });
+  viewer?.setStickerPreview(textureUrl, quad, { tool, specularUrl, sampling, specularSampling });
 }
