@@ -97,23 +97,8 @@ export const VIEW_ANGLES: ViewAnglePreset[] = [
   { id: 'iso', label: 'Isometric', dir: [ISO, ISO, ISO] },
 ];
 
-// Valve's inventory icons show the paint-tool card almost face-on, with a small
-// elevation and side angle so its thickness and paint cans read. The BaseModelPanel
-// default is 54 degrees, not the viewer's wider general-purpose 75-degree view.
-export const PAINTKIT_TOOL_VIEW: ViewAnglePreset = {
-  id: 'paintkit-tool',
-  label: 'War Paint',
-  // models/items/paintkit_tool.mdl, attachment "icon_camera". TF2's
-  // CEmbeddedItemModelPanel reads this transform directly for inventory icons.
-  dir: [0.8461242318, 0.172205776, 0.5043995976],
-  cameraAttachment: {
-    position: [52.8896865845, 28.1729717255, 32.5647087097],
-    forward: [-0.8461242318, -0.172205776, -0.5043995976],
-    up: [-0.1479191903, 0.9850609985, -0.0881745],
-  },
-};
+export const DEFAULT_VIEWER_FOV = 70;
 // CEmbeddedItemModelPanel's inventory render uses the authored 54-degree icon
 // FOV directly. At 128 square this reproduces the 77 x 86 pixel alpha bounds
 // shared by TF2's shipped modern war-paint icons.
-export const DEFAULT_VIEWER_FOV = 70;
 export const TF2_ITEM_PANEL_FOV = 54;

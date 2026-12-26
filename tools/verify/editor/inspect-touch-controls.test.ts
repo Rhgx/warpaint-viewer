@@ -1,5 +1,5 @@
 // Touch gesture contract for the inspect camera: one finger rotates, two fingers
-// pan and pinch, finger changes never jump the pose, and the mouse is unchanged.
+// pan and pinch, finger changes never jump the pose, and mouse buttons keep their own mapping.
 
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -68,7 +68,7 @@ const pose = () => ({
   pitch: model.rotation.x,
   panX: model.position.x,
   panY: model.position.y,
-  dist: controls.getInspectDistance(),
+  dist: controls.getDistance().current,
 });
 
 function assertPoseEqual(actual: ReturnType<typeof pose>, expected: ReturnType<typeof pose>, message: string) {
@@ -118,7 +118,7 @@ test('a cancelled drag never flings', () => {
   assert.equal(flings(), false);
 });
 
-test('mouse behavior is unchanged', () => {
+test('left drag rotates, right and middle drag pan, the wheel zooms, and double-click resets', () => {
   mouse('pointerdown', 100, 100);
   mouse('pointermove', 120, 110);
   assert.ok(Math.abs(pose().yaw - 20 * 0.0085) < 1e-9, 'left drag yaws');
@@ -132,13 +132,14 @@ test('mouse behavior is unchanged', () => {
   mouseDrag(2, [100, 100], [130, 80]);
   assert.ok(pose().panX > rotated.panX && pose().panY > rotated.panY, 'right drag pans');
   assert.equal(pose().yaw, rotated.yaw, 'right drag does not rotate');
+  const panned = pose();
   mouseDrag(1, [100, 100], [90, 100]);
-  assert.ok(pose().panX < rotated.panX + 1, 'middle drag pans');
+  assert.ok(pose().panX < panned.panX, 'middle drag pans');
   assert.equal(pose().yaw, rotated.yaw, 'middle drag does not rotate');
 
   emit('wheel', { deltaY: 100 });
   controls.update(10);
-  assert.ok(Math.abs(controls.getInspectDistance() - 5 * 1.15) < 1e-6, 'one wheel notch dollies out');
+  assert.ok(Math.abs(controls.getDistance().current - 5 * 1.15) < 1e-6, 'one wheel notch dollies out');
 
   emit('dblclick', { button: 0 });
   assertPoseEqual(pose(), { yaw: 0, pitch: 0, panX: 0, panY: 0, dist: 5 }, 'left double-click resets');

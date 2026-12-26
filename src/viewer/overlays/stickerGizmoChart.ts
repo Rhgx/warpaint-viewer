@@ -1,11 +1,9 @@
 // Resolves sticker UV samples to one physical UV chart, so the gizmo never jumps between overlapping islands.
 import * as THREE from 'three';
-import { stickerGizmoAnchorContainsCentre } from '../../editor/sticker/stickerGizmo';
 import {
   buildStickerUvTopology,
   type StickerUvCandidate,
   type StickerUvTopology,
-  type StickerUvTopologyTriangle,
 } from '../../editor/sticker/stickerUvTopology';
 
 interface VisibleStickerGizmoPoint {
@@ -19,8 +17,6 @@ interface VisibleStickerGizmoPoint {
 interface VisibleStickerGizmoChart {
   readonly chartId: number;
   readonly points: readonly VisibleStickerGizmoPoint[];
-  /** Whether each requested UV is actually contained by this physical chart. */
-  readonly containedTargets: readonly boolean[];
 }
 
 interface StickerGizmoChartScore {
@@ -49,23 +45,19 @@ export interface StickerGizmoChartHost {
 
 export class StickerGizmoChartResolver {
   private readonly host: StickerGizmoChartHost;
-  // Gizmo visibility samples set a short far plane. Keep that state apart from pointer picking so
-  // a later move ray never inherits the sample's range.
   private stickerGizmoRaycaster = new THREE.Raycaster();
   // A decal must stay on one physical UV chart. Built on first use after a geometry change, so live
   // frames query it instead of rediscovering overlapping UV instances.
   private cachedStickerUvTopology: StickerUvTopology | null = null;
-  private stickerUvTopologyTriangles = new Map<string, StickerUvTopologyTriangle>();
   private stickerGizmoAnchorChartId: number | null = null;
 
   constructor(host: StickerGizmoChartHost) {
     this.host = host;
   }
 
-  /** Forget the anchor, triangle map and topology cache after the mesh geometry changes. */
+  /** Forget the anchor and topology cache after the mesh geometry changes. */
   reset() {
     this.stickerGizmoAnchorChartId = null;
-    this.stickerUvTopologyTriangles.clear();
     this.cachedStickerUvTopology = null;
   }
 
@@ -73,54 +65,34 @@ export class StickerGizmoChartResolver {
     this.stickerGizmoAnchorChartId = null;
   }
 
-  private stickerTopologyFaceKey(meshIndex: number, triangleIndex: number): string {
-    return `${meshIndex}:${triangleIndex}`;
-  }
-
   private get stickerUvTopology(): StickerUvTopology | null {
     if (this.cachedStickerUvTopology) return this.cachedStickerUvTopology;
-    // Build only when sticker picking/projection needs the current mesh.
     this.cachedStickerUvTopology = this.host.getPaintableMeshes().length > 0
       ? buildStickerUvTopology(this.host.getPaintableMeshes().map((mesh) => mesh.geometry))
       : null;
-    for (const triangle of this.cachedStickerUvTopology?.triangles ?? []) {
-      this.stickerUvTopologyTriangles.set(
-        this.stickerTopologyFaceKey(triangle.meshIndex, triangle.triangleIndex),
-        triangle,
-      );
-    }
     return this.cachedStickerUvTopology;
   }
 
   chartIdForRaycastHit(hit: THREE.Intersection<THREE.Mesh>): number | null {
-    const faceIndex = hit.faceIndex;
-    if (!this.stickerUvTopology || typeof faceIndex !== 'number' || !Number.isInteger(faceIndex)) return null;
     const meshIndex = this.host.getPaintableMeshes().indexOf(hit.object);
-    return meshIndex < 0 ? null : this.stickerUvTopology.chartIdForFace(meshIndex, faceIndex);
+    return this.stickerUvTopology?.chartIdForFace(meshIndex, hit.faceIndex ?? -1) ?? null;
   }
 
   /** Returns true only when the anchor changed, so the owner knows to invalidate its projection. */
   selectAnchor(chartId: number | null): boolean {
-    if (chartId === null || !this.stickerUvTopology?.charts.some((chart) => chart.id === chartId)) return false;
-    if (this.stickerGizmoAnchorChartId === chartId) return false;
+    if (chartId === null || this.stickerGizmoAnchorChartId === chartId) return false;
     this.stickerGizmoAnchorChartId = chartId;
     return true;
   }
 
-  private stickerGizmoCandidatePoint(candidate: StickerUvCandidate): THREE.Vector3 | null {
-    const triangle = this.stickerUvTopologyTriangles.get(
-      this.stickerTopologyFaceKey(candidate.meshIndex, candidate.triangleIndex),
-    );
-    const mesh = this.host.getPaintableMeshes()[candidate.meshIndex];
-    if (!triangle || !mesh) return null;
-    const [a, b, c] = triangle.positions;
+  private stickerGizmoCandidatePoint(candidate: StickerUvCandidate): THREE.Vector3 {
+    const [a, b, c] = candidate.positions;
     const [weightA, weightB, weightC] = candidate.barycentric;
-    if (![...a, ...b, ...c, weightA, weightB, weightC].every(Number.isFinite)) return null;
     return new THREE.Vector3(...a)
       .multiplyScalar(weightA)
       .addScaledVector(new THREE.Vector3(...b), weightB)
       .addScaledVector(new THREE.Vector3(...c), weightC)
-      .applyMatrix4(mesh.matrixWorld);
+      .applyMatrix4(this.host.getPaintableMeshes()[candidate.meshIndex].matrixWorld);
   }
 
   /**
@@ -137,19 +109,12 @@ export class StickerGizmoChartResolver {
     const cameraPosition = new THREE.Vector3();
     camera.getWorldPosition(cameraPosition);
     const resolveChart = (chartId: number): VisibleStickerGizmoChart => {
-      const candidatesByTarget = topology.findCandidates(targets, chartId);
-      const containedTargets = candidatesByTarget.map((candidates) => candidates.length > 0);
-      const points = candidatesByTarget.map((targetCandidates): VisibleStickerGizmoPoint => {
+      const points = topology.findCandidates(targets, chartId).map((targetCandidates): VisibleStickerGizmoPoint => {
         const candidates = targetCandidates
-          .flatMap((topologyCandidate) => {
+          .map((topologyCandidate) => {
             const point = this.stickerGizmoCandidatePoint(topologyCandidate);
             const [tileU, tileV] = topologyCandidate.periodicOffset;
-            return point ? [{
-              topologyCandidate,
-              point,
-              depth: point.distanceTo(cameraPosition),
-              tileDistance: Math.abs(tileU) + Math.abs(tileV),
-            }] : [];
+            return { point, depth: point.distanceTo(cameraPosition), tileDistance: Math.abs(tileU) + Math.abs(tileV) };
           })
           .sort((a, b) => a.tileDistance - b.tileDistance || a.depth - b.depth);
         for (const candidate of candidates) {
@@ -159,35 +124,24 @@ export class StickerGizmoChartResolver {
           if (!Number.isFinite(ndc.x) || !Number.isFinite(ndc.y) || !Number.isFinite(ndc.z)
             || ndc.x < -1 || ndc.x > 1 || ndc.y < -1 || ndc.y > 1 || ndc.z < -1 || ndc.z > 1) continue;
           this.stickerGizmoRaycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
-          this.stickerGizmoRaycaster.near = 0;
-          this.stickerGizmoRaycaster.far = Number.POSITIVE_INFINITY;
           const visibleHit = this.stickerGizmoRaycaster.intersectObjects<THREE.Mesh>(this.host.getPaintableMeshes(), false)[0];
-          const hitMeshIndex = visibleHit ? this.host.getPaintableMeshes().indexOf(visibleHit.object) : -1;
-          const hitChartId = visibleHit ? this.chartIdForRaycastHit(visibleHit) : null;
           // Equal depth is not identity: overlapping UV islands can share a ray. The hit must belong to
-          // this mesh and physical chart before it can show a control.
+          // this physical chart before it can show a control.
           if (visibleHit
-            && hitMeshIndex === candidate.topologyCandidate.meshIndex
-            && hitChartId === candidate.topologyCandidate.chartId
-            && visibleHit.point.distanceTo(candidate.point) <= 0.01) {
-            return {
-              point: candidate.point,
-              depth: candidate.depth,
-              tileDistance: candidate.tileDistance,
-            };
-          }
+            && this.chartIdForRaycastHit(visibleHit) === chartId
+            && visibleHit.point.distanceTo(candidate.point) <= 0.01) return candidate;
         }
         return { point: null, depth: Number.POSITIVE_INFINITY, tileDistance: Number.POSITIVE_INFINITY };
       });
-      return { chartId, points, containedTargets };
+      return { chartId, points };
     };
 
     if (this.stickerGizmoAnchorChartId !== null) {
-      const anchored = resolveChart(this.stickerGizmoAnchorChartId);
       // Occlusion must not jump the gizmo to a duplicate UV copy. But UV-view edits, undo and direct
       // moves can put the center outside the anchor's chart. That is stale geometry, not occlusion,
       // so the anchor is reacquired. Target zero is always the sticker center.
-      if (stickerGizmoAnchorContainsCentre(anchored.containedTargets)) return anchored;
+      const [centreCandidates] = topology.findCandidates([targets[0]], this.stickerGizmoAnchorChartId);
+      if (centreCandidates.length > 0) return resolveChart(this.stickerGizmoAnchorChartId);
       this.stickerGizmoAnchorChartId = null;
     }
 
@@ -196,11 +150,10 @@ export class StickerGizmoChartResolver {
       const corners = visible(1) + visible(3) + visible(5) + visible(7);
       const edges = visible(2) + visible(4) + visible(6) + visible(8);
       const depth = chart.points.reduce((nearest, point) => Math.min(nearest, point.depth), Number.POSITIVE_INFINITY);
-      const centreTile = chart.points[0]?.point ? chart.points[0].tileDistance : Number.POSITIVE_INFINITY;
       const tileDistance = chart.points.reduce((total, point) => (
         point.point ? total + point.tileDistance : total
       ), 0);
-      return { centre: visible(0), centreTile, corners, edges, tileDistance, depth };
+      return { centre: visible(0), centreTile: chart.points[0].tileDistance, corners, edges, tileDistance, depth };
     };
     const selected = topology.charts
       .map((chart) => resolveChart(chart.id))

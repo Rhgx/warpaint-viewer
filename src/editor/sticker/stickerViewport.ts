@@ -17,13 +17,6 @@ const STICKER_VIEWPORT_MAX_ZOOM = 16;
 
 export const DEFAULT_STICKER_VIEWPORT: StickerViewport = Object.freeze({ zoom: 1, panX: 0, panY: 0 });
 
-function safeSize(size: StickerViewportSize): StickerViewportSize {
-  return {
-    width: Math.max(1, finite(size.width, 1)),
-    height: Math.max(1, finite(size.height, 1)),
-  };
-}
-
 export function clampStickerViewportZoom(value: number): number {
   return clamp(finite(value, 1), STICKER_VIEWPORT_MIN_ZOOM, STICKER_VIEWPORT_MAX_ZOOM);
 }
@@ -34,13 +27,11 @@ function clampStickerViewportPan(
   zoom: number,
   size: StickerViewportSize,
 ): Pick<StickerViewport, 'panX' | 'panY'> {
-  const safeZoom = clampStickerViewportZoom(zoom);
-  const safe = safeSize(size);
   const axis = (value: number, length: number) => {
-    if (safeZoom <= 1) return (length - length * safeZoom) / 2;
-    return clamp(finite(value, 0), length * (1 - safeZoom), 0);
+    if (zoom <= 1) return (length - length * zoom) / 2;
+    return clamp(value, length * (1 - zoom), 0);
   };
-  return { panX: axis(pan.panX, safe.width), panY: axis(pan.panY, safe.height) };
+  return { panX: axis(pan.panX, size.width), panY: axis(pan.panY, size.height) };
 }
 
 export function normalizeStickerViewport(
@@ -57,11 +48,10 @@ export function stickerViewportPointToUv(
   viewport: StickerViewport,
   size: StickerViewportSize,
 ): StickerPoint {
-  const safe = safeSize(size);
-  const value = normalizeStickerViewport(viewport, safe);
+  const value = normalizeStickerViewport(viewport, size);
   return {
-    x: (finite(point.x, 0) - value.panX) / (safe.width * value.zoom),
-    y: (finite(point.y, 0) - value.panY) / (safe.height * value.zoom),
+    x: (point.x - value.panX) / (size.width * value.zoom),
+    y: (point.y - value.panY) / (size.height * value.zoom),
   };
 }
 
@@ -72,13 +62,12 @@ export function zoomStickerViewportAt(
   pointer: StickerPoint,
   size: StickerViewportSize,
 ): StickerViewport {
-  const safe = safeSize(size);
-  const before = normalizeStickerViewport(viewport, safe);
+  const before = normalizeStickerViewport(viewport, size);
   const nextZoom = clampStickerViewportZoom(zoom);
   const scale = nextZoom / before.zoom;
   const pan = {
-    panX: finite(pointer.x, 0) - (finite(pointer.x, 0) - before.panX) * scale,
-    panY: finite(pointer.y, 0) - (finite(pointer.y, 0) - before.panY) * scale,
+    panX: pointer.x - (pointer.x - before.panX) * scale,
+    panY: pointer.y - (pointer.y - before.panY) * scale,
   };
-  return { zoom: nextZoom, ...clampStickerViewportPan(pan, nextZoom, safe) };
+  return { zoom: nextZoom, ...clampStickerViewportPan(pan, nextZoom, size) };
 }

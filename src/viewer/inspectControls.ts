@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { TOUCH_ONLY_DEVICE } from '../device';
+import { shortcutTargetsEditableContent } from '../ui/common/shortcuts';
 import { AdvancedFlyCamera } from './inspectFlyCamera';
 import {
   DOUBLE_CLICK_DISTANCE_PX,
   DOUBLE_TAP_SLOP_PX,
-  inspectDoubleClickResets,
   inspectDragForPointer,
   isRapidInspectClickPair,
   touchPairSnapshot,
@@ -79,9 +79,6 @@ export class InspectControls {
   private touchSessionForeign = false;
   private tapStart: { readonly pointerId: number; readonly clientX: number; readonly clientY: number } | null = null;
   private lastTap: InspectPointerClick | null = null;
-  // Touch double-taps reset through the tap tracker; the dblclick a browser may
-  // synthesize from them must not reset a second time.
-  private lastPointerDownWasTouch = false;
   /** Auto-spin speed at full ramp in rad/s; 0 when off. */
   private spinRate = 0;
   /** Seconds into the auto-spin ramp, or -1 while stopped by manipulation. */
@@ -125,8 +122,6 @@ export class InspectControls {
   private readonly flyCamera: AdvancedFlyCamera;
   private maxDistanceFactor = INSPECT_MAX_DISTANCE_FACTOR;
   private altPressed = false;
-  private altChorded = false;
-  private disposed = false;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -211,7 +206,6 @@ export class InspectControls {
   setAdvancedCameraAvailable(available: boolean): CameraMode {
     this.advancedCameraAvailable = available && !TOUCH_ONLY_DEVICE;
     this.altPressed = false;
-    this.altChorded = false;
     if (!available) this.setAdvancedCamera(false);
     return this.cameraMode;
   }
@@ -222,7 +216,6 @@ export class InspectControls {
     this.cancelGesture();
     this.targetDist = this.dist;
     this.altPressed = false;
-    this.altChorded = false;
     if (locked) this.setAdvancedCamera(false);
   }
 
@@ -299,9 +292,8 @@ export class InspectControls {
    * Lowering it eases an out-of-range camera back in through normal zoom smoothing.
    */
   setMaxDistanceFactor(factor: number) {
-    const next = Math.max(1, factor);
-    if (next === this.maxDistanceFactor) return;
-    this.maxDistanceFactor = next;
+    if (factor === this.maxDistanceFactor) return;
+    this.maxDistanceFactor = factor;
     const max = this.maxDist();
     if (this.targetDist > max) {
       this.targetDist = max;
@@ -316,15 +308,7 @@ export class InspectControls {
     // Inspect controls use a stable world-up frame. Authored attachment roll (for inventory icons)
     // would tilt ordinary orbit and pan between weapons, so it is not carried into the camera.
     this.camera.up.set(0, 1, 0);
-    if (dir) {
-      const d = dir.clone();
-      // Straight up/down rays make camera.lookAt's default up vector
-      // degenerate; nudge off-axis slightly before normalizing.
-      if (Math.abs(d.x) < 1e-6 && Math.abs(d.z) < 1e-6) d.z += 0.0001;
-      this.viewDir = d.normalize();
-    } else {
-      this.viewDir = this.defaultViewDir.clone();
-    }
+    this.viewDir = (dir ?? this.defaultViewDir).clone().normalize();
     this.resetInspect();
   }
 
@@ -356,7 +340,7 @@ export class InspectControls {
 
   // Rescales the framed default distance (e.g. after an FOV change) while
   // preserving the user's current zoom ratio relative to the old default.
-  rescaleFraming(distance: number, defaultPan?: THREE.Vector2) {
+  rescaleFraming(distance: number, defaultPan: THREE.Vector2) {
     const oldBase = this.baseDist;
     this.baseDist = distance;
     if (oldBase > 0) {
@@ -364,11 +348,7 @@ export class InspectControls {
       this.dist = THREE.MathUtils.clamp(this.dist * ratio, this.minDist(), this.maxDist());
       this.targetDist = THREE.MathUtils.clamp(this.targetDist * ratio, this.minDist(), this.maxDist());
     }
-    if (defaultPan) {
-      this.pan.sub(this.defaultPan).add(defaultPan);
-      this.defaultPan.copy(defaultPan);
-    }
-    if (this.cameraMode === 'inspect') this.applyInspect();
+    this.setDefaultPan(defaultPan);
   }
 
   private onContextMenu = (e: Event) => e.preventDefault();
@@ -381,7 +361,6 @@ export class InspectControls {
   };
 
   private onPointerDown = (e: PointerEvent) => {
-    this.lastPointerDownWasTouch = e.pointerType === 'touch';
     if (this.interactionLocked || this.previewActive) {
       e.preventDefault();
       return;
@@ -590,8 +569,8 @@ export class InspectControls {
       this.dragTo(e.clientX, e.clientY);
       return;
     }
+    if (!this.pinchBaseline) return;
     const points = [...this.touches.values()];
-    if (this.mode !== 'pinch' || points.length !== 2 || !this.pinchBaseline) return;
     const from = this.pinchBaseline;
     const next = touchPairSnapshot(points[0], points[1]);
     this.pinchBaseline = next;
@@ -720,7 +699,8 @@ export class InspectControls {
       e.preventDefault();
       return;
     }
-    if (this.lastPointerDownWasTouch || this.cameraMode !== 'inspect' || !inspectDoubleClickResets(e.button, this.primaryDragMode)) return;
+    // Sticker placement reserves primary double-click; middle keeps a reset route.
+    if (this.cameraMode !== 'inspect' || e.button !== 0 || this.primaryDragMode !== 'rotate') return;
     e.preventDefault();
     this.resetInspect();
   };
@@ -729,7 +709,6 @@ export class InspectControls {
     if (document.pointerLockElement === this.dom) this.onChange?.();
     else {
       this.flyCamera.clearKeys();
-      this.flyCamera.setPrecisionActive(false);
       this.flyCamera.zeroVelocity();
     }
   };
@@ -745,21 +724,19 @@ export class InspectControls {
     if (this.isKeyboardInputBlocked(e.target)) {
       this.flyCamera.clearKeys();
       this.altPressed = false;
-      this.altChorded = false;
       return;
     }
     if (this.shouldSuppressAdvancedShortcut(e)) e.preventDefault();
     if (e.key === 'Alt') {
       if (!this.advancedCameraAvailable) return;
-      if (!e.repeat) { this.altPressed = true; this.altChorded = false; }
+      if (!e.repeat) this.altPressed = true;
       return;
     }
-    if (this.altPressed) this.altChorded = true;
+    this.altPressed = false;
     if (this.cameraMode !== 'advanced' || document.pointerLockElement !== this.dom) return;
     if (this.isAdvancedKey(e.code)) {
       this.flyCamera.press(e.code);
       this.onChange?.();
-      e.preventDefault();
     }
   };
 
@@ -767,23 +744,18 @@ export class InspectControls {
     if (this.isKeyboardInputBlocked(e.target)) {
       this.flyCamera.clearKeys();
       this.altPressed = false;
-      this.altChorded = false;
       return;
     }
     if (this.shouldSuppressAdvancedShortcut(e)) e.preventDefault();
     if (e.key === 'Alt') {
       if (!this.advancedCameraAvailable) return;
-      const shouldToggle = this.altPressed && !this.altChorded;
+      const shouldToggle = this.altPressed;
       this.altPressed = false;
-      this.altChorded = false;
       if (shouldToggle) this.toggleAdvancedCamera();
       return;
     }
     if (this.cameraMode !== 'advanced' || document.pointerLockElement !== this.dom) return;
-    if (this.isAdvancedKey(e.code)) {
-      this.flyCamera.release(e.code);
-      e.preventDefault();
-    }
+    if (this.isAdvancedKey(e.code)) this.flyCamera.release(e.code);
   };
 
   private isAdvancedKey(code: string) {
@@ -802,15 +774,12 @@ export class InspectControls {
   private isKeyboardInputBlocked(target: EventTarget | null) {
     if (this.previewActive) return true;
     if (document.querySelector('[data-camera-input-suspended], [role="dialog"][aria-modal="true"]')) return true;
-    if (!(target instanceof HTMLElement)) return false;
-    return target.matches('input, textarea, select, [contenteditable="true"]')
-      || target.closest('[contenteditable="true"]') !== null;
+    return shortcutTargetsEditableContent(target);
   }
 
   private onWindowBlur = () => {
     this.flyCamera.clearKeys();
     this.altPressed = false;
-    this.altChorded = false;
     this.cancelGesture();
     this.pendingStickerMiddleClick = null;
     this.lastStickerMiddleClick = null;
@@ -834,7 +803,6 @@ export class InspectControls {
 
   private exitAdvancedCamera() {
     this.flyCamera.clearKeys();
-    this.flyCamera.setPrecisionActive(false);
     this.flyCamera.zeroVelocity();
     if (document.pointerLockElement === this.dom) document.exitPointerLock?.();
     this.cameraMode = 'inspect';
@@ -845,7 +813,6 @@ export class InspectControls {
   // Per-frame integration: rotate inertia and smooth zoom in Inspect Camera,
   // or integrate velocity and bounds in Advanced Camera. dt is in seconds.
   update(dt: number): boolean {
-    if (this.disposed) return false;
     if (this.cameraMode === 'advanced') return this.flyCamera.updateAdvanced(dt);
     let dirty = false;
     if (this.mode !== 'rotate' && (this.velYaw !== 0 || this.velPitch !== 0)) {
@@ -907,7 +874,6 @@ export class InspectControls {
   }
 
   dispose() {
-    this.disposed = true;
     this.cancelGesture();
     if (document.pointerLockElement === this.dom) document.exitPointerLock?.();
     this.dom.removeEventListener('touchstart', this.onTouchStart);

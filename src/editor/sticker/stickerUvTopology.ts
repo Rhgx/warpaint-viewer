@@ -2,55 +2,50 @@
  * Static UV topology for picking one physical instance of a sticker when a model reuses UVs on several parts.
  * Triangles join only across a shared edge whose UVs also agree (modulo wrapping).
  */
+import { DisjointSet } from '../../viewer/disjointSet';
 
 export type StickerUv = readonly [number, number];
 export type StickerVec3 = readonly [number, number, number];
 
-export interface StickerUvTopologyAttribute {
+interface StickerUvTopologyAttribute {
   readonly count: number;
   getX(index: number): number;
   getY(index: number): number;
   getZ?(index: number): number;
 }
 
-export interface StickerUvTopologyIndex {
+interface StickerUvTopologyIndex {
   readonly count: number;
   getX(index: number): number;
 }
 
 /** Structural on purpose: THREE.BufferGeometry satisfies this without a hard runtime dependency. */
-export interface StickerUvTopologyGeometry {
+interface StickerUvTopologyGeometry {
   getAttribute(name: 'position' | 'uv'): StickerUvTopologyAttribute | undefined;
   getIndex(): StickerUvTopologyIndex | null;
 }
 
-export interface StickerUvTopologyTriangle {
+interface StickerUvTopologyTriangle {
   readonly meshIndex: number;
   /** Face index in the mesh's indexed/non-indexed triangle stream. */
   readonly triangleIndex: number;
   readonly chartId: number;
-  readonly vertexIndices: readonly [number, number, number];
   readonly positions: readonly [StickerVec3, StickerVec3, StickerVec3];
   readonly uvs: readonly [StickerUv, StickerUv, StickerUv];
 }
 
 interface StickerUvChart {
   readonly id: number;
-  readonly meshIndex: number;
-  readonly triangleIndexes: readonly number[];
 }
 
 export interface StickerUvCandidate {
   readonly chartId: number;
   readonly meshIndex: number;
-  readonly triangleIndex: number;
-  /** Index of this target in the query passed to findCandidates(). */
-  readonly targetIndex: number;
-  /** The periodic copy of the query point inside this triangle's UV basis. */
-  readonly uv: StickerUv;
+  /** Corners of the triangle that contains the query point. */
+  readonly positions: readonly [StickerVec3, StickerVec3, StickerVec3];
   /** Integer UV-tile offset from the authored query to this physical copy. */
   readonly periodicOffset: readonly [number, number];
-  /** Barycentric weights for the returned triangle, in vertexIndices order. */
+  /** Barycentric weights in positions order. */
   readonly barycentric: readonly [number, number, number];
 }
 
@@ -63,20 +58,10 @@ export interface StickerUvTopology {
   findCandidates(targets: readonly StickerUv[], chartId?: number): readonly (readonly StickerUvCandidate[])[];
 }
 
-interface RawTriangle {
-  readonly meshIndex: number;
-  readonly triangleIndex: number;
-  readonly vertexIndices: readonly [number, number, number];
-  readonly positions: readonly [StickerVec3, StickerVec3, StickerVec3];
-  readonly uvs: readonly [StickerUv, StickerUv, StickerUv];
-}
+type RawTriangle = Omit<StickerUvTopologyTriangle, 'chartId'>;
 
 const QUANTIZE = 1_000_000;
 const EPSILON = 1e-7;
-
-function finite(value: number): boolean {
-  return Number.isFinite(value);
-}
 
 function quantized(value: number): string {
   return String(Math.round(value * QUANTIZE));
@@ -103,40 +88,13 @@ function edgeKey(positionA: StickerVec3, uvA: StickerUv, positionB: StickerVec3,
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
-class UnionFind {
-  private parents: number[];
-
-  constructor(size: number) {
-    this.parents = Array.from({ length: size }, (_, index) => index);
-  }
-
-  find(value: number): number {
-    let root = value;
-    while (this.parents[root] !== root) root = this.parents[root];
-    while (this.parents[value] !== value) {
-      const parent = this.parents[value];
-      this.parents[value] = root;
-      value = parent;
-    }
-    return root;
-  }
-
-  join(a: number, b: number) {
-    const rootA = this.find(a);
-    const rootB = this.find(b);
-    if (rootA !== rootB) this.parents[rootB] = rootA;
-  }
-}
-
 function readTriangle(
-  geometry: StickerUvTopologyGeometry,
+  position: StickerUvTopologyAttribute,
+  uv: StickerUvTopologyAttribute,
+  index: StickerUvTopologyIndex | null,
   meshIndex: number,
   triangleIndex: number,
 ): RawTriangle | null {
-  const position = geometry.getAttribute('position');
-  const uv = geometry.getAttribute('uv');
-  const index = geometry.getIndex();
-  if (!position || !uv || !position.getZ) return null;
   const offset = triangleIndex * 3;
   const vertexIndices = index
     ? [index.getX(offset), index.getX(offset + 1), index.getX(offset + 2)] as const
@@ -144,11 +102,10 @@ function readTriangle(
   if (vertexIndices.some((vertex) => !Number.isInteger(vertex) || vertex < 0 || vertex >= position.count || vertex >= uv.count)) return null;
   const positions = vertexIndices.map((vertex) => [position.getX(vertex), position.getY(vertex), position.getZ!(vertex)] as const);
   const uvs = vertexIndices.map((vertex) => [uv.getX(vertex), uv.getY(vertex)] as const);
-  if (![...positions.flat(), ...uvs.flat()].every(finite)) return null;
+  if (![...positions.flat(), ...uvs.flat()].every(Number.isFinite)) return null;
   return {
     meshIndex,
     triangleIndex,
-    vertexIndices,
     positions: [positions[0], positions[1], positions[2]],
     uvs: [uvs[0], uvs[1], uvs[2]],
   };
@@ -171,9 +128,8 @@ function unwrapAround(reference: StickerUv, point: StickerUv): StickerUv {
 function candidateForTarget(
   triangle: StickerUvTopologyTriangle,
   target: StickerUv,
-  targetIndex: number,
 ): StickerUvCandidate | null {
-  if (![target[0], target[1]].every(finite)) return null;
+  if (!target.every(Number.isFinite)) return null;
   const [a, rawB, rawC] = triangle.uvs;
   const b = unwrapAround(a, rawB);
   const c = unwrapAround(a, rawC);
@@ -199,9 +155,7 @@ function candidateForTarget(
   return {
     chartId: triangle.chartId,
     meshIndex: triangle.meshIndex,
-    triangleIndex: triangle.triangleIndex,
-    targetIndex,
-    uv: best.uv,
+    positions: triangle.positions,
     periodicOffset: [Math.round(best.uv[0] - target[0]), Math.round(best.uv[1] - target[1])],
     barycentric: best.barycentric,
   };
@@ -220,12 +174,12 @@ export function buildStickerUvTopology(
     const index = geometry.getIndex();
     const triangleCount = Math.floor((index?.count ?? Math.min(position.count, uv.count)) / 3);
     for (let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex += 1) {
-      const triangle = readTriangle(geometry, meshIndex, triangleIndex);
+      const triangle = readTriangle(position, uv, index, meshIndex, triangleIndex);
       if (triangle) rawTriangles.push(triangle);
     }
   }
 
-  const union = new UnionFind(rawTriangles.length);
+  const connectivity = new DisjointSet(rawTriangles.length);
   const edgeOwners = new Map<string, number>();
   for (let triangleOffset = 0; triangleOffset < rawTriangles.length; triangleOffset += 1) {
     const triangle = rawTriangles[triangleOffset];
@@ -236,30 +190,21 @@ export function buildStickerUvTopology(
       )}`;
       const previous = edgeOwners.get(key);
       if (previous === undefined) edgeOwners.set(key, triangleOffset);
-      else union.join(previous, triangleOffset);
+      else connectivity.union(previous, triangleOffset);
     }
   }
 
   const chartByRoot = new Map<number, number>();
-  const chartTriangleIndexes = new Map<number, number[]>();
-  const meshByChart = new Map<number, number>();
   const triangles = rawTriangles.map((raw, triangleOffset): StickerUvTopologyTriangle => {
-    const root = union.find(triangleOffset);
+    const root = connectivity.find(triangleOffset);
     let chartId = chartByRoot.get(root);
     if (chartId === undefined) {
       chartId = chartByRoot.size;
       chartByRoot.set(root, chartId);
-      chartTriangleIndexes.set(chartId, []);
-      meshByChart.set(chartId, raw.meshIndex);
     }
-    chartTriangleIndexes.get(chartId)!.push(triangleOffset);
     return { ...raw, chartId };
   });
-  const charts = [...chartTriangleIndexes.entries()].map(([id, triangleIndexes]): StickerUvChart => ({
-    id,
-    meshIndex: meshByChart.get(id)!,
-    triangleIndexes,
-  }));
+  const charts = Array.from(chartByRoot.values(), (id): StickerUvChart => ({ id }));
   const chartByFace = new Map<string, number>();
   for (const triangle of triangles) chartByFace.set(`${triangle.meshIndex}:${triangle.triangleIndex}`, triangle.chartId);
 
@@ -297,16 +242,15 @@ export function buildStickerUvTopology(
     triangles,
     charts,
     chartIdForFace(meshIndex, triangleIndex) {
-      if (!Number.isInteger(meshIndex) || !Number.isInteger(triangleIndex)) return null;
       return chartByFace.get(`${meshIndex}:${triangleIndex}`) ?? null;
     },
     findCandidates(targets, chartId) {
-      return targets.map((target, targetIndex) => {
+      return targets.map((target) => {
         const key = wrapCell(Math.floor(target[0] * binSide)) + wrapCell(Math.floor(target[1] * binSide)) * binSide;
         const source = chartId === undefined ? triangles : chartBins.get(chartId)?.get(key) ?? [];
         const candidates: StickerUvCandidate[] = [];
         for (const triangle of source) {
-          const candidate = candidateForTarget(triangle, target, targetIndex);
+          const candidate = candidateForTarget(triangle, target);
           if (candidate) candidates.push(candidate);
         }
         return candidates;

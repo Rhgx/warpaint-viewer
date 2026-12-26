@@ -55,21 +55,30 @@ export function constrainStickerQuadToTexture(quad: StickerPlacementQuad): Stick
   return { tl: translate(next.tl), tr: translate(next.tr), bl: translate(next.bl) };
 }
 
-/**
- * Translates a sticker so its centre follows a picked UV, keeping size, rotation and skew.
- * Mirrored or overlapping UV islands stay ambiguous, which the UI should explain.
- */
-export function moveStickerQuadToUv(quad: StickerPlacementQuad, hitUv: StickerUv): StickerPlacementQuad {
-  if (![quad.tl, quad.tr, quad.bl, hitUv].every(isFiniteUv)) return quad;
-  const centre = stickerQuadCenter(quad);
-  const target = nearestPeriodicUv(centre, hitUv);
-  const dx = target[0] - centre[0];
-  const dy = target[1] - centre[1];
+/** Translate an affine sticker by the UV delta between its grab and current hit. */
+export function moveStickerQuadByUvDelta(
+  quad: StickerPlacementQuad,
+  startUv: StickerUv,
+  currentUv: StickerUv,
+): StickerPlacementQuad {
+  if (![quad.tl, quad.tr, quad.bl, startUv, currentUv].every(isFiniteUv)) return quad;
+  // Keep 0/1 seams compact so a short drag is not a full-texture jump; the grabbed point stays under the cursor.
+  const target = nearestPeriodicUv(startUv, currentUv);
+  const dx = target[0] - startUv[0];
+  const dy = target[1] - startUv[1];
   return constrainStickerQuadToTexture({
     tl: [quad.tl[0] + dx, quad.tl[1] + dy],
     tr: [quad.tr[0] + dx, quad.tr[1] + dy],
     bl: [quad.bl[0] + dx, quad.bl[1] + dy],
   });
+}
+
+/**
+ * Translates a sticker so its centre follows a picked UV, keeping size, rotation and skew.
+ * Mirrored or overlapping UV islands stay ambiguous, which the UI should explain.
+ */
+export function moveStickerQuadToUv(quad: StickerPlacementQuad, hitUv: StickerUv): StickerPlacementQuad {
+  return moveStickerQuadByUvDelta(quad, stickerQuadCenter(quad), hitUv);
 }
 
 export function stickerQuadsEqual(first: StickerPlacementQuad, second: StickerPlacementQuad): boolean {

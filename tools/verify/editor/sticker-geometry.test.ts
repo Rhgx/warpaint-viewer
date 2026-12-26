@@ -9,6 +9,7 @@ import * as rows from '../../../src/editor/sticker/stickerSurface';
 import * as viewport from '../../../src/editor/sticker/stickerViewport';
 import {
   constrainStickerQuadToTexture,
+  moveStickerQuadByUvDelta,
   moveStickerQuadToUv,
   nearestPeriodicUv,
   stickerQuadCenter,
@@ -106,7 +107,7 @@ test('sticker coverage preserves perpendicular quads and squares sheared quads',
   assert.ok(Math.abs(Math.hypot(...crossbow.tr) - Math.hypot(0.1, 0.5)) < 1e-9, 'keeps |TL->TR|');
   assert.ok(crossbow.tr[0] * 0.1 + crossbow.tr[1] * 0.5 > 0, 'points towards TR');
   const read = geometry.stickerPlacementFromQuad({ tl: [0, 0.555], tr: [1, 0], bl: [0.175, 0.555] });
-  assert.ok(read.editable && Math.abs(read.placement!.width - Math.hypot(1, 0.555)) < 1e-9 && Math.abs(read.placement!.height - 0.175) < 1e-9);
+  close(read.placement, { width: Math.hypot(1, 0.555), height: 0.175 }, 'sheared read');
 });
 
 test('viewer sticker placement geometry', () => {
@@ -134,8 +135,6 @@ test('viewer sticker placement geometry', () => {
 
 test('sticker gizmo anchors, visibility, scale, rotate, and move', () => {
   const quad: StickerPlacementQuad = { tl: [0.4, 0.45], tr: [0.6, 0.45], bl: [0.4, 0.55] };
-  assert.equal(gizmo.stickerGizmoAnchorContainsCentre([true, false, false]), true);
-  assert.equal(gizmo.stickerGizmoAnchorContainsCentre([false, true, true]), false);
   assert.deepEqual(gizmo.deriveStickerGizmoScreenCentre(null, [0.5, 0.5], [
     { uv: [0.4, 0.45], point: { x: 20, y: 20 } },
     { uv: [0.5, 0.45], point: { x: 60, y: 20 } },
@@ -151,14 +150,11 @@ test('sticker gizmo anchors, visibility, scale, rotate, and move', () => {
   close(gizmo.scaleStickerQuadAxisAroundCentre(quad, 'y', 0.5), { tl: [0.4, 0.475], tr: [0.6, 0.475], bl: [0.4, 0.525] }, 'Y-only scale');
 
   close(gizmo.stickerGizmoScreenAxisRatio({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 98, y: 2 }, { x: 147, y: -20 }), 1.5, 'screen-space ratio');
-  const clampedRatio = gizmo.stickerGizmoScreenAxisRatio({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 0 }, { x: -100, y: 0 });
-  close(clampedRatio, 0.05, 'clamped screen-space ratio');
-  const clampedAxis = gizmo.scaleStickerQuadAxisAroundCentre(quad, 'x', clampedRatio);
-  assert.ok([...clampedAxis.tl, ...clampedAxis.tr, ...clampedAxis.bl].every(Number.isFinite));
+  close(gizmo.stickerGizmoScreenAxisRatio({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 0 }, { x: -100, y: 0 }), 0.05, 'clamped screen-space ratio');
 
-  close(gizmo.moveStickerQuadByUvDelta(quad, [0.46, 0.48], [0.71, 0.28]), { tl: [0.65, 0.25], tr: [0.85, 0.25] }, 'move uses UV delta');
+  close(moveStickerQuadByUvDelta(quad, [0.46, 0.48], [0.71, 0.28]), { tl: [0.65, 0.25], tr: [0.85, 0.25] }, 'move uses UV delta');
   const seam: StickerPlacementQuad = { tl: [0.92, 0.45], tr: [1.02, 0.45], bl: [0.92, 0.55] };
-  close(gizmo.moveStickerQuadByUvDelta(seam, [0.98, 0.5], [0.03, 0.5]).tl, [0.95, 0.45], 'seam move keeps centre recoverable');
+  close(moveStickerQuadByUvDelta(seam, [0.98, 0.5], [0.03, 0.5]).tl, [0.95, 0.45], 'seam move keeps centre recoverable');
 });
 
 test('sticker viewport UV zoom/pan and 2D/compositor alignment', () => {

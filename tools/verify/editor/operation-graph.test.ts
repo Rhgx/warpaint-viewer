@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import type { Many, OperationMsg, OperationNodeMsg } from '../../../src/protodefs/messages';
+import type { Many, OperationNodeMsg } from '../../../src/protodefs/messages';
 import {
   graphToOperation,
   graphToOperationNodes,
@@ -10,16 +10,17 @@ import {
 } from '../../../src/editor/graph/operationGraph';
 import { validateOperationGraph } from '../../../src/editor/graph/validation';
 
-function texture(variable: string): OperationNodeMsg {
+// Return types are inferred, so the unknown future_* members are not excess-property errors.
+function texture(variable: string) {
   return {
     stage: {
       texture_lookup: {
         texture: { variable },
         future_texture_field: { string: 'preserve-me' },
-      } as unknown as NonNullable<NonNullable<OperationNodeMsg['stage']>['texture_lookup']>,
+      },
     },
     future_node_field: { value: 42 },
-  } as unknown as OperationNodeMsg;
+  };
 }
 
 function select(): OperationNodeMsg {
@@ -33,39 +34,28 @@ function select(): OperationNodeMsg {
   };
 }
 
-function lerp(children: Many<OperationNodeMsg>): OperationNodeMsg {
+function lerp(children: Many<OperationNodeMsg>) {
   return {
     stage: {
       combine_lerp: {
         operation_node: children,
         future_combine_field: { string: 'preserve-me-too' },
-      } as unknown as NonNullable<NonNullable<OperationNodeMsg['stage']>['combine_lerp']>,
+      },
     },
-  } as unknown as OperationNodeMsg;
+    future_container_field: ['untouched'],
+  };
 }
 
-function operation(rootNodes: Many<OperationNodeMsg>): OperationMsg {
+function operation(rootNodes: Many<OperationNodeMsg>) {
   return {
     header: { defindex: 123, name: 'graph-test' },
     operation_node: rootNodes,
     future_operation_field: { enabled: true },
-  } as unknown as OperationMsg;
+  };
 }
 
 test('operation graph round trips raw messages, variable references, unknown fields, and order', () => {
-  const original = operation({
-    stage: {
-      combine_lerp: {
-        operation_node: [
-          texture('background_texture'),
-          texture('foreground_texture'),
-          select(),
-        ],
-        future_combine_field: { string: 'keep' },
-      } as unknown as NonNullable<NonNullable<OperationNodeMsg['stage']>['combine_lerp']>,
-    },
-    future_root_field: ['untouched'],
-  } as unknown as OperationNodeMsg);
+  const original = operation(lerp([texture('background_texture'), texture('foreground_texture'), select()]));
 
   const graph = operationToGraph(original, { pathPrefix: ['operation'] });
   assert.equal(graph.nodes.filter((node) => node.kind === 'combine_lerp').length, 1);
@@ -75,19 +65,11 @@ test('operation graph round trips raw messages, variable references, unknown fie
     'operation-node:operation/operation_node/#0/stage/combine_lerp/operation_node/#2',
   ]);
 
-  const roundTrip = graphToOperation(graph);
-  assert.deepEqual(roundTrip, original);
-  assert.deepEqual((roundTrip as unknown as { future_operation_field: unknown }).future_operation_field, { enabled: true });
-  const root = roundTrip.operation_node as OperationNodeMsg;
-  const rawStage = root.stage?.combine_lerp as unknown as { future_combine_field: unknown };
-  assert.deepEqual(rawStage.future_combine_field, { string: 'keep' });
-  const rawTexture = (rawStage as unknown as { operation_node: OperationNodeMsg[] }).operation_node[0];
-  assert.equal(rawTexture.stage?.texture_lookup?.texture?.variable, 'background_texture');
-  assert.deepEqual((rawTexture as unknown as { future_node_field: unknown }).future_node_field, { value: 42 });
+  assert.deepEqual(graphToOperation(graph), original);
 });
 
 test('graph preserves singleton and undefined Many shapes', () => {
-  const singletonRoot = lerp({
+  const singletonOperation = operation(lerp({
     stage: {
       combine_lerp: {
         operation_node: {
@@ -99,13 +81,8 @@ test('graph preserves singleton and undefined Many shapes', () => {
         },
       },
     },
-  } as unknown as OperationNodeMsg);
-  const singletonOperation = operation(singletonRoot);
-  const singletonGraph = operationToGraph(singletonOperation);
-  const singletonRoundTrip = graphToOperation(singletonGraph);
-  assert.equal(Array.isArray(singletonRoundTrip.operation_node), false);
-  const singletonLerp = singletonRoundTrip.operation_node as OperationNodeMsg;
-  assert.equal(Array.isArray(singletonLerp.stage?.combine_lerp?.operation_node), false);
+  }));
+  assert.deepEqual(graphToOperation(operationToGraph(singletonOperation)), singletonOperation);
 
   const undefinedGraph = operationNodesToGraph(undefined);
   assert.equal(undefinedGraph.rootShape, 'undefined');
@@ -113,10 +90,10 @@ test('graph preserves singleton and undefined Many shapes', () => {
 });
 
 test('operation-template nodes remain opaque and locked', () => {
-  const template: OperationNodeMsg = {
+  const template = {
     operation_template: { defindex: 777, type: 7 },
     future_template_field: { owner: 'base-game' },
-  } as unknown as OperationNodeMsg;
+  };
   const graph = operationToGraph(operation(template));
   const templateNode = graph.nodes.find((node) => node.kind === 'operation_template');
   assert.ok(templateNode);
@@ -126,11 +103,8 @@ test('operation-template nodes remain opaque and locked', () => {
 });
 
 test('multiple roots connect to one synthetic output in authored order', () => {
-  const graph = operationToGraph(operation([texture('first'), texture('second')]));
-  assert.equal(graph.roots.length, 2);
-  const outputEdges = graph.edges
-    .filter((edge) => edge.target === graph.outputId)
-    .sort((a, b) => a.inputIndex - b.inputIndex);
-  assert.deepEqual(outputEdges.map((edge) => edge.source), graph.roots);
+  const original = operation([texture('first'), texture('second')]);
+  const graph = operationToGraph(original);
+  assert.deepEqual(graphToOperation(graph), original);
   assert.equal(validateOperationGraph(graph).valid, true);
 });

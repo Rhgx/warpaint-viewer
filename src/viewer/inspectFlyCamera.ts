@@ -43,7 +43,6 @@ export class AdvancedFlyCamera {
     this.advancedPitch = this.advancedStartPitch = rotation.x;
     this.advancedMaxDistance = maxDistance;
     this.advancedVelocity.set(0, 0, 0);
-    this.advancedPrecisionActive = false;
   }
 
   resetToStart() {
@@ -59,8 +58,6 @@ export class AdvancedFlyCamera {
   press(code: string) { this.pressedKeys.add(code); }
 
   release(code: string) { this.pressedKeys.delete(code); }
-
-  setPrecisionActive(active: boolean) { this.advancedPrecisionActive = active; }
 
   zeroVelocity() { this.advancedVelocity.set(0, 0, 0); }
 
@@ -87,6 +84,7 @@ export class AdvancedFlyCamera {
     const offset = this.advancedPosition.clone().sub(center);
     const maxDistance = this.advancedMaxDistance;
     const distance = offset.length();
+    const precision = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
     if (wish.lengthSq() > 0) {
       wish.normalize();
       // Near the edge, reduce only outward movement. The camera can always
@@ -96,13 +94,11 @@ export class AdvancedFlyCamera {
       const softScale = distance <= softStart ? 1 : THREE.MathUtils.clamp((maxDistance - distance) / (maxDistance - softStart), 0, 1);
       // Not Ctrl: browsers close the tab on Ctrl+W, and the page cannot prevent it.
       const boosted = this.pressedKeys.has('Tab');
-      const precision = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
       const speed = this.host.getRadius() * ADVANCED_SPEED_FACTOR
         * (boosted ? ADVANCED_BOOST_MULTIPLIER : 1)
         * (precision ? ADVANCED_PRECISION_MULTIPLIER : 1);
       wish.multiplyScalar(speed * (outward > 0 ? THREE.MathUtils.lerp(1, softScale, outward) : 1));
     }
-    const precision = this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
     if (precision) {
       // Precision mode has no momentum: input maps directly to velocity and
       // releasing movement stops the camera on the same frame.
@@ -117,16 +113,14 @@ export class AdvancedFlyCamera {
     }
     this.advancedPrecisionActive = precision;
     if (wish.lengthSq() === 0 && this.advancedVelocity.lengthSq() < 1e-6) this.advancedVelocity.set(0, 0, 0);
-    const next = this.advancedPosition.clone().addScaledVector(this.advancedVelocity, dt);
-    const nextOffset = next.sub(center);
+    this.advancedPosition.addScaledVector(this.advancedVelocity, dt);
+    const nextOffset = this.advancedPosition.clone().sub(center);
     if (nextOffset.length() > maxDistance) {
       nextOffset.setLength(maxDistance);
       this.advancedPosition.copy(center).add(nextOffset);
       const normal = nextOffset.normalize();
       const outwardVelocity = this.advancedVelocity.dot(normal);
       if (outwardVelocity > 0) this.advancedVelocity.addScaledVector(normal, -outwardVelocity);
-    } else {
-      this.advancedPosition.addScaledVector(this.advancedVelocity, dt);
     }
     const moving = this.advancedVelocity.lengthSq() > 1e-6 || this.pressedKeys.size > 0;
     if (moving) this.applyAdvanced();

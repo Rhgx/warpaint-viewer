@@ -4,11 +4,12 @@
  */
 import {
   constrainStickerQuadToTexture,
-  nearestPeriodicUv,
   stickerQuadCenter,
   type StickerPlacementQuad,
   type StickerUv,
 } from './viewerStickerPlacement';
+
+export { moveStickerQuadByUvDelta } from './viewerStickerPlacement';
 
 export type StickerGizmoHandleKind =
   | 'move'
@@ -96,44 +97,17 @@ export function stickerGizmoTurnHandle(
 export function hasUsableStickerGizmoScaleDirection(
   centre: StickerGizmoScreenPoint | null | undefined,
   handle: StickerGizmoScreenPoint | null | undefined,
-  minimumDistance = 4,
 ): boolean {
-  if (!finiteScreenPoint(centre) || !finiteScreenPoint(handle) || !Number.isFinite(minimumDistance)) return false;
-  return Math.hypot(handle.x - centre.x, handle.y - centre.y) >= Math.max(0, minimumDistance);
+  if (!finiteScreenPoint(centre) || !finiteScreenPoint(handle)) return false;
+  return Math.hypot(handle.x - centre.x, handle.y - centre.y) >= 4;
 }
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 20;
 
-function finiteUv(uv: StickerUv): boolean {
-  return Number.isFinite(uv[0]) && Number.isFinite(uv[1]);
-}
-
-function validQuad(quad: StickerPlacementQuad): boolean {
-  return [quad.tl, quad.tr, quad.bl].every(finiteUv);
-}
-
 export function stickerGizmoIntentForHandle(handle: StickerGizmoHandleKind): StickerGizmoIntent {
   if (handle === 'move') return 'move';
   return handle === 'rotate' ? 'rotate' : 'scale';
-}
-
-/** Translate an affine sticker by the UV delta between its grab and current hit. */
-export function moveStickerQuadByUvDelta(
-  quad: StickerPlacementQuad,
-  startUv: StickerUv,
-  currentUv: StickerUv,
-): StickerPlacementQuad {
-  if (![quad.tl, quad.tr, quad.bl, startUv, currentUv].every(finiteUv)) return quad;
-  // Keep 0/1 seams compact so a short drag is not a full-texture jump; the grabbed point stays under the cursor.
-  const target = nearestPeriodicUv(startUv, currentUv);
-  const dx = target[0] - startUv[0];
-  const dy = target[1] - startUv[1];
-  return constrainStickerQuadToTexture({
-    tl: [quad.tl[0] + dx, quad.tl[1] + dy],
-    tr: [quad.tr[0] + dx, quad.tr[1] + dy],
-    bl: [quad.bl[0] + dx, quad.bl[1] + dy],
-  });
 }
 
 /** Uniformly scale an authored destination around its centre from a screen ratio. */
@@ -141,12 +115,10 @@ export function scaleStickerQuadAroundCentre(
   quad: StickerPlacementQuad,
   ratio: number,
 ): StickerPlacementQuad {
-  if (!validQuad(quad) || !Number.isFinite(ratio)) return quad;
-  const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, ratio));
   const centre = stickerQuadCenter(quad);
   const around = (point: StickerUv): [number, number] => [
-    centre[0] + (point[0] - centre[0]) * scale,
-    centre[1] + (point[1] - centre[1]) * scale,
+    centre[0] + (point[0] - centre[0]) * ratio,
+    centre[1] + (point[1] - centre[1]) * ratio,
   ];
   return constrainStickerQuadToTexture({ tl: around(quad.tl), tr: around(quad.tr), bl: around(quad.bl) });
 }
@@ -157,13 +129,11 @@ export function scaleStickerQuadAxisAroundCentre(
   axis: 'x' | 'y',
   ratio: number,
 ): StickerPlacementQuad {
-  if (!validQuad(quad) || !Number.isFinite(ratio)) return quad;
-  const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, ratio));
   const centre = stickerQuadCenter(quad);
   const x = [quad.tr[0] - quad.tl[0], quad.tr[1] - quad.tl[1]] as const;
   const y = [quad.bl[0] - quad.tl[0], quad.bl[1] - quad.tl[1]] as const;
-  const scaledX = axis === 'x' ? [x[0] * scale, x[1] * scale] as const : x;
-  const scaledY = axis === 'y' ? [y[0] * scale, y[1] * scale] as const : y;
+  const scaledX = axis === 'x' ? [x[0] * ratio, x[1] * ratio] as const : x;
+  const scaledY = axis === 'y' ? [y[0] * ratio, y[1] * ratio] as const : y;
   return constrainStickerQuadToTexture({
     tl: [centre[0] - (scaledX[0] + scaledY[0]) * 0.5, centre[1] - (scaledX[1] + scaledY[1]) * 0.5],
     tr: [centre[0] + (scaledX[0] - scaledY[0]) * 0.5, centre[1] + (scaledX[1] - scaledY[1]) * 0.5],
@@ -188,14 +158,8 @@ export function stickerGizmoScreenAxisRatio(
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, currentProjection / startProjection));
 }
 
-/** An anchored chart stays valid while it contains the authored centre. Occlusion is ignored so the anchor stays sticky. */
-export function stickerGizmoAnchorContainsCentre(containedTargets: readonly boolean[]): boolean {
-  return containedTargets[0] === true;
-}
-
 /** Rotate all authored destination points around their affine centre. */
 export function rotateStickerQuadByDegrees(quad: StickerPlacementQuad, degrees: number): StickerPlacementQuad {
-  if (!validQuad(quad) || !Number.isFinite(degrees)) return quad;
   const centre = stickerQuadCenter(quad);
   const radians = degrees * (Math.PI / 180);
   const cos = Math.cos(radians);

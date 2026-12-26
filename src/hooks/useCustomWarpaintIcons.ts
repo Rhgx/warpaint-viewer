@@ -2,21 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import type { Compositor } from '../compositor/compositor';
 import type { RecipeNode } from '../compositor/types';
 import type { PaintkitEntry, Team, WeaponEntry } from '../data/types';
-import { PAINTKIT_TOOL_VIEW, TF2_ITEM_PANEL_FOV, weaponIconView } from '../viewer/presets';
+import { TF2_ITEM_PANEL_FOV, weaponIconView } from '../viewer/presets';
 import { PAINTKIT_ICON_LIGHTING_ID } from '../viewer/lighting/lightingPresetIds';
+import type { Viewer } from '../viewer/Viewer';
 import { requestIdle } from './idle';
-
-interface IconRenderSession {
-  cancelled: boolean;
-  viewer: import('../viewer/Viewer').Viewer | null;
-  host: HTMLDivElement | null;
-  createdUrls: Map<number, string>;
-  attemptedIds: Set<number>;
-  processing: boolean;
-  /** Cancels the queued idle render, or null while none is queued. */
-  cancelIdle: (() => void) | null;
-  schedule: () => void;
-}
 
 const ICON_RENDER_IDLE_TIMEOUT_MS = 750;
 const ICON_RENDER_IDLE_BUDGET_MS = 12;
@@ -50,44 +39,39 @@ export function useCustomWarpaintIcons({
 }: Options): Record<number, string> {
   const [icons, setIcons] = useState<Record<number, string>>({});
   const visibleKitIdsRef = useRef(new Set<number>());
-  const sessionRef = useRef<IconRenderSession | null>(null);
+  const scheduleRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
     visibleKitIdsRef.current = new Set(visibleKitIds);
   }, [visibleKitIds]);
 
   useEffect(() => {
-    sessionRef.current = null;
-
     if (!enabled || !paintTool || !modelUrl) return;
     const renderable = kits.filter((kit) => kit.weapons.includes('paintkit_tool'));
     if (renderable.length === 0) return;
 
-    const session: IconRenderSession = {
-      cancelled: false,
-      viewer: null,
-      host: null,
-      createdUrls: new Map(),
-      attemptedIds: new Set(),
-      processing: false,
-      cancelIdle: null,
-      schedule: () => undefined,
+    let cancelled = false;
+    let processing = false;
+    let viewer: Viewer | null = null;
+    let host: HTMLDivElement | null = null;
+    /** Cancels the queued idle render, or null while none is queued. */
+    let cancelIdle: (() => void) | null = null;
+    const createdUrls: string[] = [];
+    const attemptedIds = new Set<number>();
+
+    const releaseViewer = () => {
+      viewer?.dispose();
+      viewer = null;
+      host?.remove();
+      host = null;
     };
-    sessionRef.current = session;
 
-    const cancelIdle = () => {
-      session.cancelIdle?.();
-      session.cancelIdle = null;
-    };
+    const ensureViewer = async (): Promise<Viewer | null> => {
+      if (viewer) return viewer;
+      const { Viewer: ViewerCls } = await import('../viewer/Viewer');
+      if (cancelled) return null;
 
-    const ensureViewer = async (): Promise<import('../viewer/Viewer').Viewer | null> => {
-      if (session.viewer) return session.viewer;
-      const compositor = compositorRef.current;
-      if (!compositor || session.cancelled) return null;
-      const { Viewer } = await import('../viewer/Viewer');
-      if (session.cancelled) return null;
-
-      const host = document.createElement('div');
+      host = document.createElement('div');
       host.setAttribute('aria-hidden', 'true');
       Object.assign(host.style, {
         position: 'fixed',
@@ -103,84 +87,94 @@ export function useCustomWarpaintIcons({
       host.append(canvas);
       document.body.append(host);
 
-      const viewer = new Viewer(canvas);
-      session.host = host;
-      session.viewer = viewer;
-      viewer.setFov(TF2_ITEM_PANEL_FOV);
-      await Promise.all([
-        viewer.ready(),
-        viewer.loadModel(modelUrl, weaponIconView(paintTool, true) ?? PAINTKIT_TOOL_VIEW),
-        viewer.applyMaterialParams(paintTool.material, resolveTexture),
-      ]);
-      if (session.cancelled) {
-        viewer.dispose();
-        session.viewer = null;
-        host.remove();
-        session.host = null;
-        return null;
+      try {
+        const created = new ViewerCls(canvas);
+        viewer = created;
+        created.setFov(TF2_ITEM_PANEL_FOV);
+        // Wait for every load, even after one fails: textures that arrive after dispose() would leak.
+        const loads = await Promise.allSettled([
+          created.ready(),
+          created.loadModel(modelUrl, weaponIconView(paintTool, true)),
+          created.applyMaterialParams(paintTool.material, resolveTexture),
+        ]);
+        if (cancelled) {
+          // Frees textures that started loading after the cleanup disposed this viewer.
+          created.dispose();
+          return null;
+        }
+        const failed = loads.find((load) => load.status === 'rejected');
+        if (failed) throw failed.reason;
+        created.setLighting(PAINTKIT_ICON_LIGHTING_ID);
+        return created;
+      } catch (error) {
+        releaseViewer();
+        throw error;
       }
-      viewer.setLighting(PAINTKIT_ICON_LIGHTING_ID);
-      return viewer;
     };
 
     const renderVisible = async () => {
-      if (session.cancelled || session.processing) return;
       const visible = visibleKitIdsRef.current;
-      const pending = renderable.filter((kit) => visible.has(kit.id) && !session.attemptedIds.has(kit.id));
+      const pending = renderable.filter((kit) => visible.has(kit.id) && !attemptedIds.has(kit.id));
       if (pending.length === 0) return;
 
-      session.processing = true;
+      processing = true;
+      let setupFailed = false;
       try {
         const compositor = compositorRef.current;
-        const viewer = await ensureViewer();
-        if (!compositor || !viewer || session.cancelled) return;
+        if (!compositor) return;
+        const iconViewer = await ensureViewer().catch((error: unknown) => {
+          setupFailed = true;
+          throw error;
+        });
+        if (!iconViewer || cancelled) return;
         for (const kit of pending) {
-          if (session.cancelled || !visibleKitIdsRef.current.has(kit.id)) continue;
-          session.attemptedIds.add(kit.id);
+          if (cancelled || !visibleKitIdsRef.current.has(kit.id)) continue;
+          attemptedIds.add(kit.id);
           const recipe = await getRecipe(kit.id, 'paintkit_tool', 'red', 0);
-          if (!recipe || session.cancelled) continue;
+          if (!recipe || cancelled) continue;
           if (!visibleKitIdsRef.current.has(kit.id)) {
-            session.attemptedIds.delete(kit.id);
+            attemptedIds.delete(kit.id);
             continue;
           }
           const result = await compositor.compose(recipe, '1', { width: 512, height: 512 });
           let iconTexture: ReturnType<Compositor['toTransferTexture']> | null = null;
           try {
-            if (session.cancelled || !visibleKitIdsRef.current.has(kit.id)) {
-              session.attemptedIds.delete(kit.id);
+            if (cancelled || !visibleKitIdsRef.current.has(kit.id)) {
+              attemptedIds.delete(kit.id);
               continue;
             }
             // The icon Viewer has its own WebGL context, so copy the bytes into a transferable texture.
             // Alpha must stay untouched: TF2 reads it as the phong mask.
             iconTexture = compositor.toTransferTexture(result.target);
-            viewer.setMap(iconTexture);
-            const blob = await viewer.captureScreenshot(1);
-            if (session.cancelled || !visibleKitIdsRef.current.has(kit.id)) {
-              session.attemptedIds.delete(kit.id);
+            iconViewer.setMap(iconTexture);
+            const blob = await iconViewer.captureScreenshot(1);
+            if (cancelled || !visibleKitIdsRef.current.has(kit.id)) {
+              attemptedIds.delete(kit.id);
               continue;
             }
             const url = URL.createObjectURL(blob);
-            session.createdUrls.set(kit.id, url);
+            createdUrls.push(url);
             setIcons((current) => ({ ...current, [kit.id]: url }));
           } finally {
-            viewer.setMap(null);
+            iconViewer.setMap(null);
             iconTexture?.dispose();
             compositor.releaseResult(result);
           }
         }
       } catch (error) {
         // A thumbnail must never fail a valid import; abort quietly if it was replaced mid-render.
-        if (!session.cancelled) console.warn('[warpaint-viewer] could not render imported war paint icon', error);
+        if (!cancelled) console.warn('[warpaint-viewer] could not render imported war paint icon', error);
       } finally {
-        session.processing = false;
-        if (!session.cancelled) session.schedule();
+        processing = false;
+        // A failed setup waits for the next change of visible kits, so a broken one cannot retry forever.
+        if (!cancelled && (!setupFailed || visibleKitIdsRef.current !== visible)) schedule();
       }
     };
 
-    session.schedule = () => {
-      if (session.cancelled || session.processing || session.cancelIdle) return;
-      session.cancelIdle = requestIdle(() => {
-        session.cancelIdle = null;
+    const schedule = () => {
+      if (cancelled || processing || cancelIdle) return;
+      cancelIdle = requestIdle(() => {
+        cancelIdle = null;
         void renderVisible();
       }, {
         timeoutMs: ICON_RENDER_IDLE_TIMEOUT_MS,
@@ -189,24 +183,21 @@ export function useCustomWarpaintIcons({
       });
     };
 
-    session.schedule();
+    scheduleRef.current = schedule;
+    schedule();
     return () => {
-      session.cancelled = true;
-      cancelIdle();
-      session.viewer?.dispose();
-      session.viewer = null;
-      session.host?.remove();
-      session.host = null;
-      for (const url of session.createdUrls.values()) URL.revokeObjectURL(url);
-      if (sessionRef.current === session) sessionRef.current = null;
-      // The icons point at the URLs revoked above, so they go with the session.
+      cancelled = true;
+      cancelIdle?.();
+      releaseViewer();
+      for (const url of createdUrls) URL.revokeObjectURL(url);
+      scheduleRef.current = null;
+      // The icons point at the URLs revoked above, so clear them too.
       setIcons({});
     };
   }, [compositorRef, enabled, generation, getRecipe, kits, modelUrl, packageGeneration, paintTool, resolveTexture]);
 
   useEffect(() => {
-    const session = sessionRef.current;
-    if (session) session.schedule();
+    scheduleRef.current?.();
   }, [visibleKitIds]);
 
   return icons;

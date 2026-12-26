@@ -1,43 +1,13 @@
 import * as THREE from 'three';
+import { DisjointSet } from './disjointSet';
 
 const POSITION_WELD_EPSILON = 1e-5;
 const POSITION_WELD_EPSILON_SQUARED = POSITION_WELD_EPSILON * POSITION_WELD_EPSILON;
-
-class DisjointSet {
-  readonly #parent: Int32Array;
-
-  constructor(size: number) {
-    this.#parent = new Int32Array(size);
-    for (let index = 0; index < size; index += 1) this.#parent[index] = index;
-  }
-
-  find(value: number): number {
-    let root = value;
-    while (this.#parent[root] !== root) root = this.#parent[root];
-    while (this.#parent[value] !== value) {
-      const parent = this.#parent[value];
-      this.#parent[value] = root;
-      value = parent;
-    }
-    return root;
-  }
-
-  union(first: number, second: number): void {
-    const firstRoot = this.find(first);
-    const secondRoot = this.find(second);
-    if (firstRoot === secondRoot) return;
-    this.#parent[secondRoot] = firstRoot;
-  }
-}
 
 interface CullMap {
   readonly originalIndices: number[];
   readonly faceComponents: number[];
   readonly componentIndices: number[][];
-}
-
-function spatialKey(x: number, y: number, z: number): string {
-  return `${Math.floor(x / POSITION_WELD_EPSILON)},${Math.floor(y / POSITION_WELD_EPSILON)},${Math.floor(z / POSITION_WELD_EPSILON)}`;
 }
 
 function buildCullMap(source: THREE.BufferGeometry): CullMap | null {
@@ -80,7 +50,7 @@ function buildCullMap(source: THREE.BufferGeometry): CullMap | null {
       }
     }
 
-    const key = spatialKey(x, y, z);
+    const key = `${cellX},${cellY},${cellZ}`;
     const cell = buckets.get(key);
     if (cell) cell.push(vertex);
     else buckets.set(key, [vertex]);
@@ -163,11 +133,9 @@ export class CullableGeometry {
 
   /** Resolve a filtered raycast face to its stable component. */
   componentForVisibleFace(faceIndex: number): number | null {
-    if (this.#disposed || !this.#cullMap || !Number.isInteger(faceIndex)) return null;
+    if (!this.#cullMap) return null;
     const face = this.#activeFaces[faceIndex];
-    if (face === undefined) return null;
-    const component = this.#cullMap.faceComponents[face];
-    return component === undefined ? null : component;
+    return face === undefined ? null : this.#cullMap.faceComponents[face];
   }
 
   hideComponent(component: number): boolean {
@@ -184,7 +152,7 @@ export class CullableGeometry {
   }
 
   isComponentHidden(component: number): boolean {
-    return this.#isValidComponent(component) && this.#hiddenComponents.has(component);
+    return this.#hiddenComponents.has(component);
   }
 
   /** Cached position-only geometry borrowed by the viewer's hover and edge passes. */
@@ -193,13 +161,9 @@ export class CullableGeometry {
     const cached = this.#componentGeometries[component];
     if (cached) return cached;
 
-    const cullMap = this.#cullMap!;
-    const componentIndices = cullMap.componentIndices[component];
-    if (!componentIndices) return null;
-
     const componentGeometry = new THREE.BufferGeometry()
       .setAttribute('position', this.geometry.getAttribute('position'))
-      .setIndex(componentIndices);
+      .setIndex(this.#cullMap!.componentIndices[component]);
     this.#componentGeometries[component] = componentGeometry;
     return componentGeometry;
   }
@@ -219,8 +183,7 @@ export class CullableGeometry {
   }
 
   #isValidComponent(component: number): boolean {
-    return !this.#disposed
-      && Number.isInteger(component)
+    return Number.isInteger(component)
       && component >= 0
       && component < this.componentCount;
   }

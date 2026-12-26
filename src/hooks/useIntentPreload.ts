@@ -30,14 +30,12 @@ export function createIntentPreloader(preload: Preload) {
   const request: PreloadIntent = (next) => {
     if (next !== null && next === target) return;
     clearTimeout(timer);
-    timer = undefined;
     revision += 1;
     target = next;
     pending = undefined;
     if (next === null) return;
     const current = revision;
     timer = setTimeout(() => {
-      timer = undefined;
       pending = { target: next, revision: current };
       void run();
     }, 100);

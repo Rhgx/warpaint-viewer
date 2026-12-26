@@ -1,39 +1,20 @@
 // Physical periodic sticker UV-chart topology contract check.
 
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { test } from 'vitest';
 import { buildStickerUvTopology } from '../../../src/editor/sticker/stickerUvTopology';
-import type { StickerUv, StickerUvTopologyAttribute, StickerUvTopologyGeometry, StickerUvTopologyIndex, StickerVec3 } from '../../../src/editor/sticker/stickerUvTopology';
-
-function positionAttribute(points: readonly StickerVec3[]): StickerUvTopologyAttribute {
-  return {
-    count: points.length,
-    getX: (index) => points[index][0],
-    getY: (index) => points[index][1],
-    getZ: (index) => points[index][2],
-  };
-}
-
-function uvAttribute(points: readonly StickerUv[]): StickerUvTopologyAttribute {
-  return {
-    count: points.length,
-    getX: (index) => points[index][0],
-    getY: (index) => points[index][1],
-  };
-}
+import type { StickerUv, StickerVec3 } from '../../../src/editor/sticker/stickerUvTopology';
 
 function geometry(
   positions: readonly StickerVec3[],
   uvs: readonly StickerUv[],
-  indexes: readonly number[] | null = null,
-): StickerUvTopologyGeometry {
-  const index: StickerUvTopologyIndex | null = indexes
-    ? { count: indexes.length, getX: (position) => indexes[position] ?? -1 }
-    : null;
-  return {
-    getAttribute: (name) => name === 'position' ? positionAttribute(positions) : uvAttribute(uvs),
-    getIndex: () => index,
-  };
+  indexes: number[] | null = null,
+): THREE.BufferGeometry {
+  return new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.Float32BufferAttribute(positions.flat(), 3))
+    .setAttribute('uv', new THREE.Float32BufferAttribute(uvs.flat(), 2))
+    .setIndex(indexes);
 }
 
 test('physical periodic sticker UV-chart topology', () => {

@@ -18,14 +18,6 @@ export function inspectDragForPointer(
   return button === 2 ? 'pan' : 'none';
 }
 
-/** Sticker placement reserves primary double-click; middle keeps a reset route. */
-export function inspectDoubleClickResets(
-  button: number,
-  primaryDragMode: InspectPrimaryDragMode,
-): boolean {
-  return primaryDragMode === 'rotate' && button === 0;
-}
-
 export interface InspectPointerClick {
   readonly clientX: number;
   readonly clientY: number;
@@ -38,8 +30,7 @@ export function isRapidInspectClickPair(
   second: InspectPointerClick,
   maxDistancePx = DOUBLE_CLICK_DISTANCE_PX,
 ): boolean {
-  return second.time >= first.time
-    && second.time - first.time <= DOUBLE_CLICK_WINDOW_MS
+  return second.time - first.time <= DOUBLE_CLICK_WINDOW_MS
     && Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY) <= maxDistancePx;
 }
 
