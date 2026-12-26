@@ -8,7 +8,6 @@ export interface PoseControl {
   label: string;
   min: number;
   max: number;
-  step: number;
   unit: '°' | '%';
   defaultValue: number;
   /** Values the control settles on when it gets close, such as each barrel or chamber of a spin. */
@@ -79,21 +78,21 @@ function slideFromRest(rest: RestBone | undefined, axis: THREE.Vector3, distance
 const percent = (values: Readonly<Record<string, number>>, id: string) => (values[id] ?? 0) / 100;
 
 const pumpRig = (travel: number): PoseRig => ({
-  controls: [{ id: 'pump', label: 'Pump', min: 0, max: 100, step: 1, unit: '%', defaultValue: 0, handle: 'weapon_bone_1' }],
+  controls: [{ id: 'pump', label: 'Pump', min: 0, max: 100, unit: '%', defaultValue: 0, handle: 'weapon_bone_1' }],
   apply(bones, values) {
     slideFromRest(bones.get('weapon_bone_1'), AXIS_Z, -travel * percent(values, 'pump'));
   },
 });
 
 /** A barrel that tips down on a hinge under its back end, like a break-action launcher. */
-const breakOpenControl = (bone: string): PoseControl => ({ id: 'open', label: 'Break Open', min: 0, max: 100, step: 1, unit: '%', defaultValue: 0, handle: bone });
+const breakOpenControl = (bone: string): PoseControl => ({ id: 'open', label: 'Break Open', min: 0, max: 100, unit: '%', defaultValue: 0, handle: bone });
 const breakOpen = (bones: ReadonlyMap<string, RestBone>, bone: string, degrees: number, values: Readonly<Record<string, number>>) => {
   rotateAboutModel(bones.get(bone), AXIS_X, degrees * percent(values, 'open'));
 };
 
 /** One full turn, settling on each barrel or chamber. */
 const spinControl = (label: string, count: number, handle: string): PoseControl => ({
-  id: 'spin', label, min: 0, max: 360, step: 1, unit: '°', defaultValue: 0, snap: 360 / count, handle,
+  id: 'spin', label, min: 0, max: 360, unit: '°', defaultValue: 0, snap: 360 / count, handle,
 });
 
 const breakActionRig = (bone: string, degrees: number): PoseRig => ({
@@ -107,7 +106,7 @@ const breakActionRig = (bone: string, degrees: number): PoseRig => ({
 const flareGunRig: PoseRig = {
   controls: [
     breakOpenControl('weapon_bone_2'),
-    { id: 'hammer', label: 'Drop Hammer', min: 0, max: 100, step: 1, unit: '%', defaultValue: 0, handle: 'weapon_bone_4' },
+    { id: 'hammer', label: 'Drop Hammer', min: 0, max: 100, unit: '%', defaultValue: 0, handle: 'weapon_bone_4' },
   ],
   apply(bones, values) {
     breakOpen(bones, 'weapon_bone_2', 45, values);
@@ -133,12 +132,12 @@ const SPIN_RIG: PoseRig = {
 export const POSE_RIGS: Record<string, PoseRig> = {
   c_medigun: {
     controls: [
-      { id: 'drop', label: 'Hose Drop', min: -45, max: 90, step: 1, unit: '°', defaultValue: 35, handle: 'joint_hose02' },
-      { id: 'curl', label: 'Hose Curl', min: -40, max: 40, step: 1, unit: '°', defaultValue: 18, handle: 'joint_hose05' },
-      { id: 'swing', label: 'Hose Swing', min: -30, max: 30, step: 1, unit: '°', defaultValue: 0 },
+      { id: 'drop', label: 'Hose Drop', min: -45, max: 90, unit: '°', defaultValue: 35, handle: 'joint_hose02' },
+      { id: 'curl', label: 'Hose Curl', min: -40, max: 40, unit: '°', defaultValue: 18, handle: 'joint_hose05' },
+      { id: 'swing', label: 'Hose Swing', min: -30, max: 30, unit: '°', defaultValue: 0 },
       // The lever's mesh rides on vm_weapon_bone_L, which hangs off joint_lever at the same hinge.
       // Past -20 it sinks into the rear hose coupling; forward it stays clear up to 90.
-      { id: 'lever', label: 'Lever', min: -20, max: 90, step: 1, unit: '°', defaultValue: 0, handle: 'vm_weapon_bone_L' },
+      { id: 'lever', label: 'Lever', min: -20, max: 90, unit: '°', defaultValue: 0, handle: 'vm_weapon_bone_L' },
     ],
     apply(bones, values) {
       // The hose chain runs along each joint's local X, so a turn about local Z
@@ -157,7 +156,7 @@ export const POSE_RIGS: Record<string, PoseRig> = {
   c_tele_shotgun: pumpRig(3.2),
   c_scattergun: {
     // The lever rests closed against the grip, so it only swings down and forward.
-    controls: [{ id: 'lever', label: 'Lever', min: 0, max: 100, step: 1, unit: '%', defaultValue: 0, handle: 'weapon_bone_1' }],
+    controls: [{ id: 'lever', label: 'Lever', min: 0, max: 100, unit: '%', defaultValue: 0, handle: 'weapon_bone_1' }],
     apply(bones, values) {
       rotateFromRest(bones.get('weapon_bone_1'), AXIS_X, -38 * percent(values, 'lever'));
     },
@@ -168,7 +167,7 @@ export const POSE_RIGS: Record<string, PoseRig> = {
     controls: [
       breakOpenControl('weapon_bone_1'),
       spinControl('Drum', 6, 'procedural_chamber'),
-      { id: 'sight', label: 'Fold Sight', min: 0, max: 100, step: 1, unit: '%', defaultValue: 0, handle: 'weapon_bone_3' },
+      { id: 'sight', label: 'Fold Sight', min: 0, max: 100, unit: '%', defaultValue: 0, handle: 'weapon_bone_3' },
     ],
     apply(bones, values) {
       breakOpen(bones, 'weapon_bone_1', 40, values);
@@ -181,7 +180,7 @@ export const POSE_RIGS: Record<string, PoseRig> = {
   c_demo_cannon: {
     controls: [
       breakOpenControl('weapon_bone_1'),
-      { id: 'sight', label: 'Fold Sight', min: 0, max: 100, step: 1, unit: '%', defaultValue: 0, handle: 'weapon_bone_3' },
+      { id: 'sight', label: 'Fold Sight', min: 0, max: 100, unit: '%', defaultValue: 0, handle: 'weapon_bone_3' },
     ],
     apply(bones, values) {
       breakOpen(bones, 'weapon_bone_1', 40, values);
@@ -193,26 +192,26 @@ export const POSE_RIGS: Record<string, PoseRig> = {
   c_soda_popper: breakActionRig('weapon_bone_1', 40),
   c_shortstop: breakActionRig('vm_weapon_bone_3', 35),
   c_holymackerel: {
-    controls: [{ id: 'bend', label: 'Bend', min: -60, max: 60, step: 1, unit: '°', defaultValue: 0, handle: 'jiggle3' }],
+    controls: [{ id: 'bend', label: 'Bend', min: -60, max: 60, unit: '°', defaultValue: 0, handle: 'jiggle3' }],
     apply(bones, values) {
       // Spread the bend along the body so the fish curves instead of kinking.
       for (const name of FISH_JOINTS) rotateAboutModel(bones.get(name), AXIS_Z, (values.bend ?? 0) / FISH_JOINTS.length);
     },
   },
   c_riding_crop: {
-    controls: [{ id: 'bend', label: 'Tip Bend', min: -60, max: 60, step: 1, unit: '°', defaultValue: 0, handle: 'jb3' }],
+    controls: [{ id: 'bend', label: 'Tip Bend', min: -60, max: 60, unit: '°', defaultValue: 0, handle: 'jb3' }],
     apply(bones, values) {
       rotateAboutModel(bones.get('jb3'), AXIS_Z, values.bend ?? 0);
     },
   },
   c_sniperrifle: {
-    controls: [{ id: 'cap', label: 'Close Lens Cap', min: 0, max: 100, step: 1, unit: '%', defaultValue: 0, handle: 'vm_weapon_bone_2' }],
+    controls: [{ id: 'cap', label: 'Close Lens Cap', min: 0, max: 100, unit: '%', defaultValue: 0, handle: 'vm_weapon_bone_2' }],
     apply(bones, values) {
       rotateAboutModel(bones.get('vm_weapon_bone_2'), AXIS_X, 205 * percent(values, 'cap'));
     },
   },
   c_rocketlauncher: {
-    controls: [{ id: 'sight', label: 'Fold Sight', min: 0, max: 100, step: 1, unit: '%', defaultValue: 0, handle: 'vm_weapon_bone_2' }],
+    controls: [{ id: 'sight', label: 'Fold Sight', min: 0, max: 100, unit: '%', defaultValue: 0, handle: 'vm_weapon_bone_2' }],
     apply(bones, values) {
       rotateAboutModel(bones.get('vm_weapon_bone_1'), AXIS_X, -80 * percent(values, 'sight'));
     },

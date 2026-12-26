@@ -38,10 +38,7 @@ export function transformFieldsFromInfo(info?: TextureTransformTargetInfo | null
   };
 }
 
-export function transformRangeStatesEqual(
-  left: Pick<TextureTransformRangeFieldState, 'mode' | 'min' | 'max'>,
-  right: Pick<TextureTransformRangeFieldState, 'mode' | 'min' | 'max'>,
-): boolean {
+export function transformRangeStatesEqual(left: SeedRangeValue, right: SeedRangeValue): boolean {
   return left.mode === right.mode && left.min === right.min && left.max === right.max;
 }
 
@@ -51,8 +48,8 @@ export function transformInfoHasEdits(info: TextureTransformTargetInfo): boolean
     || !transformRangeStatesEqual(info.scaleUv, TRANSFORM_FIELD_DEFAULTS.scale)
     || !transformRangeStatesEqual(info.translateU, TRANSFORM_FIELD_DEFAULTS.offsetU)
     || !transformRangeStatesEqual(info.translateV, TRANSFORM_FIELD_DEFAULTS.offsetV)
-    || info.flipU.allowed
-    || info.flipV.allowed;
+    || info.flipU.allowed !== false
+    || info.flipV.allowed !== false;
 }
 
 const TRANSFORM_PANEL_FIELDS: readonly TextureTransformPanelField[] = ['rotation', 'scale', 'offsetU', 'offsetV', 'flipU', 'flipV'];

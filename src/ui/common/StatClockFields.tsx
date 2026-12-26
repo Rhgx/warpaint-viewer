@@ -1,40 +1,24 @@
-import { useId, useRef, useState } from 'react';
+import { useId } from 'react';
 
 import { STAT_CLOCK_DIGITS, parseKills } from '../../data/statClock';
 import { Input } from '../primitives/Input';
 import { Switch } from '../primitives/Switch';
 import { Control, Row } from './controls';
+import { useDraftInput } from './useDraftInput';
 
 function KillCountInput({ kills, onCommit }: { kills: number | null; onCommit: (kills: number) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  // Esc blurs the input before the cleared draft renders, so the blur has to be told not to commit.
-  const cancelled = useRef(false);
-  const commit = () => {
-    const parsed = parseKills(draft ?? '');
-    setDraft(null);
-    if (cancelled.current) {
-      cancelled.current = false;
-      return;
-    }
+  const draft = useDraftInput(kills === null ? '' : String(kills), (text) => {
+    const parsed = parseKills(text);
     if (parsed !== null && parsed !== kills) onCommit(parsed);
-  };
+  }, /\D/g);
   return (
     <Input
       className="tabular-nums"
       inputMode="numeric"
       maxLength={STAT_CLOCK_DIGITS}
       placeholder={kills === null ? 'Mixed' : undefined}
-      value={draft ?? (kills === null ? '' : String(kills))}
       onFocus={(event) => event.currentTarget.select()}
-      onChange={(event) => setDraft(event.currentTarget.value.replace(/\D/g, ''))}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-        if (event.key === 'Escape') {
-          cancelled.current = true;
-          event.currentTarget.blur();
-        }
-      }}
+      {...draft}
     />
   );
 }

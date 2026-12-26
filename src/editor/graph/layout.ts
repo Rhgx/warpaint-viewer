@@ -53,10 +53,7 @@ export function layoutOperationGraph(
   const fallbackWidth = positiveDimension(options.defaultNodeWidth, DEFAULT_NODE_WIDTH);
   const fallbackHeight = positiveDimension(options.defaultNodeHeight, DEFAULT_NODE_HEIGHT);
   const measured = options.nodeDimensions;
-  const hasMeasurements = measured !== undefined;
-  const nodeIds = new Set(graph.nodes.map((node) => node.id));
   const depths = new Map<string, number>();
-  const depthStack = new Set<string>();
 
   const dimensionsOf = (nodeId: string): OperationGraphNodeDimensions => {
     const value = measured?.[nodeId];
@@ -67,17 +64,13 @@ export function layoutOperationGraph(
   };
 
   const childrenOf = (nodeId: string): string[] => orderedIncoming(graph, nodeId)
-    .map((edge) => edge.source)
-    .filter((id) => nodeIds.has(id));
+    .map((edge) => edge.source);
 
   const depthOf = (nodeId: string): number => {
     const cached = depths.get(nodeId);
     if (cached !== undefined) return cached;
-    if (depthStack.has(nodeId)) return 0;
-    depthStack.add(nodeId);
     const children = childrenOf(nodeId);
     const depth = children.length === 0 ? 0 : Math.max(...children.map((child) => depthOf(child) + 1));
-    depthStack.delete(nodeId);
     depths.set(nodeId, depth);
     return depth;
   };
@@ -85,26 +78,21 @@ export function layoutOperationGraph(
   const roots = graph.edges
     .filter((edge) => edge.target === graph.outputId)
     .sort((a, b) => a.inputIndex - b.inputIndex || a.id.localeCompare(b.id))
-    .map((edge) => edge.source)
-    .filter((id) => nodeIds.has(id));
+    .map((edge) => edge.source);
   for (const node of graph.nodes) {
     if (node.id !== graph.outputId) depthOf(node.id);
   }
 
   // A subtree is as tall as its card or its stacked children, whichever is larger. Memoized to stay linear.
   const subtreeHeights = new Map<string, number>();
-  const measureStack = new Set<string>();
   const subtreeHeightOf = (nodeId: string): number => {
     const cached = subtreeHeights.get(nodeId);
     if (cached !== undefined) return cached;
     const ownHeight = dimensionsOf(nodeId).height;
-    if (measureStack.has(nodeId)) return ownHeight;
-    measureStack.add(nodeId);
     const children = childrenOf(nodeId);
     const childHeight = children.length === 0
       ? 0
       : children.reduce((sum, child) => sum + subtreeHeightOf(child), 0) + verticalGap * (children.length - 1);
-    measureStack.delete(nodeId);
     const result = Math.max(ownHeight, childHeight);
     subtreeHeights.set(nodeId, result);
     return result;
@@ -120,12 +108,11 @@ export function layoutOperationGraph(
   }
 
   const columnX = new Map<number, number>();
-  const preserveFixedOffsets = !hasMeasurements && options.horizontalGap !== undefined;
   let nextX = 0;
   for (let depth = 0; depth <= deepestDepth; depth += 1) {
     const width = columnWidths.get(depth) ?? fallbackWidth;
-    columnX.set(depth, preserveFixedOffsets ? depth * horizontalGap : nextX);
-    nextX = preserveFixedOffsets ? (depth + 1) * horizontalGap : nextX + width + horizontalGap;
+    columnX.set(depth, nextX);
+    nextX += width + horizontalGap;
   }
 
   const positions = new Map<string, OperationGraphPosition>();
@@ -163,18 +150,12 @@ export function layoutOperationGraph(
     nextRootTop += placeSubtree(node.id, nextRootTop) + verticalGap;
   }
 
-  const rootBounds = roots
-    .map((root) => {
-      const position = positions.get(root);
-      if (!position) return undefined;
-      return { top: position.y, bottom: position.y + dimensionsOf(root).height };
-    })
-    .filter((value): value is { top: number; bottom: number } => value !== undefined);
+  const rootBounds = roots.map((root) => {
+    const top = positions.get(root)!.y;
+    return { top, bottom: top + dimensionsOf(root).height };
+  });
   const outputDimensions = dimensionsOf(graph.outputId);
-  const outputDepth = deepestDepth + 1;
-  const outputX = preserveFixedOffsets
-    ? outputDepth * horizontalGap + outputGap
-    : (columnX.get(deepestDepth) ?? 0) + (columnWidths.get(deepestDepth) ?? fallbackWidth) + outputGap;
+  const outputX = (columnX.get(deepestDepth) ?? 0) + (columnWidths.get(deepestDepth) ?? fallbackWidth) + outputGap;
   const rootCenter = rootBounds.length === 0
     ? outputDimensions.height / 2
     : (Math.min(...rootBounds.map((bound) => bound.top)) + Math.max(...rootBounds.map((bound) => bound.bottom))) / 2;

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef } from 'react';
 import { Boxes, CopyPlus, Crosshair, FlipHorizontal2, Image, PackageOpen, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
 
 import type { PaintkitEntry } from '../../data/types';
@@ -9,6 +9,7 @@ import { POSE_RIGS, WEAPON_PARTS, defaultPose, snapMarks, snapPose, type PoseCon
 import { randomSeed } from '../../hooks/useBootData';
 import { Control, Row, SeedInput, TeamToggle, WearSliderField } from '../common/controls';
 import { StatClockFields } from '../common/StatClockFields';
+import { useDraftInput } from '../common/useDraftInput';
 import { DEFAULT_KILLS, supportsStatClock } from '../../data/statClock';
 import { Slider } from '../primitives/Slider';
 import { Switch } from '../primitives/Switch';
@@ -61,12 +62,9 @@ export const WeaponSection = memo(function WeaponSection({ board, item, problem,
   const setRoll = useCallback((roll: number) => board.update(id, { roll }), [board, id]);
   const setTilt = useCallback((tilt: number) => board.update(id, { tilt }), [board, id]);
   const setTurn = useCallback((turn: number) => board.update(id, { turn }), [board, id]);
-  const setSize = useCallback((value: number) => board.update(id, { scale: value / 100 }), [board, id]);
-  const typeSize = useCallback((value: number) => { board.update(id, { scale: value / 100 }); board.settle(id); }, [board, id]);
   const setPose = useCallback((key: string, value: number) => board.update(id, { pose: { ...poseRef.current, [key]: value } }), [board, id]);
   const rig = item.part ? undefined : POSE_RIGS[item.weaponKey];
   const parts = item.part ? [] : WEAPON_PARTS[item.weaponKey] ?? [];
-  const size = Math.round(item.scale * 100);
   const restPose = item.part ? {} : defaultPose(item.weaponKey);
   const restRoll = restingRoll(item.weaponKey, item.part);
   const restFlipped = shownSideFlip(item.weaponKey, item.part) ?? false;
@@ -100,7 +98,7 @@ export const WeaponSection = memo(function WeaponSection({ board, item, problem,
         markers={ZERO_MARK} onChange={setTilt} onCommit={settle} />
       <ValueSlider label="Turn" display={`${item.turn}°`} value={item.turn} min={-TILT_LIMIT} max={TILT_LIMIT} step={1}
         markers={ZERO_MARK} onChange={setTurn} onCommit={settle} />
-      <SizeSlider size={size} onChange={setSize} onCommit={settle} onType={typeSize} />
+      <SizeSlider board={board} id={id} scale={item.scale} />
       {rig && (
         <>
           <div className={SUBHEADING}>Pose</div>
@@ -164,8 +162,6 @@ export const ImageSection = memo(function ImageSection({ board, item, problem, r
   const { id } = item;
   const settle = useCallback(() => board.settle(id), [board, id]);
   const setRoll = useCallback((roll: number) => board.update(id, { roll }), [board, id]);
-  const setSize = useCallback((value: number) => board.update(id, { scale: value / 100 }), [board, id]);
-  const typeSize = useCallback((value: number) => { board.update(id, { scale: value / 100 }); board.settle(id); }, [board, id]);
   return (
     <Section
       icon={Image}
@@ -180,7 +176,7 @@ export const ImageSection = memo(function ImageSection({ board, item, problem, r
       {problem && <InlineNotice tone="error">{describeProblem(problem)}</InlineNotice>}
       <ValueSlider label="Roll" display={`${item.roll}°`} value={item.roll} min={-180} max={180} step={rotationSnap || 1}
         markers={ZERO_MARK} onChange={setRoll} onCommit={settle} />
-      <SizeSlider size={Math.round(item.scale * 100)} onChange={setSize} onCommit={settle} onType={typeSize} />
+      <SizeSlider board={board} id={id} scale={item.scale} />
       <div className={ACTIONS}>
         <Button title={`Rotate ${rotationStep}° counterclockwise (Q)`}
           onClick={() => board.rotateBy(id, rotationStep)}>{ROTATE_CCW_ICON}</Button>
@@ -208,7 +204,6 @@ export const MultiSection = memo(function MultiSection({ board, items, paintkits
   rotationSnap: number;
   rotationStep: number;
 }) {
-  const [seedDraft, setSeedDraft] = useState<string | null>(null);
   const ids = items.map((item) => item.id);
   // Pictures only share the transform and actions: they have no paint, and lie flat.
   const weapons = items.filter((item) => !item.image);
@@ -229,17 +224,10 @@ export const MultiSection = memo(function MultiSection({ board, items, paintkits
   const clocksOn = shared(clockable.map((item) => !!item.statClock));
   const kills = shared(clockable.filter((item) => item.statClock).map((item) => item.killCount ?? DEFAULT_KILLS));
   const settle = () => board.settleMany(ids);
-  // Esc blurs the input before the cleared draft renders, so the blur has to be told not to commit.
-  const seedCancelled = useRef(false);
-  const commitSeed = () => {
-    const typed = (seedDraft ?? '').trim();
-    setSeedDraft(null);
-    if (seedCancelled.current) {
-      seedCancelled.current = false;
-      return;
-    }
-    if (/^\d+$/.test(typed) && BigInt(typed) < 2n ** 64n) board.setPaintMany(weaponIds, { seed: BigInt(typed).toString() });
-  };
+  const seedDraft = useDraftInput(seed ?? '', (text) => {
+    const typed = parseSeed(text);
+    if (typed !== null) board.setPaintMany(weaponIds, { seed: typed });
+  }, /\D/g);
   return (
     <Section icon={Boxes} title={weapons.length === items.length ? `${items.length} Weapons` : `${items.length} Selected`} onClose={() => board.select(null)}>
       {byWear.length > 0 && (
@@ -259,17 +247,8 @@ export const MultiSection = memo(function MultiSection({ board, items, paintkits
           placeholder="Mixed"
           randomizeLabel="A random seed for each"
           onRandomize={() => board.setPaintMany(weaponIds, () => ({ seed: randomSeed() }))}
-          value={seedDraft ?? seed ?? ''}
           onFocus={(event) => event.currentTarget.select()}
-          onChange={(event) => setSeedDraft(event.currentTarget.value.replace(/\D/g, ''))}
-          onBlur={commitSeed}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur();
-            if (event.key === 'Escape') {
-              seedCancelled.current = true;
-              event.currentTarget.blur();
-            }
-          }}
+          {...seedDraft}
         />
       </Control>}
       {clockable.length > 0 && (
@@ -309,6 +288,11 @@ export const MultiSection = memo(function MultiSection({ board, items, paintkits
   );
 });
 
+/** Seeds are unsigned 64-bit integers, as in the viewer. */
+function parseSeed(digits: string): string | null {
+  return digits && BigInt(digits) < 2n ** 64n ? BigInt(digits).toString() : null;
+}
+
 /** Wear, team and pattern seed of one weapon; only the ones its paint varies by. */
 const PaintRows = memo(function PaintRows({ board, id, paint, kit, wearNames }: {
   board: ShowcaseBoard;
@@ -317,13 +301,10 @@ const PaintRows = memo(function PaintRows({ board, id, paint, kit, wearNames }: 
   kit: PaintkitEntry | null;
   wearNames: readonly string[];
 }) {
-  const [seedDraft, setSeedDraft] = useState<string | null>(null);
-  const commitSeed = () => {
-    const seed = (seedDraft ?? '').trim();
-    setSeedDraft(null);
-    // Seeds are unsigned 64-bit integers, as in the viewer.
-    if (/^\d+$/.test(seed) && BigInt(seed) < 2n ** 64n && seed !== paint.seed) board.setPaint(id, { seed: BigInt(seed).toString() });
-  };
+  const seedDraft = useDraftInput(paint.seed, (text) => {
+    const seed = parseSeed(text);
+    if (seed !== null && seed !== paint.seed) board.setPaint(id, { seed });
+  }, /\D/g);
   return (
     <>
       {kit?.perWear && (
@@ -342,33 +323,22 @@ const PaintRows = memo(function PaintRows({ board, id, paint, kit, wearNames }: 
           aria-label="Pattern seed"
           randomizeLabel="Random seed"
           onRandomize={() => board.setPaint(id, { seed: randomSeed() })}
-          value={seedDraft ?? paint.seed}
           onFocus={(event) => event.currentTarget.select()}
-          onChange={(event) => setSeedDraft(event.currentTarget.value.replace(/\D/g, ''))}
-          onBlur={commitSeed}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur();
-            if (event.key === 'Escape') {
-              setSeedDraft(null);
-              event.currentTarget.blur();
-            }
-          }}
+          {...seedDraft}
         />
       </Control>
     </>
   );
 });
 
-const SizeSlider = memo(function SizeSlider({ size, onChange, onCommit, onType }: {
-  size: number;
-  onChange: (value: number) => void;
-  onCommit: () => void;
-  onType: (value: number) => void;
-}) {
+const SizeSlider = memo(function SizeSlider({ board, id, scale }: { board: ShowcaseBoard; id: string; scale: number }) {
+  const size = Math.round(scale * 100);
+  const setSize = (value: number) => board.update(id, { scale: value / 100 });
+  const settle = () => board.settle(id);
   return (
-    <SliderRow label="Size" value={<PercentInput value={size} min={SIZE_TYPED.min} max={SIZE_TYPED.max} label="Size in percent" onCommit={onType} />}>
+    <SliderRow label="Size" value={<PercentInput value={size} min={SIZE_TYPED.min} max={SIZE_TYPED.max} label="Size in percent" onCommit={(value) => { setSize(value); settle(); }} />}>
       <Slider value={Math.min(SIZE_SLIDER.max, Math.max(SIZE_SLIDER.min, size))} min={SIZE_SLIDER.min} max={SIZE_SLIDER.max}
-        step={5} ariaLabel="Size" markers={HUNDRED_MARK} onChange={onChange} onCommit={onCommit} />
+        step={5} ariaLabel="Size" markers={HUNDRED_MARK} onChange={setSize} onCommit={settle} />
     </SliderRow>
   );
 });
@@ -379,10 +349,8 @@ const PoseSlider = memo(function PoseSlider({ control, value, onPose, onCommit }
   onPose: (key: string, value: number) => void;
   onCommit: () => void;
 }) {
-  const onChange = useCallback((next: number) => onPose(control.id, snapPose(control, next)), [control, onPose]);
-  const marks = useMemo(() => snapMarks(control), [control]);
   return (
     <ValueSlider label={control.label} display={`${value}${control.unit}`} value={value} min={control.min} max={control.max}
-      step={control.step} markers={marks} onChange={onChange} onCommit={onCommit} />
+      step={1} markers={snapMarks(control)} onChange={(next) => onPose(control.id, snapPose(control, next))} onCommit={onCommit} />
   );
 });

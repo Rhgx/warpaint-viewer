@@ -1,13 +1,16 @@
 import { Popover } from '@base-ui/react/popover';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 
+import { clamp } from '../../editor/sticker/stickerGeometry';
 import { ControlLabel } from '../common/controls';
+import { useDraftInput } from '../common/useDraftInput';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { Input } from '../primitives/Input';
 import { Select, SelectItem, SelectItemText, SelectPopup, SelectTrigger, SelectValue } from '../primitives/Select';
+import { EDITOR_NUMBER } from './editorStyles';
 
 type SeedRangeMode = 'fixed' | 'varies';
 
@@ -22,7 +25,7 @@ export interface SeedRangeDivergence {
   readonly weapons: readonly string[];
 }
 
-export interface SeedRangeFieldProps {
+interface SeedRangeFieldProps {
   readonly label: string;
   readonly unit?: string;
   readonly bounds: readonly [number, number];
@@ -34,37 +37,26 @@ export interface SeedRangeFieldProps {
   /** Value present when the editor session loaded, used by the reset affordance. */
   readonly originalValue: SeedRangeValue;
   readonly divergence?: SeedRangeDivergence;
-  readonly disabled?: boolean;
+  readonly disabled: boolean;
   /** Locks the value controls only; the divergence button and its push action stay available. */
-  readonly valueDisabled?: boolean;
+  readonly valueDisabled: boolean;
   readonly onChange: (value: SeedRangeValue) => void;
-  readonly onPushToAll?: () => void;
-  readonly onInteractionStart?: () => void;
-  readonly onInteractionEnd?: () => void;
+  readonly onPushToAll: () => void;
+  readonly onInteractionStart: () => void;
+  readonly onInteractionEnd: () => void;
+  /** Called before each arrow-key change. */
+  readonly onStep: () => void;
 }
 
 type Bound = 'min' | 'max';
 type DragBound = Bound | 'pending';
 
-const GESTURE_DEBOUNCE_MS = 450;
 // Each base-texture preview needs a GPU composition, and faster requests starve the latest-only queue.
 // Keep the control responsive locally and request composed frames at 10 FPS.
 const LIVE_PREVIEW_MIN_INTERVAL_MS = 1000 / 10;
 const CLOSE_THUMBS_PX = 10;
 const DIRECTION_LOCK_PX = 2;
-const STEP_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
-const RANGE_INPUT = 'range-handle absolute inset-0 m-0 h-7 w-full';
-const NUMBER_INPUT = 'w-15.5 px-1.75 py-0 text-right tabular-nums [appearance:textfield] disabled:cursor-default [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
-
-function clamp(value: number, bounds: readonly [number, number]): number {
-  return Math.min(bounds[1], Math.max(bounds[0], value));
-}
-
-function parseTyped(text: string): number | null {
-  if (!text.trim()) return null;
-  const parsed = Number(text);
-  return Number.isFinite(parsed) ? parsed : null;
-}
+const BOUND_LABELS: Record<Bound, string> = { min: 'minimum', max: 'maximum' };
 
 function sameValue(a: SeedRangeValue, b: SeedRangeValue): boolean {
   return a.mode === b.mode && a.min === b.min && a.max === b.max;
@@ -85,7 +77,7 @@ function openVariesRange(min: number, bounds: readonly [number, number]): [numbe
 
 /**
  * Dual-range field for an authored quantity that can vary across seeds.
- * Fixed / Varies is the primary decision. Lock is reserved for the sticker aspect link.
+ * Fixed / Varies is the primary decision.
  */
 export function SeedRangeField({
   label,
@@ -97,57 +89,29 @@ export function SeedRangeField({
   currentSeedValue,
   originalValue,
   divergence,
-  disabled = false,
-  valueDisabled = false,
+  disabled,
+  valueDisabled,
   onChange,
   onPushToAll,
   onInteractionStart,
   onInteractionEnd,
+  onStep,
 }: SeedRangeFieldProps) {
   const valueLocked = disabled || valueDisabled;
-  const [editing, setEditing] = useState<{ field: Bound; text: string } | null>(null);
   const [dragValue, setDragValue] = useState<SeedRangeValue | null>(null);
   const [popoverOpen, setPopoverOpen] = useState(false);
-  const gestureOpenRef = useRef(false);
-  const debounceRef = useRef<number | null>(null);
   const previewFrameRef = useRef<number | null>(null);
   const previewTimerRef = useRef<number | null>(null);
   const lastPreviewAtRef = useRef(0);
-  const pendingPreviewRef = useRef<SeedRangeValue | null>(null);
   const emittedPreviewRef = useRef<SeedRangeValue | null>(null);
-  const cancelNumberBlurRef = useRef(false);
   const dragBoundRef = useRef<DragBound | null>(null);
   const dragValueRef = useRef<SeedRangeValue | null>(null);
   const dragStartRef = useRef<{ clientX: number; raw: number } | null>(null);
   const lastDragBoundRef = useRef<Bound>('min');
 
-  const startGesture = () => {
-    if (gestureOpenRef.current) return;
-    gestureOpenRef.current = true;
-    onInteractionStart?.();
-  };
-  const endGesture = () => {
-    if (!gestureOpenRef.current) return;
-    gestureOpenRef.current = false;
-    onInteractionEnd?.();
-  };
-  /** Typing and arrow stepping share one history entry, like a drag, closed once input goes quiet. */
-  const noteGesture = () => {
-    startGesture();
-    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
-    debounceRef.current = window.setTimeout(() => {
-      debounceRef.current = null;
-      endGesture();
-    }, GESTURE_DEBOUNCE_MS);
-  };
-
   useEffect(() => () => {
-    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
     if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
     if (previewFrameRef.current !== null) window.cancelAnimationFrame(previewFrameRef.current);
-    endGesture();
-    // Only ever runs on unmount, to close a history entry left open by typing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -163,9 +127,11 @@ export function SeedRangeField({
   }, [popoverOpen]);
 
   const format = (raw: number) => raw.toFixed(decimals);
+  const span = bounds[1] - bounds[0] || 1;
+  const pct = (raw: number) => ((clamp(raw, ...bounds) - bounds[0]) / span) * 100;
 
   const commitBound = (bound: Bound, raw: number, clampToSlider = true) => {
-    const nextValue = clampToSlider ? clamp(raw, bounds) : raw;
+    const nextValue = clampToSlider ? clamp(raw, ...bounds) : raw;
     if (value.mode === 'fixed') {
       onChange({ mode: 'fixed', min: nextValue, max: nextValue });
       return;
@@ -182,9 +148,7 @@ export function SeedRangeField({
     // Pointer drags are owned by the track handlers. Chromium can also emit a native change
     // mid-drag, based on the last rendered prop, which would roll the thumb back.
     if (dragBoundRef.current !== null) return;
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
-    commitBound(bound, parsed);
+    commitBound(bound, Number(raw));
   };
 
   const sliderPointerPosition = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -199,7 +163,7 @@ export function SeedRangeField({
   };
 
   const previewSliderBound = (bound: Bound, raw: number) => {
-    const clamped = clamp(raw, bounds);
+    const clamped = clamp(raw, ...bounds);
     const base = dragValueRef.current ?? value;
     let next: SeedRangeValue;
     if (base.mode === 'fixed') {
@@ -211,14 +175,12 @@ export function SeedRangeField({
     }
     dragValueRef.current = next;
     setDragValue(next);
-    pendingPreviewRef.current = next;
     if (previewFrameRef.current === null && previewTimerRef.current === null) {
       const requestPreviewFrame = () => {
         previewTimerRef.current = null;
         previewFrameRef.current = window.requestAnimationFrame(() => {
           previewFrameRef.current = null;
-          const pending = pendingPreviewRef.current;
-          pendingPreviewRef.current = null;
+          const pending = dragValueRef.current;
           if (!pending || sameValue(pending, emittedPreviewRef.current ?? value)) return;
           emittedPreviewRef.current = pending;
           lastPreviewAtRef.current = performance.now();
@@ -234,9 +196,8 @@ export function SeedRangeField({
     }
   };
 
-  const finishSliderDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const finishSliderDrag = () => {
     if (dragBoundRef.current === null) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     if (dragBoundRef.current === 'pending' && dragStartRef.current) {
       previewSliderBound(lastDragBoundRef.current, dragStartRef.current.raw);
     }
@@ -249,7 +210,6 @@ export function SeedRangeField({
       window.clearTimeout(previewTimerRef.current);
       previewTimerRef.current = null;
     }
-    pendingPreviewRef.current = null;
     dragBoundRef.current = null;
     dragValueRef.current = null;
     dragStartRef.current = null;
@@ -257,7 +217,7 @@ export function SeedRangeField({
     if (committed && !sameValue(committed, emittedPreviewRef.current ?? value)) onChange(committed);
     emittedPreviewRef.current = null;
     lastPreviewAtRef.current = 0;
-    endGesture();
+    onInteractionEnd();
   };
 
   const beginSliderDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -273,12 +233,9 @@ export function SeedRangeField({
         : Math.abs(pointer.x - minX) <= Math.abs(pointer.x - maxX) ? 'min' : 'max';
     }
     dragBoundRef.current = bound;
-    dragValueRef.current = value;
     dragStartRef.current = { clientX: event.clientX, raw: pointer.raw };
-    emittedPreviewRef.current = value;
-    setDragValue(value);
     event.currentTarget.setPointerCapture(event.pointerId);
-    startGesture();
+    onInteractionStart();
     if (bound !== 'pending') {
       lastDragBoundRef.current = bound;
       previewSliderBound(bound, pointer.raw);
@@ -300,8 +257,6 @@ export function SeedRangeField({
   };
 
   const handleRangeKeyDown = (bound: Bound, event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (!STEP_KEYS.has(event.key)) return;
-    event.preventDefault();
     const current = bound === 'min' ? value.min : value.max;
     const pageStep = step * 10;
     let next = current;
@@ -316,69 +271,45 @@ export function SeedRangeField({
       case 'End': next = bounds[1]; break;
       default: return;
     }
-    noteGesture();
+    event.preventDefault();
+    onStep();
     commitBound(bound, Number(next.toFixed(Math.max(decimals, 8))));
   };
 
-  const handleNumberChange = (field: Bound, raw: string) => {
-    setEditing({ field, text: raw });
-  };
-
-  const finishNumberEditing = (field: Bound, raw: string) => {
-    if (cancelNumberBlurRef.current) {
-      cancelNumberBlurRef.current = false;
-      setEditing(null);
-      return;
-    }
-    const parsed = parseTyped(raw);
-    setEditing(null);
-    if (parsed === null) return;
-    onInteractionStart?.();
+  const commitTyped = (bound: Bound, text: string) => {
+    if (!text) return;
+    onInteractionStart();
     // Typed values may exceed the slider bounds; Valve parses these fields as unrestricted ranges.
-    commitBound(field, parsed, false);
-    onInteractionEnd?.();
-  };
-
-  const handleNumberKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') {
-      event.currentTarget.blur();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      cancelNumberBlurRef.current = true;
-      setEditing(null);
-      event.currentTarget.blur();
-    }
+    commitBound(bound, Number(text), false);
+    onInteractionEnd();
   };
 
   const setMode = (nextMode: SeedRangeMode) => {
-    if (nextMode === value.mode || valueLocked) return;
-    const next: SeedRangeValue = nextMode === 'fixed'
-      ? { mode: 'fixed', min: value.min, max: value.min }
-      : (() => {
-        const [lo, hi] = openVariesRange(value.min, bounds);
-        return { mode: 'varies', min: lo, max: hi };
-      })();
-    onInteractionStart?.();
-    onChange(next);
-    onInteractionEnd?.();
+    if (nextMode === value.mode) return;
+    const [min, max] = nextMode === 'fixed' ? [value.min, value.min] : openVariesRange(value.min, bounds);
+    onInteractionStart();
+    onChange({ mode: nextMode, min, max });
+    onInteractionEnd();
   };
 
   const revertToOriginal = () => {
-    if (valueLocked) return;
-    onInteractionStart?.();
+    onInteractionStart();
     onChange(originalValue);
-    onInteractionEnd?.();
+    onInteractionEnd();
   };
 
   const displayValue = dragValue ?? value;
+  const drafts = {
+    min: useDraftInput(format(displayValue.min), (text) => commitTyped('min', text)),
+    max: useDraftInput(format(displayValue.max), (text) => commitTyped('max', text)),
+  };
   const isDirty = !sameValue(value, originalValue);
   const isVaries = displayValue.mode === 'varies';
+  const shownBounds: readonly Bound[] = isVaries ? ['min', 'max'] : ['min'];
   const lo = Math.min(displayValue.min, displayValue.max);
   const hi = Math.max(displayValue.min, displayValue.max);
   // A shared value cannot be edited from this scope, but it is still a real value and stays readable. Only a disabled panel holds none.
-  const numberInput = cn(NUMBER_INPUT, disabled && 'disabled:opacity-65');
-  const span = bounds[1] - bounds[0] || 1;
-  const pct = (raw: number) => ((clamp(raw, bounds) - bounds[0]) / span) * 100;
+  const numberInput = cn(EDITOR_NUMBER, 'w-15.5 px-1.75 py-0', disabled ? 'disabled:opacity-65' : 'disabled:opacity-100');
 
   return (
     <div className="bg-panel px-2.5 pt-1.75 pb-2">
@@ -409,8 +340,8 @@ export function SeedRangeField({
                     variant="primary"
                     size="sm"
                     className="min-h-6.5 px-2 text-10.5"
-                    disabled={disabled || !onPushToAll}
-                    onClick={() => { onPushToAll?.(); setPopoverOpen(false); }}
+                    disabled={disabled}
+                    onClick={() => { onPushToAll(); setPopoverOpen(false); }}
                   >
                     Push This Value to All Weapons
                   </Button>
@@ -453,93 +384,62 @@ export function SeedRangeField({
       </div>
 
       <div className="flex min-w-0 items-center gap-2.5 pt-0.75 pb-px max-[900px]:flex-wrap">
-        <div className="min-w-30 flex-1 max-[900px]:min-w-45">
-          <div
-            className="relative h-7 cursor-pointer touch-none"
-            data-slot="seed-range-track"
-            onPointerDown={beginSliderDrag}
-            onPointerMove={moveSliderDrag}
-            onPointerUp={finishSliderDrag}
-            onPointerCancel={finishSliderDrag}
-          >
-            <span className="pointer-events-none absolute inset-x-0 top-3.25 h-0.75 rounded-full bg-strong" />
+        <div
+          className="relative h-7 min-w-30 flex-1 cursor-pointer touch-none max-[900px]:min-w-45"
+          data-slot="seed-range-track"
+          onPointerDown={beginSliderDrag}
+          onPointerMove={moveSliderDrag}
+          onPointerUp={finishSliderDrag}
+          onPointerCancel={finishSliderDrag}
+        >
+          <span className="pointer-events-none absolute inset-x-0 top-3.25 h-0.75 rounded-full bg-strong" />
+          <span
+            className={cn('pointer-events-none absolute top-3.25 h-0.75 rounded-full', valueLocked ? 'bg-dim/50' : 'bg-accent')}
+            // A range fills between its two handles. A fixed value fills from the start, as every other slider does.
+            style={isVaries ? { left: `${pct(lo)}%`, width: `${Math.max(pct(hi) - pct(lo), 0)}%` } : { left: 0, width: `${pct(hi)}%` }}
+          />
+          {isVaries && currentSeedValue !== undefined && Number.isFinite(currentSeedValue) ? (
             <span
-              className={cn('pointer-events-none absolute top-3.25 h-0.75 rounded-full', valueLocked ? 'bg-dim/50' : 'bg-accent')}
-              // A range fills between its two handles. A fixed value fills from the start, as every other slider does.
-              style={isVaries ? { left: `${pct(lo)}%`, width: `${Math.max(pct(hi) - pct(lo), 0)}%` } : { left: 0, width: `${pct(hi)}%` }}
+              className="pointer-events-none absolute top-2 z-2 h-3 w-0.75 -translate-x-1/2 rounded-[1px] border border-[color-mix(in_srgb,var(--text)_48%,var(--border))] bg-[color-mix(in_srgb,var(--text-dim)_72%,var(--panel))] shadow-[0_0_0_1px_color-mix(in_srgb,var(--panel)_75%,transparent)]"
+              // The handle travels inset by half its 14px width, so the marker uses the same range to line up with it.
+              style={{ left: `calc(7px + (100% - 14px) * ${pct(currentSeedValue) / 100})` }}
+              title={`Current seed: ${format(currentSeedValue)}${unit ?? ''}`}
+              aria-hidden="true"
             />
-            {isVaries && currentSeedValue !== undefined && Number.isFinite(currentSeedValue) ? (
-              <span
-                className="pointer-events-none absolute top-2 z-2 h-3 w-0.75 -translate-x-1/2 rounded-[1px] border border-[color-mix(in_srgb,var(--text)_48%,var(--border))] bg-[color-mix(in_srgb,var(--text-dim)_72%,var(--panel))] shadow-[0_0_0_1px_color-mix(in_srgb,var(--panel)_75%,transparent)]"
-                // The handle travels inset by half its 14px width, so the marker uses the same range to line up with it.
-                style={{ left: `calc(7px + (100% - 14px) * ${pct(currentSeedValue) / 100})` }}
-                title={`Current seed: ${format(currentSeedValue)}${unit ?? ''}`}
-                aria-hidden="true"
-              />
-            ) : null}
+          ) : null}
+          {shownBounds.map((bound) => (
             <input
+              key={bound}
               type="range"
-              className={RANGE_INPUT}
-              aria-label={`${label} minimum`}
+              className="range-handle absolute inset-0 m-0 h-7 w-full"
+              aria-label={`${label} ${BOUND_LABELS[bound]}`}
               min={bounds[0]}
               max={bounds[1]}
               step={step}
-              value={displayValue.min}
+              value={displayValue[bound]}
               disabled={valueLocked}
-              onKeyDown={(event) => handleRangeKeyDown('min', event)}
-              onChange={(event) => handleRangeInput('min', event.target.value)}
+              onKeyDown={(event) => handleRangeKeyDown(bound, event)}
+              onChange={(event) => handleRangeInput(bound, event.target.value)}
             />
-            {isVaries ? (
-              <input
-                type="range"
-                className={RANGE_INPUT}
-                aria-label={`${label} maximum`}
-                min={bounds[0]}
-                max={bounds[1]}
-                step={step}
-                value={displayValue.max}
-                disabled={valueLocked}
-                onKeyDown={(event) => handleRangeKeyDown('max', event)}
-                onChange={(event) => handleRangeInput('max', event.target.value)}
-              />
-            ) : null}
-          </div>
+          ))}
         </div>
 
         <div className="flex flex-none items-center gap-1 max-[900px]:ml-auto">
-          <Input
-            className={numberInput}
-            type="number"
-            aria-label={`${label} minimum value`}
-            min={bounds[0]}
-            max={bounds[1]}
-            step={step}
-            value={editing?.field === 'min' ? editing.text : format(displayValue.min)}
-            disabled={valueLocked}
-            onFocus={() => { cancelNumberBlurRef.current = false; }}
-            onChange={(event) => handleNumberChange('min', event.target.value)}
-            onBlur={(event) => finishNumberEditing('min', event.target.value)}
-            onKeyDown={handleNumberKeyDown}
-          />
-          {isVaries ? (
-            <>
-              <span className="text-10 text-dim">…</span>
+          {shownBounds.map((bound) => (
+            <Fragment key={bound}>
+              {bound === 'max' && <span className="text-10 text-dim">…</span>}
               <Input
                 className={numberInput}
                 type="number"
-                aria-label={`${label} maximum value`}
+                aria-label={`${label} ${BOUND_LABELS[bound]} value`}
                 min={bounds[0]}
                 max={bounds[1]}
                 step={step}
-                value={editing?.field === 'max' ? editing.text : format(displayValue.max)}
                 disabled={valueLocked}
-                onFocus={() => { cancelNumberBlurRef.current = false; }}
-                onChange={(event) => handleNumberChange('max', event.target.value)}
-                onBlur={(event) => finishNumberEditing('max', event.target.value)}
-                onKeyDown={handleNumberKeyDown}
+                {...drafts[bound]}
               />
-            </>
-          ) : null}
+            </Fragment>
+          ))}
           {/* Held open when empty, so that the number fields of every row line up. */}
           <span className="w-3 text-10.5 text-dim">{unit}</span>
         </div>

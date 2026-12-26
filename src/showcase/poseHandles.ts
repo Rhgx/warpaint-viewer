@@ -65,7 +65,7 @@ export class PoseHandles {
     if (!runtime || !rig || !control) return null;
     const values: number[] = [];
     const points: { x: number; y: number }[] = [];
-    const steps = Math.min(180, Math.max(24, Math.round((control.max - control.min) / control.step)));
+    const steps = Math.min(180, Math.max(24, Math.round(control.max - control.min)));
     for (let step = 0; step <= steps; step += 1) {
       const value = control.min + ((control.max - control.min) * step) / steps;
       rig.apply(runtime.bones, { ...runtime.item.pose, [control.id]: value });
@@ -93,37 +93,35 @@ export class PoseHandles {
   /** The vertex of a moving part farthest from its pivot, which travels the most. */
   #handleAnchor(runtime: ItemRuntime, boneName: string): { mesh: THREE.SkinnedMesh; vertex: number } | null {
     const cacheKey = `${runtime.item.weaponKey}|${boneName}`;
-    const cached = this.#anchors.get(cacheKey);
-    if (cached !== undefined) {
-      const mesh = cached && runtime.meshes[cached.meshIndex];
-      return mesh instanceof THREE.SkinnedMesh && cached ? { mesh, vertex: cached.vertex } : null;
-    }
-    const pivot = runtime.bones.get(boneName)?.bone;
-    const search: { best: { meshIndex: number; vertex: number } | null; farthest: number } = { best: null, farthest: -1 };
-    if (pivot) {
-      const restWorld = new THREE.Vector3();
-      const target = new THREE.Vector3();
-      runtime.meshes.forEach((mesh, meshIndex) => {
-        if (!(mesh instanceof THREE.SkinnedMesh)) return;
-        const owner = dominantBones(mesh);
-        const boneIndex = mesh.skeleton.bones.findIndex((bone) => bone.name === boneName);
-        if (boneIndex < 0) return;
-        // Pivot and vertices compared in bind space, where the mesh rests.
-        restWorld.setFromMatrixPosition(mesh.skeleton.boneInverses[boneIndex].clone().invert());
-        owner.forEach((name, vertex) => {
-          if (name !== boneName) return;
-          target.fromBufferAttribute(mesh.geometry.getAttribute('position'), vertex).applyMatrix4(mesh.bindMatrix);
-          const distance = target.distanceToSquared(restWorld);
-          if (distance > search.farthest) {
-            search.farthest = distance;
-            search.best = { meshIndex, vertex };
-          }
+    let anchor = this.#anchors.get(cacheKey);
+    if (anchor === undefined) {
+      const pivot = runtime.bones.get(boneName)?.bone;
+      const search: { best: { meshIndex: number; vertex: number } | null; farthest: number } = { best: null, farthest: -1 };
+      if (pivot) {
+        const restWorld = new THREE.Vector3();
+        const target = new THREE.Vector3();
+        runtime.meshes.forEach((mesh, meshIndex) => {
+          if (!(mesh instanceof THREE.SkinnedMesh)) return;
+          const owner = dominantBones(mesh);
+          const boneIndex = mesh.skeleton.bones.findIndex((bone) => bone.name === boneName);
+          if (boneIndex < 0) return;
+          // Pivot and vertices compared in bind space, where the mesh rests.
+          restWorld.setFromMatrixPosition(mesh.skeleton.boneInverses[boneIndex].clone().invert());
+          owner.forEach((name, vertex) => {
+            if (name !== boneName) return;
+            target.fromBufferAttribute(mesh.geometry.getAttribute('position'), vertex).applyMatrix4(mesh.bindMatrix);
+            const distance = target.distanceToSquared(restWorld);
+            if (distance > search.farthest) {
+              search.farthest = distance;
+              search.best = { meshIndex, vertex };
+            }
+          });
         });
-      });
+      }
+      anchor = search.best;
+      this.#anchors.set(cacheKey, anchor);
     }
-    this.#anchors.set(cacheKey, search.best);
-    const found = search.best;
-    const mesh = found ? runtime.meshes[found.meshIndex] : null;
-    return found && mesh instanceof THREE.SkinnedMesh ? { mesh, vertex: found.vertex } : null;
+    const mesh = anchor && runtime.meshes[anchor.meshIndex];
+    return anchor && mesh instanceof THREE.SkinnedMesh ? { mesh, vertex: anchor.vertex } : null;
   }
 }

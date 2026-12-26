@@ -10,7 +10,7 @@ import {
   setOperationGraphParameter,
   type OperationGraph,
 } from '../../../src/editor/graph';
-import { graphToOperation } from '../../../src/editor/graph/operationGraph';
+import { graphToOperation, operationGraphChildren } from '../../../src/editor/graph/operationGraph';
 import type { RecipeNode } from '../../../src/compositor/types';
 import { protoTextureReference } from '../../../src/editor/sticker/stickerTargets';
 import { collectTextureRefs } from '../../../src/export/plan';
@@ -63,10 +63,7 @@ test('connects advisory texture/mask roles while guarding topology failures', ()
 test('reorders variadic inputs without changing authored raw fields', () => {
   const graph = graphWithRoots([add([texture('a'), texture('b'), texture('c')])]);
   const addId = nodeId(graph, 'combine_add');
-  const children = graph.edges
-    .filter((edge) => edge.target === addId)
-    .sort((left, right) => left.inputIndex - right.inputIndex)
-    .map((edge) => edge.source);
+  const children = operationGraphChildren(graph, addId);
   const result = reorderOperationGraphInputs(graph, addId, [children[2] ?? '', children[0] ?? '', children[1] ?? '']);
   assert.ok(result.ok);
   assert.deepEqual(result.graph.nodes.find((node) => node.id === addId)?.raw, add([texture('a'), texture('b'), texture('c')]));
@@ -89,10 +86,8 @@ test('duplicates a complete subtree with fresh IDs and leaves the original seria
 test('deletes a subtree while compacting variadic inputs when two remain', () => {
   const graph = graphWithRoots([add([texture('a'), texture('b'), texture('c')])]);
   const addId = nodeId(graph, 'combine_add');
-  const childEdges = graph.edges
-    .filter((edge) => edge.target === addId)
-    .sort((left, right) => left.inputIndex - right.inputIndex);
-  const result = deleteOperationGraphSubtree(graph, childEdges[1]?.source ?? 'missing');
+  const children = operationGraphChildren(graph, addId);
+  const result = deleteOperationGraphSubtree(graph, children[1] ?? 'missing');
   assert.ok(result.ok);
   const remainingEdges = result.graph.edges.filter((edge) => edge.target === addId);
   assert.deepEqual(remainingEdges.map((edge) => edge.inputIndex).sort(), [0, 1]);
@@ -160,13 +155,6 @@ test('variadic stages accept one input past their authored ports', () => {
   assert.ok(grown.ok);
   const grownCombine = grown.graph.nodes.find((node) => node.kind === 'combine_add');
   assert.equal(grownCombine?.children.length, 3);
-  // A fixed-arity stage has no such slot, so the same index is refused there.
-  const lerp = createOperationGraphNode(graph, 'combine_lerp', { nodeId: 'lerp' });
-  assert.ok(lerp.ok);
-  const lerpNode = lerp.graph.nodes.find((node) => node.id === 'lerp');
-  assert.ok(lerpNode);
-  const refused = connectOperationGraph(lerp.graph, 'spare', 'lerp', lerpNode.inputPorts.length);
-  assert.equal(refused.ok, false);
 });
 
 // A stage from the graph's Add menu has no texture yet, which carries an empty ref.

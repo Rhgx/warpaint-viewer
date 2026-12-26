@@ -2,10 +2,7 @@ import { Autocomplete } from '@base-ui/react/autocomplete';
 import { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, Image as ImageIcon, Link2, Link2Off, Search, Variable, X } from 'lucide-react';
 
-import {
-  operationGraphVarFieldScalarKey,
-  type OperationGraphParameterValue,
-} from '../../editor/graph';
+import type { OperationGraphParameterValue } from '../../editor/graph';
 import type { VarFieldMsg } from '../../protodefs/messages';
 import {
   filterGraphOptions,
@@ -19,6 +16,7 @@ import {
   type GraphVariableOption,
 } from './operationGraphFieldValues';
 import { ControlLabel } from '../common/controls';
+import { useDraftInput } from '../common/useDraftInput';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { Input } from '../primitives/Input';
@@ -40,7 +38,6 @@ interface GraphComboboxProps {
   readonly options: readonly GraphComboboxOption[];
   readonly ariaLabel: string;
   readonly placeholder?: string;
-  /** Allows values outside the option list, which texture paths need. */
   readonly allowCustom?: boolean;
   readonly disabled?: boolean;
   readonly leadingIcon?: 'texture' | 'variable';
@@ -83,8 +80,6 @@ function GraphCombobox({
 
   const commit = (next: string): void => {
     setOpen(false);
-    setInputValue(next);
-    setDirty(false);
     if (next !== value) onCommit(next);
   };
   const status = deferredCount > 0
@@ -109,6 +104,8 @@ function GraphCombobox({
         itemToStringValue={(option) => option.value}
         openOnInputClick
         onValueChange={(next, details) => {
+          // Esc in a closed list clears the text, though the value stays set.
+          if (details.reason === 'escape-key') return;
           setInputValue(next);
           if (details.reason === 'input-change') setDirty(true);
           if (details.reason === 'item-press') commit(next);
@@ -123,10 +120,6 @@ function GraphCombobox({
             return;
           }
           setOpen(next);
-          if (!next) {
-            setInputValue(value);
-            setDirty(false);
-          }
         }}
       >
         <Autocomplete.InputGroup
@@ -167,8 +160,6 @@ function GraphCombobox({
             className="z-1100 w-[max(var(--anchor-width),320px)] max-w-(--available-width) nowheel"
             sideOffset={4}
             align="start"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
           >
             <Autocomplete.Popup className="flex w-full flex-col overflow-hidden rounded-md border border-strong bg-panel shadow-pop">
@@ -242,26 +233,21 @@ interface NumberEntryProps {
 }
 
 function NumberEntry({ value, ariaLabel, step, disabled, onCommit }: NumberEntryProps): React.JSX.Element {
-  const [draft, setDraft] = useState<string | null>(null);
+  const draft = useDraftInput(formatGraphNumber(value), (text) => {
+    const next = Number(text);
+    if (text && next !== value) onCommit(next);
+  });
   return (
     <Input
       type="number"
       className={cn(NODE_INPUT, EDITOR_NUMBER, 'flex-1')}
       step={step}
-      value={draft ?? formatGraphNumber(value)}
       disabled={disabled}
       aria-label={ariaLabel}
-      onPointerDown={(event) => event.stopPropagation()}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        const next = draft === null ? value : Number(draft);
-        setDraft(null);
-        if (Number.isFinite(next) && next !== value) onCommit(next);
-      }}
+      {...draft}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === 'Enter') event.currentTarget.blur();
-        if (event.key === 'Escape') { setDraft(null); event.currentTarget.blur(); }
+        draft.onKeyDown(event);
       }}
     />
   );
@@ -281,7 +267,7 @@ interface GraphRangeInputProps {
 function GraphRangeInput({ numbers, ariaLabel, step, disabled, canVary, onCommit }: GraphRangeInputProps): React.JSX.Element {
   const min = numbers[0] ?? 0;
   const max = numbers.length > 1 ? numbers[1] : min;
-  const varies = numbers.length > 1 && min !== max;
+  const varies = min !== max;
   return (
     <div className={RANGE}>
       <NumberEntry
@@ -311,11 +297,7 @@ function GraphRangeInput({ numbers, ariaLabel, step, disabled, canVary, onCommit
           className={cn('min-h-6 w-10 min-w-0 flex-none px-0 text-9 font-[650]', varies && 'disabled:border-border disabled:bg-panel-2 disabled:text-text')}
           disabled={disabled}
           title={varies ? 'Use one fixed value for every seed' : 'Let this value vary between seeds'}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            onCommit(varies ? [min] : [min, min + Math.max(step, Math.abs(min) * 0.1 || step)]);
-          }}
+          onClick={() => onCommit(varies ? [min] : [min, min + Math.max(step, Math.abs(min) * 0.1)])}
         >
           {varies ? 'Varies' : 'Fixed'}
         </Button>
@@ -345,36 +327,33 @@ function GraphVectorInput({ numbers, ariaLabel, step, disabled, onCommit }: Grap
   );
 }
 
+const TOGGLE_FIXED = [{ value: '0', label: 'Off' }, { value: '1', label: 'On' }];
+// Stock paints author `0 1` for a flip that each seed decides.
+const TOGGLE_RANGE = [...TOGGLE_FIXED, { value: '0 1', label: 'Varies' }];
+
 interface GraphToggleProps {
-  readonly on: boolean;
+  readonly value: string;
+  readonly options: typeof TOGGLE_FIXED;
   readonly ariaLabel: string;
   readonly disabled: boolean;
-  readonly onCommit: (on: boolean) => void;
+  readonly onCommit: (value: string) => void;
 }
 
-function GraphToggle({ on, ariaLabel, disabled, onCommit }: GraphToggleProps): React.JSX.Element {
+function GraphToggle({ value, options, ariaLabel, disabled, onCommit }: GraphToggleProps): React.JSX.Element {
   return (
     <div className="inline-flex overflow-hidden rounded-sm border border-border" role="group" aria-label={ariaLabel}>
-      <button
-        type="button"
-        className={SEGMENT}
-        data-active={!on ? 'true' : undefined}
-        disabled={disabled}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => { event.stopPropagation(); onCommit(false); }}
-      >
-        Off
-      </button>
-      <button
-        type="button"
-        className={SEGMENT}
-        data-active={on ? 'true' : undefined}
-        disabled={disabled}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => { event.stopPropagation(); onCommit(true); }}
-      >
-        On
-      </button>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className={SEGMENT}
+          data-active={option.value === value ? 'true' : undefined}
+          disabled={disabled}
+          onClick={() => onCommit(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -418,18 +397,13 @@ export function GraphValueField({
     ? variables.find((variable) => variable.name === boundVariable)
     : undefined;
   const effectiveText = boundVariable ? declaration?.value ?? '' : varFieldLiteralText(field);
-  const scalarKey = operationGraphVarFieldScalarKey(field);
   const canVary = varFieldSupportsRange(field);
   const numbers = parseNumberList(effectiveText) ?? [0];
 
-  const emitLiteral = (value: string | number | boolean): void => {
+  const emitLiteral = (value: string): void => {
     onChange({ mode: 'literal', value, preserveVariable: Boolean(boundVariable) });
   };
-  const emitNumbers = (next: readonly number[]): void => {
-    if (next.length > 1) emitLiteral(next.map(formatGraphNumber).join(' '));
-    else if (!boundVariable && scalarKey && scalarKey !== 'string' && scalarKey !== 'bool') emitLiteral(next[0] ?? 0);
-    else emitLiteral(formatGraphNumber(next[0] ?? 0));
-  };
+  const emitNumbers = (next: readonly number[]): void => emitLiteral(next.map(formatGraphNumber).join(' '));
 
   const variableOptions = useMemo((): GraphComboboxOption[] => variables.map((variable) => ({
     value: variable.name,
@@ -462,7 +436,7 @@ export function GraphValueField({
             leadingIcon="texture"
             allowCustom
             disabled={controlsDisabled}
-            onCommit={(next) => emitLiteral(next)}
+            onCommit={emitLiteral}
           />
         );
       case 'range':
@@ -481,10 +455,11 @@ export function GraphValueField({
       case 'toggle':
         return (
           <GraphToggle
-            on={effectiveText === '1' || effectiveText.toLocaleLowerCase() === 'true'}
+            value={numbers.length > 1 && numbers[0] !== numbers[1] ? '0 1' : numbers[0] === 1 || effectiveText.toLocaleLowerCase() === 'true' ? '1' : '0'}
+            options={canVary ? TOGGLE_RANGE : TOGGLE_FIXED}
             ariaLabel={ariaLabel}
             disabled={controlsDisabled}
-            onCommit={(on) => emitLiteral(scalarKey === 'bool' && !boundVariable ? on : on ? '1' : '0')}
+            onCommit={emitLiteral}
           />
         );
       default:
@@ -495,7 +470,6 @@ export function GraphValueField({
             value={effectiveText}
             disabled={controlsDisabled}
             aria-label={ariaLabel}
-            onPointerDown={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
             onChange={(event) => emitLiteral(event.target.value)}
           />
@@ -516,9 +490,7 @@ export function GraphValueField({
           title={bindingActionLabel}
           aria-label={bindingActionLabel}
           aria-pressed={bindingMode}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
+          onClick={() => {
             if (!bindingMode) { setPendingBinding(true); return; }
             if (boundVariable) onChange({ mode: 'literal', value: effectiveText, preserveVariable: false });
             setPendingBinding(false);
@@ -532,17 +504,15 @@ export function GraphValueField({
         </Button>
       </div>
       {bindingMode && (
-        <div>
-          <GraphCombobox
-            value={boundVariable ?? ''}
-            options={variableOptions}
-            ariaLabel={`${label} variable`}
-            placeholder="Choose a variable"
-            leadingIcon="variable"
-            disabled={readOnly}
-            onCommit={(name) => { if (name) onChange({ mode: 'variable', name }); }}
-          />
-        </div>
+        <GraphCombobox
+          value={boundVariable ?? ''}
+          options={variableOptions}
+          ariaLabel={`${label} variable`}
+          placeholder="Choose a variable"
+          leadingIcon="variable"
+          disabled={readOnly}
+          onCommit={(name) => { if (name) onChange({ mode: 'variable', name }); }}
+        />
       )}
       {(!bindingMode || boundVariable) && (
         <div className="flex min-w-0 items-center gap-1.25">

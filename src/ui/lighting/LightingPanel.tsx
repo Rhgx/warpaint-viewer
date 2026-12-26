@@ -15,7 +15,9 @@ import {
   type CustomLight,
   type CustomLightType,
 } from '../../viewer/lighting/customLightingModel';
+import { useArmedConfirm } from '../../hooks/useArmedConfirm';
 import { SelectField } from '../common/controls';
+import { useDraftInput } from '../common/useDraftInput';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { Input } from '../primitives/Input';
@@ -47,36 +49,17 @@ interface LightingPanelProps {
   store: LightingStore;
 }
 
-// Name edits stay local until commit, so clearing the field does not snap back to the fallback name.
 function NameInput({ light, onCommit }: { light: CustomLight; onCommit: (name: string) => void }) {
-  const [draft, setDraft] = useState(light.name);
-  const [syncedName, setSyncedName] = useState(light.name);
-  if (syncedName !== light.name) {
-    setSyncedName(light.name);
-    setDraft(light.name);
-  }
-
-  const commit = () => {
-    const next = draft.trim();
+  const draft = useDraftInput(light.name, (text) => {
+    const next = text.trim();
     if (next && next !== light.name) onCommit(next);
-    else setDraft(light.name);
-  };
-
+  });
   return (
     <Input
       className="h-5.5 min-h-0 min-w-0 px-1.5 py-0 [font-family:inherit] text-11 font-semibold text-text focus:border-accent touch:h-8"
-      value={draft}
       maxLength={64}
       aria-label="Light name"
-      onChange={(event) => setDraft(event.currentTarget.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-        if (event.key === 'Escape') {
-          setDraft(light.name);
-          event.currentTarget.blur();
-        }
-      }}
+      {...draft}
     />
   );
 }
@@ -91,45 +74,26 @@ export function LightingPanel({ store }: LightingPanelProps) {
   const { apply: onChange, preview: onPreviewChange, undo: onUndo, redo: onRedo,
     select: onSelectedLightIdChange, setOpen, deleteSelected, duplicateSelected } = store.getState();
   const [addOpen, setAddOpen] = useState(false);
-  const [resetArmed, setResetArmed] = useState(false);
-  const resetTimer = useRef(0);
+  const [resetArmed, armReset, disarmReset] = useArmedConfirm(RESET_ARM_MS);
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => () => {
-    window.clearTimeout(resetTimer.current);
-  }, []);
+  useEffect(() => disarmReset(), [open, disarmReset]);
 
   // Closing drops any half-finished affordance, so reopening starts clean.
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
     setWasOpen(open);
-    if (!open) {
-      setAddOpen(false);
-      setResetArmed(false);
-    }
+    if (!open) setAddOpen(false);
   }
 
   const selected = rig.lights.find((light) => light.id === selectedLightId) ?? null;
   const full = rig.lights.length >= MAX_CUSTOM_LIGHTS;
 
-  const updateLight = (id: string, updater: (light: CustomLight) => CustomLight) => {
-    onChange({ ...rig, lights: rig.lights.map((light) => (light.id === id ? updater(light) : light)) });
-  };
-
-  const updateSelected = (updater: (light: CustomLight) => CustomLight) => {
-    if (selected) updateLight(selected.id, updater);
-  };
-
-  const previewSelected = (updater: (light: CustomLight) => CustomLight) => {
-    if (!selected) return;
-    onPreviewChange({
-      ...rig,
-      lights: rig.lights.map((light) => (light.id === selected.id ? updater(light) : light)),
-    });
-  };
+  const withLight = (next: CustomLight) => ({ ...rig, lights: rig.lights.map((light) => (light.id === next.id ? next : light)) });
+  const commit = (next: CustomLight) => onChange(withLight(next));
+  const preview = (next: CustomLight) => onPreviewChange(withLight(next));
 
   const addLight = (template: LightTemplate) => {
-    if (full) return;
     const id = nextLightId(rig.lights, template);
     const light = templateLight(template, id);
     onChange({ ...rig, lights: [...rig.lights, { ...light, name: uniqueLightName(rig.lights, light.name) }] });
@@ -139,14 +103,12 @@ export function LightingPanel({ store }: LightingPanelProps) {
 
   // Reset is destructive and saves straight to storage, so it arms on the first click.
   const resetRig = () => {
-    window.clearTimeout(resetTimer.current);
     if (!resetArmed) {
-      setResetArmed(true);
-      resetTimer.current = window.setTimeout(() => setResetArmed(false), RESET_ARM_MS);
+      armReset();
       return;
     }
     const next = createDefaultCustomLightingRig();
-    setResetArmed(false);
+    disarmReset();
     onChange(next);
     onSelectedLightIdChange(next.lights[0]?.id ?? null);
   };
@@ -237,7 +199,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
                 data-slot="lighting-row-visibility"
                 title={light.enabled ? 'Turn off' : 'Turn on'}
                 aria-label={light.enabled ? `Turn off ${light.name}` : `Turn on ${light.name}`}
-                onClick={() => updateLight(light.id, (current) => ({ ...current, enabled: !current.enabled }))}
+                onClick={() => commit({ ...light, enabled: !light.enabled })}
               >
                 {light.enabled ? <Eye size={13} /> : <EyeOff size={13} />}
               </Button>
@@ -310,7 +272,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
             <NameInput
               key={selected.id}
               light={selected}
-              onCommit={(name) => updateSelected((light) => ({ ...light, name }))}
+              onCommit={(name) => commit({ ...selected, name })}
             />
 
             <FieldRow label="Type">
@@ -318,14 +280,14 @@ export function LightingPanel({ store }: LightingPanelProps) {
                 className="min-h-5.5 min-w-0 flex-1 px-1.75 py-0.5 text-11 touch:min-h-control"
                 value={selected.type}
                 options={TYPE_OPTIONS}
-                onChange={(value) => updateSelected((light) => changeLightType(light, value as CustomLightType))}
+                onChange={(value) => commit(changeLightType(selected, value as CustomLightType))}
               />
             </FieldRow>
 
             <ColorRow
               value={selected.color}
-              onPreviewChange={(color) => previewSelected((light) => ({ ...light, color }))}
-              onChange={(color) => updateSelected((light) => ({ ...light, color }))}
+              onPreviewChange={(color) => preview({ ...selected, color })}
+              onChange={(color) => commit({ ...selected, color })}
             />
 
             <ScalarRow
@@ -335,8 +297,8 @@ export function LightingPanel({ store }: LightingPanelProps) {
               min={0}
               max={INTENSITY_MAX}
               step={0.05}
-              onPreviewChange={(intensity) => previewSelected((light) => ({ ...light, intensity }))}
-              onChange={(intensity) => updateSelected((light) => ({ ...light, intensity }))}
+              onPreviewChange={(intensity) => preview({ ...selected, intensity })}
+              onChange={(intensity) => commit({ ...selected, intensity })}
             />
 
             {selected.type === 'spot' && (
@@ -348,12 +310,8 @@ export function LightingPanel({ store }: LightingPanelProps) {
                   min={MIN_SPOT_ANGLE_DEGREES}
                   max={MAX_SPOT_ANGLE_DEGREES}
                   step={1}
-                  onPreviewChange={(angleDegrees) => previewSelected((light) => (
-                    light.type === 'spot' ? { ...light, angleDegrees } : light
-                  ))}
-                  onChange={(angleDegrees) => updateSelected((light) => (
-                    light.type === 'spot' ? { ...light, angleDegrees } : light
-                  ))}
+                  onPreviewChange={(angleDegrees) => preview({ ...selected, angleDegrees })}
+                  onChange={(angleDegrees) => commit({ ...selected, angleDegrees })}
                 />
                 <ScalarRow
                   label="Soft"
@@ -362,12 +320,8 @@ export function LightingPanel({ store }: LightingPanelProps) {
                   min={0}
                   max={CUSTOM_SOFTNESS_MAX}
                   step={0.01}
-                  onPreviewChange={(softness) => previewSelected((light) => (
-                    light.type === 'spot' ? { ...light, softness } : light
-                  ))}
-                  onChange={(softness) => updateSelected((light) => (
-                    light.type === 'spot' ? { ...light, softness } : light
-                  ))}
+                  onPreviewChange={(softness) => preview({ ...selected, softness })}
+                  onChange={(softness) => commit({ ...selected, softness })}
                 />
               </>
             )}
@@ -384,9 +338,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
                       data-slot="lighting-range-toggle"
                       aria-pressed
                       title="Give this light a distance cutoff"
-                      onClick={() => updateSelected((light) => (
-                        'range' in light ? { ...light, range: DEFAULT_FINITE_RANGE } : light
-                      ))}
+                      onClick={() => commit({ ...selected, range: DEFAULT_FINITE_RANGE })}
                     >
                       &#8734;
                     </Button>
@@ -402,10 +354,8 @@ export function LightingPanel({ store }: LightingPanelProps) {
                   min={0}
                   max={CUSTOM_LIGHT_RANGE_LIMIT}
                   step={0.1}
-                  onPreviewChange={(range) => previewSelected((light) => (
-                    'range' in light ? { ...light, range } : light
-                  ))}
-                  onChange={(range) => updateSelected((light) => ('range' in light ? { ...light, range } : light))}
+                  onPreviewChange={(range) => preview({ ...selected, range })}
+                  onChange={(range) => commit({ ...selected, range })}
                   trailing={(
                     <Button
                       variant="toggle"
@@ -414,7 +364,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
                       data-slot="lighting-range-toggle"
                       aria-pressed={false}
                       title="Remove the distance cutoff"
-                      onClick={() => updateSelected((light) => ('range' in light ? { ...light, range: null } : light))}
+                      onClick={() => commit({ ...selected, range: null })}
                     >
                       &#8734;
                     </Button>
@@ -429,7 +379,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
                 value={selected.position}
                 min={-CUSTOM_LIGHT_POSITION_LIMIT}
                 max={CUSTOM_LIGHT_POSITION_LIMIT}
-                onChange={(position) => updateSelected((light) => ('position' in light ? { ...light, position } : light))}
+                onChange={(position) => commit({ ...selected, position })}
               />
             )}
 
@@ -439,7 +389,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
                 value={selected.target}
                 min={-CUSTOM_LIGHT_POSITION_LIMIT}
                 max={CUSTOM_LIGHT_POSITION_LIMIT}
-                onChange={(target) => updateSelected((light) => (light.type === 'spot' ? { ...light, target } : light))}
+                onChange={(target) => commit({ ...selected, target })}
               />
             )}
 
@@ -449,9 +399,7 @@ export function LightingPanel({ store }: LightingPanelProps) {
                 value={selected.direction}
                 min={-CUSTOM_DIRECTION_LIMIT}
                 max={CUSTOM_DIRECTION_LIMIT}
-                onChange={(direction) => updateSelected((light) => (
-                  light.type === 'directional' ? { ...light, direction } : light
-                ))}
+                onChange={(direction) => commit({ ...selected, direction })}
               />
             )}
 

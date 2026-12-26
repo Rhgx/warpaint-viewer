@@ -5,6 +5,7 @@ import { Eye, EyeOff, HelpCircle, RotateCcw, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import { CONTROL, ControlLabel } from '../common/controls';
+import { useDraftInput } from '../common/useDraftInput';
 import { Button } from '../primitives/Button';
 import { cn } from '../primitives/cn';
 import { PanelSection, PanelSectionHeader } from '../primitives/PanelSection';
@@ -30,16 +31,13 @@ export function Section({ title, icon, children, onReset, canReset = false, asid
 }) {
   const [ownOpen, setOwnOpen] = useState(true);
   const open = controlledOpen ?? ownOpen;
-  const setOpen = (update: (value: boolean) => boolean) => {
-    if (onOpenChange) onOpenChange(update(open));
-    else setOwnOpen(update);
-  };
+  const toggle = () => (onOpenChange ?? setOwnOpen)(!open);
   const hasActions = onReset || onClose;
   // Contained, so a slider moving inside one section does not re-lay out the others.
   return (
     <PanelSection data-slot="board-section" className="[contain:layout_style]">
       <div className="relative">
-        <PanelSectionHeader open={open} icon={icon} onClick={() => setOpen((value) => !value)}>
+        <PanelSectionHeader open={open} icon={icon} onClick={toggle}>
           {/* Weapon names title their section, and a taken-out part's can run long. The margin keeps it clear of the buttons below. */}
           <span className={cn('min-w-0 truncate', hasActions && 'mr-12')}>{title}</span>
           {aside}
@@ -137,29 +135,18 @@ export function PercentInput({ value, min, max, label, onCommit }: {
   label: string;
   onCommit: (value: number) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const commit = () => {
-    const parsed = Number.parseFloat(draft ?? '');
-    setDraft(null);
+  const draft = useDraftInput(String(value), (text) => {
+    const parsed = Number.parseFloat(text);
     if (Number.isFinite(parsed)) onCommit(Math.min(max, Math.max(min, Math.round(parsed))));
-  };
+  }, /[^\d.]/g);
   return (
     <span className="inline-flex items-center gap-px text-dim">
       <input
         className="h-5 w-10 rounded-sm border border-border bg-panel px-1 text-right [font-family:inherit] text-12 text-text tabular-nums outline-none transition-fast focus-ring hover:border-strong focus:border-accent"
         inputMode="numeric"
         aria-label={label}
-        value={draft ?? String(value)}
         onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => setDraft(event.currentTarget.value.replace(/[^\d.]/g, ''))}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-          if (event.key === 'Escape') {
-            setDraft(null);
-            event.currentTarget.blur();
-          }
-        }}
+        {...draft}
       />
       %
     </span>

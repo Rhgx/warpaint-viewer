@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { operationNodesToGraph } from '../../../src/editor/graph/operationGraph';
+import { operationGraphChildren, operationNodesToGraph } from '../../../src/editor/graph/operationGraph';
 import {
   layoutOperationGraph,
   type OperationGraphNodeDimensions,
@@ -17,14 +17,10 @@ function assertNoOverlap(
     const left = authored[leftIndex];
     const leftPosition = layout[left.id];
     const leftSize = dimensions[left.id];
-    assert.ok(leftPosition);
-    assert.ok(leftSize);
     for (let rightIndex = leftIndex + 1; rightIndex < authored.length; rightIndex += 1) {
       const right = authored[rightIndex];
       const rightPosition = layout[right.id];
       const rightSize = dimensions[right.id];
-      assert.ok(rightPosition);
-      assert.ok(rightSize);
       const separatedHorizontally = leftPosition.x + leftSize.width <= rightPosition.x
         || rightPosition.x + rightSize.width <= leftPosition.x;
       const separatedVertically = leftPosition.y + leftSize.height <= rightPosition.y
@@ -59,10 +55,7 @@ test('preview height changes move following nodes without changing authored orde
   const dimensions: Record<string, OperationGraphNodeDimensions> = {};
   for (const node of graph.nodes) dimensions[node.id] = { width: 240, height: 120 };
   const first = layoutOperationGraph(graph, { verticalGap: 20, nodeDimensions: dimensions });
-  const sourceIds = graph.edges
-    .filter((edge) => edge.target === graph.roots[0])
-    .sort((left, right) => left.inputIndex - right.inputIndex)
-    .map((edge) => edge.source);
+  const sourceIds = operationGraphChildren(graph, graph.roots[0]);
   dimensions[sourceIds[1]] = { width: 240, height: 620 };
   const second = layoutOperationGraph(graph, { verticalGap: 20, nodeDimensions: dimensions });
 

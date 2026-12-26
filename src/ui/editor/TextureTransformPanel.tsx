@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Eye, RotateCcw } from 'lucide-react';
 
@@ -19,17 +20,22 @@ export interface TextureTransformFields {
 
 export type TextureTransformPanelField = keyof TextureTransformFields | 'flipU' | 'flipV';
 
+/** `varies` leaves the flip to each seed. */
+type Flip = boolean | 'varies';
+
+const STEP_QUIET_MS = 450;
 const SHARED_FIELD_NOTE = 'Shared by all weapons. Switch to All weapons to edit.';
+const VARIES_NOTE = 'Varies between seeds';
 
 export interface TextureTransformPanelProps {
   readonly layerLabel: string;
   readonly fields: TextureTransformFields;
   readonly currentSeedValues?: Partial<Record<keyof TextureTransformFields, number>>;
   readonly originalValues: TextureTransformFields;
-  readonly flipU: boolean;
-  readonly flipV: boolean;
+  readonly flipU: Flip;
+  readonly flipV: Flip;
   readonly scope: 'all' | 'weapon';
-  readonly scopeWeaponLabel?: string;
+  readonly scopeWeaponLabel: string;
   readonly divergence?: Partial<Record<keyof TextureTransformFields, SeedRangeDivergence>>;
   readonly isolateLayer: boolean;
   /** Complete composed weapon texture shown in its flat UV domain. */
@@ -37,13 +43,13 @@ export interface TextureTransformPanelProps {
   /** Neutral mask that dims texture groups outside the isolated layer. */
   readonly uvIsolationOverlaySrc?: string | null;
   /** Width divided by height for the weapon's composed texture. */
-  readonly previewAspect?: number;
-  readonly uvSurfaceLoading?: boolean;
+  readonly previewAspect: number;
+  readonly uvSurfaceLoading: boolean;
   /** The Parts/Transform switch, supplied by the workbench and shown in this panel's header row. */
   readonly headerSlot?: ReactNode;
   /** Layer-level actions from the workbench, shown at the start of this head's action group. */
   readonly headerActions?: ReactNode;
-  readonly disabled?: boolean;
+  readonly disabled: boolean;
   /** Controls that write the shared value even in weapon scope; they are disabled there. */
   readonly sharedFields?: readonly TextureTransformPanelField[];
   readonly onFieldChange: (key: keyof TextureTransformFields, value: SeedRangeValue) => void;
@@ -51,9 +57,18 @@ export interface TextureTransformPanelProps {
   readonly onScopeChange: (scope: 'all' | 'weapon') => void;
   readonly onIsolateLayerChange: (isolate: boolean) => void;
   readonly onResetAll: () => void;
-  readonly onPushFieldToAll?: (key: keyof TextureTransformFields) => void;
-  readonly onInteractionStart?: () => void;
-  readonly onInteractionEnd?: () => void;
+  readonly onPushFieldToAll: (key: keyof TextureTransformFields) => void;
+  readonly onInteractionStart: () => void;
+  readonly onInteractionEnd: () => void;
+}
+
+interface Gesture {
+  /** Set while arrow keys step this field. */
+  readonly stepKey?: keyof TextureTransformFields;
+  timer?: number;
+  changed?: boolean;
+  /** The handler from when the edit began, so that it is saved to that layer and scope. */
+  readonly end: () => void;
 }
 
 interface FieldConfig {
@@ -71,6 +86,11 @@ const FIELD_ORDER: readonly FieldConfig[] = [
   { key: 'offsetU', label: 'Offset U', bounds: [0, 1], step: 0.01, decimals: 2 },
   { key: 'offsetV', label: 'Offset V', bounds: [0, 1], step: 0.01, decimals: 2 },
 ];
+
+const flipState = (flip: Flip) => ({
+  checked: flip === true,
+  ref: (input: HTMLInputElement | null) => { if (input) input.indeterminate = flip === 'varies'; },
+});
 
 function authoredBounds(
   base: readonly [number, number],
@@ -97,11 +117,11 @@ export function TextureTransformPanel({
   isolateLayer,
   uvTextureSrc,
   uvIsolationOverlaySrc,
-  previewAspect = 1,
-  uvSurfaceLoading = false,
+  previewAspect,
+  uvSurfaceLoading,
   headerSlot,
   headerActions,
-  disabled = false,
+  disabled,
   sharedFields,
   onFieldChange,
   onFlipChange,
@@ -112,8 +132,40 @@ export function TextureTransformPanel({
   onInteractionStart,
   onInteractionEnd,
 }: TextureTransformPanelProps) {
-  const uvAspect = Number.isFinite(previewAspect) && previewAspect > 0 ? previewAspect : 1;
-  const weaponScopeLabel = scopeWeaponLabel ? `This Weapon Only (${scopeWeaponLabel})` : 'This Weapon Only';
+  const gestureRef = useRef<Gesture | null>(null);
+  const endGesture = () => {
+    const gesture = gestureRef.current;
+    if (!gesture) return;
+    window.clearTimeout(gesture.timer);
+    gestureRef.current = null;
+    if (gesture.changed) gesture.end();
+  };
+  // Only one field is edited at a time, so a new edit first saves the one still open.
+  const startGesture = (stepKey?: keyof TextureTransformFields) => {
+    endGesture();
+    const gesture: Gesture = { stepKey, end: onInteractionEnd };
+    gestureRef.current = gesture;
+    return gesture;
+  };
+  const changeField = (key: keyof TextureTransformFields, value: SeedRangeValue) => {
+    const gesture = gestureRef.current;
+    // Opened by the first change: an interaction without one would leave the last saved draft on screen.
+    if (gesture && !gesture.changed) {
+      gesture.changed = true;
+      onInteractionStart();
+    }
+    onFieldChange(key, value);
+  };
+  /** Arrow steps on one field share one history entry, closed once input goes quiet. */
+  const noteStep = (key: keyof TextureTransformFields) => {
+    const gesture = gestureRef.current?.stepKey === key ? gestureRef.current : startGesture(key);
+    window.clearTimeout(gesture.timer);
+    gesture.timer = window.setTimeout(endGesture, STEP_QUIET_MS);
+  };
+  // Saves an edit still open when the panel closes. endGesture only reads the ref.
+  useEffect(() => endGesture, []);
+
+  const weaponScopeLabel = `This Weapon Only (${scopeWeaponLabel})`;
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', COMPACT_INPUTS)} data-slot="texture-transform">
       <div className={EDITOR_HEAD}>
@@ -173,7 +225,7 @@ export function TextureTransformPanel({
             <div
               className="relative flex-none overflow-hidden border border-strong bg-panel"
               // As large as the room allows at the texture's own shape, so that the frame hugs the image.
-              style={{ aspectRatio: uvAspect, width: `min(100cqw, calc(100cqh * ${uvAspect}))` }}
+              style={{ aspectRatio: previewAspect, width: `min(100cqw, calc(100cqh * ${previewAspect}))` }}
               aria-label="Complete composed weapon texture in UV space"
             >
               <WeaponUvSurface
@@ -210,10 +262,11 @@ export function TextureTransformPanel({
               divergence={divergence?.[config.key]}
               disabled={disabled}
               valueDisabled={shared}
-              onChange={(value) => onFieldChange(config.key, value)}
-              onPushToAll={onPushFieldToAll ? () => onPushFieldToAll(config.key) : undefined}
-              onInteractionStart={onInteractionStart}
-              onInteractionEnd={onInteractionEnd}
+              onChange={(value) => changeField(config.key, value)}
+              onPushToAll={() => onPushFieldToAll(config.key)}
+              onInteractionStart={() => startGesture()}
+              onInteractionEnd={endGesture}
+              onStep={() => noteStep(config.key)}
             />
           </div>
           );
@@ -223,12 +276,12 @@ export function TextureTransformPanel({
             <ControlLabel className="mr-auto">Mirroring</ControlLabel>
             <label
               className={EDITOR_CHECK_LABEL}
-              title={sharedFields?.includes('flipU') ? SHARED_FIELD_NOTE : undefined}
+              title={sharedFields?.includes('flipU') ? SHARED_FIELD_NOTE : flipU === 'varies' ? VARIES_NOTE : undefined}
             >
               <input
                 type="checkbox"
                 className={EDITOR_CHECKBOX}
-                checked={flipU}
+                {...flipState(flipU)}
                 disabled={disabled || (sharedFields?.includes('flipU') ?? false)}
                 onChange={(event) => onFlipChange('u', event.target.checked)}
               />
@@ -236,12 +289,12 @@ export function TextureTransformPanel({
             </label>
             <label
               className={EDITOR_CHECK_LABEL}
-              title={sharedFields?.includes('flipV') ? SHARED_FIELD_NOTE : undefined}
+              title={sharedFields?.includes('flipV') ? SHARED_FIELD_NOTE : flipV === 'varies' ? VARIES_NOTE : undefined}
             >
               <input
                 type="checkbox"
                 className={EDITOR_CHECKBOX}
-                checked={flipV}
+                {...flipState(flipV)}
                 disabled={disabled || (sharedFields?.includes('flipV') ?? false)}
                 onChange={(event) => onFlipChange('v', event.target.checked)}
               />

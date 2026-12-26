@@ -1,12 +1,11 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { TILT_LIMIT, type ShowcaseBoard } from '../../showcase/ShowcaseBoard';
+import type { ShowcaseBoard } from '../../showcase/ShowcaseBoard';
 import type { ShowcaseItem } from '../../showcase/showcaseTypes';
 import { POSE_RIGS, snapPose } from '../../showcase/poseRigs';
 
 type Handle = 'roll' | 'tilt' | 'turn';
 
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const wrap = (degrees: number) => ((((degrees + 180) % 360) + 360) % 360) - 180;
 const DRAG_DEGREES_PER_PX = 0.35;
 
@@ -62,15 +61,14 @@ export function ShowcaseGizmo({ board, item, snap }: { board: ShowcaseBoard; ite
     const along = dx * cos + dy * sin;
     const across = -dx * sin + dy * cos;
     if (active === 'tilt') {
-      board.update(item.id, { tilt: clamp(Math.round(s.tilt - across * DRAG_DEGREES_PER_PX), -TILT_LIMIT, TILT_LIMIT) });
+      board.update(item.id, { tilt: Math.round(s.tilt - across * DRAG_DEGREES_PER_PX) });
     } else {
-      board.update(item.id, { turn: clamp(Math.round(s.turn + along * DRAG_DEGREES_PER_PX), -TILT_LIMIT, TILT_LIMIT) });
+      board.update(item.id, { turn: Math.round(s.turn + along * DRAG_DEGREES_PER_PX) });
     }
   };
 
-  const end = (event: ReactPointerEvent<SVGElement>) => {
+  const end = () => {
     if (!active) return;
-    event.currentTarget.releasePointerCapture(event.pointerId);
     setActive(null);
     board.settle(item.id);
   };
@@ -86,13 +84,10 @@ export function ShowcaseGizmo({ board, item, snap }: { board: ShowcaseBoard; ite
 
   const state = (handle: Handle) => (active === handle ? 'active' : !active && hover === handle ? 'hover' : undefined);
   const shown = active ?? hover;
-  const value = shown === 'roll' ? `${item.roll}°` : shown === 'tilt' ? `${item.tilt}°` : `${item.turn}°`;
   // Front halves are solid and back halves dashed, so the ellipses read as rings in depth.
-  const halfArc = (rx: number, ry: number, front: 'right' | 'bottom') => front === 'right'
-    ? { front: `M ${x} ${y - ry} A ${rx} ${ry} 0 0 1 ${x} ${y + ry}`, back: `M ${x} ${y + ry} A ${rx} ${ry} 0 0 1 ${x} ${y - ry}` }
-    : { front: `M ${x - rx} ${y} A ${rx} ${ry} 0 0 0 ${x + rx} ${y}`, back: `M ${x + rx} ${y} A ${rx} ${ry} 0 0 0 ${x - rx} ${y}` };
-  const tiltArcs = halfArc(depth, radius * 0.86, 'right');
-  const turnArcs = halfArc(radius * 0.86, depth, 'bottom');
+  const long = radius * 0.86;
+  const tiltArcs = { front: `M ${x} ${y - long} A ${depth} ${long} 0 0 1 ${x} ${y + long}`, back: `M ${x} ${y + long} A ${depth} ${long} 0 0 1 ${x} ${y - long}` };
+  const turnArcs = { front: `M ${x - long} ${y} A ${long} ${depth} 0 0 0 ${x + long} ${y}`, back: `M ${x + long} ${y} A ${long} ${depth} 0 0 0 ${x - long} ${y}` };
 
   return (
     <svg className={OVERLAY} aria-hidden="true">
@@ -109,12 +104,12 @@ export function ShowcaseGizmo({ board, item, snap }: { board: ShowcaseBoard; ite
         <g className={`group ${AXIS_COLOR.tilt}`} data-state={state('tilt')}>
           <path className={`${AXIS_LINE} ${AXIS_LINE_BACK}`} d={tiltArcs.back} />
           <path className={AXIS_LINE} d={tiltArcs.front} />
-          <ellipse className={AXIS_HIT} cx={x} cy={y} rx={depth} ry={radius * 0.86} {...handleProps('tilt')} />
+          <ellipse className={AXIS_HIT} cx={x} cy={y} rx={depth} ry={long} {...handleProps('tilt')} />
         </g>
         <g className={`group ${AXIS_COLOR.turn}`} data-state={state('turn')}>
           <path className={`${AXIS_LINE} ${AXIS_LINE_BACK}`} d={turnArcs.back} />
           <path className={AXIS_LINE} d={turnArcs.front} />
-          <ellipse className={AXIS_HIT} cx={x} cy={y} rx={radius * 0.86} ry={depth} {...handleProps('turn')} />
+          <ellipse className={AXIS_HIT} cx={x} cy={y} rx={long} ry={depth} {...handleProps('turn')} />
         </g>
       </g>}
       {shown && (
@@ -122,7 +117,7 @@ export function ShowcaseGizmo({ board, item, snap }: { board: ShowcaseBoard; ite
           <rect className={READOUT_PLATE} x={-36} y={-12} width={72} height={24} rx={4} />
           <text className={READOUT_TEXT} y={4}>
             <tspan className={`fill-current ${AXIS_COLOR[shown]}`}>{LABELS[shown]}</tspan>
-            <tspan dx={6}>{value}</tspan>
+            <tspan dx={6}>{`${item[shown]}°`}</tspan>
           </text>
         </g>
       )}
@@ -165,18 +160,17 @@ export function ShowcasePoseHandles({ board, item }: { board: ShowcaseBoard; ite
       const abx = b.x - a.x;
       const aby = b.y - a.y;
       const length = abx * abx + aby * aby;
-      const t = length ? clamp(((px - a.x) * abx + (py - a.y) * aby) / length, 0, 1) : 0;
+      const t = length ? Math.min(1, Math.max(0, ((px - a.x) * abx + (py - a.y) * aby) / length)) : 0;
       const distance = (a.x + abx * t - px) ** 2 + (a.y + aby * t - py) ** 2;
       if (distance < best.distance) best = { distance, value: traced.values[index] + (traced.values[index + 1] - traced.values[index]) * t };
     }
-    let value = Math.round(best.value / control.step) * control.step;
+    let value = Math.round(best.value);
     if (!event.shiftKey) value = snapPose(control, value);
     if (value !== item.pose[control.id]) board.update(item.id, { pose: { ...item.pose, [control.id]: value } });
   };
 
-  const end = (event: ReactPointerEvent<SVGElement>) => {
+  const end = () => {
     if (!active) return;
-    event.currentTarget.releasePointerCapture(event.pointerId);
     path.current = null;
     setActive(null);
     board.settle(item.id);
